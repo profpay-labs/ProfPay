@@ -136,8 +136,27 @@ interface AddressDao {
     @Query("SELECT * FROM addresses WHERE wallet_id = :walletId AND is_general_address = 1")
     suspend fun getGeneralAddressEntityByWalletId(walletId: Long): AddressEntity
 
-    @Query("SELECT * FROM addresses WHERE is_general_address = 1")
+    @Query("SELECT * FROM addresses WHERE wallet_id = :walletId ORDER BY address_id")
+    suspend fun getWalletAddresses(walletId: Long): List<AddressEntity>
+
+    // Подпись при синхронизации профиля возможна только для кошельков, у которых есть ключ.
+    @Query(
+        """
+        SELECT a.* FROM addresses a
+        JOIN wallet_profile w ON w.id = a.wallet_id
+        WHERE a.is_general_address = 1
+        """,
+    )
     suspend fun getGeneralAddresses(): List<AddressEntity>
+
+    @Query(
+        """
+        SELECT a.* FROM addresses a
+        JOIN wallet_profile w ON w.id = a.wallet_id
+        WHERE a.wallet_id = :walletId AND a.is_general_address = 1
+        """,
+    )
+    fun observeRoot(walletId: Long): Flow<AddressEntity?>
 
     @Query(
         """

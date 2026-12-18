@@ -1,5 +1,6 @@
 package com.profpay.data.wallet.security
 
+import com.profpay.core.crypto.util.ByteUtils
 import com.profpay.core.security.CryptoManager
 import com.profpay.core.tron.Tron
 import com.profpay.domain.security.PrivateKeyProvider
@@ -34,25 +35,20 @@ class PrivateKeyProviderImpl @Inject constructor(
             cipherText = cipherData.cipherText,
         )
 
-        return tron.addressUtilities.derivePrivateKeyFromEntropy(
-            entropy,
-            walletAddress.sotDerivationIndex,
-        )
+        return try {
+            tron.addressUtilities.derivePrivateKeyFromEntropy(entropy, walletAddress.sotDerivationIndex)
+        } finally {
+            entropy.fill(0)
+        }
     }
 
     override suspend fun resolveHex(walletAddress: WalletAddressLocal): String {
-        val generalAddress = addressLocalRepository.getGeneralAddressByWalletId(walletAddress.walletId)
-        val cipherData = walletProfileLocalRepository.getCipherData(walletAddress.walletId)
+        val key = resolve(walletAddress)
 
-        val entropy = cryptoManager.decrypt(
-            alias = generalAddress,
-            iv = cipherData.iv,
-            cipherText = cipherData.cipherText,
-        )
-
-        return tron.addressUtilities.deriveHexPrivateKeyFromEntropy(
-            entropy,
-            walletAddress.sotDerivationIndex,
-        )
+        return try {
+            ByteUtils.toHex(key)
+        } finally {
+            key.fill(0)
+        }
     }
 }

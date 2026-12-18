@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -42,13 +41,12 @@ internal fun CardArchivalAddressFeature(
     val balanceWF = tokenEntity?.availableBalance ?: BigInteger.ZERO
 
     Card(
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(16.dp),
         modifier =
             Modifier
                 .padding(vertical = 4.dp)
                 .fillMaxWidth()
                 .height(IntrinsicSize.Min),
-        elevation = CardDefaults.cardElevation(10.dp),
         onClick = {
             sharedPref.edit {
                 putString(

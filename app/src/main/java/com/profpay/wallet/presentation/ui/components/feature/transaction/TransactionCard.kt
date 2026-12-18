@@ -1,78 +1,70 @@
 package com.profpay.wallet.presentation.ui.components.feature.transaction
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Card
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.paint
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 @Composable
-fun TransactionCard(
-    title: String,
+internal fun TransactionCard(
     details: String,
     amount: String,
     iconRes: Int,
+    tint: Color,
+    onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    onClick: () -> Unit = {},
-    extraContent: @Composable (() -> Unit) = {},
 ) {
-    Card(
-        modifier =
-            modifier
-                .padding(vertical = 4.dp)
-                .fillMaxWidth()
-                .shadow(7.dp, RoundedCornerShape(10.dp)),
-        onClick = { onClick() },
-    ) {
-        Column(modifier = Modifier.padding(vertical = 8.dp)) {
-            Row(
-                modifier = Modifier.fillMaxSize(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Row(
-                    modifier = Modifier.padding(start = 10.dp, end = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(
-                        modifier =
-                            Modifier
-                                .size(40.dp)
-                                .paint(
-                                    painterResource(id = iconRes),
-                                    contentScale = ContentScale.FillBounds,
-                                ),
-                    )
-                    Column(modifier = Modifier.padding(horizontal = 12.dp)) {
-                        Text(text = title, style = MaterialTheme.typography.bodyLarge)
-                        Text(text = details, style = MaterialTheme.typography.labelLarge)
-                    }
-                }
-                Text(
-                    text = amount,
-                    style = MaterialTheme.typography.labelMedium,
-                    textAlign = TextAlign.End,
-                    modifier = Modifier.padding(end = 12.dp),
-                )
-            }
+    val colors = MaterialTheme.colorScheme
 
-            extraContent()
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(colors.surface)
+            .clickable(role = Role.Button, onClickLabel = "Детали операции", onClick = onClick)
+            .heightIn(min = 50.dp)
+            .padding(horizontal = 14.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(9.dp),
+    ) {
+        Box(
+            modifier = Modifier.size(26.dp).background(tint.copy(alpha = 0.11f), CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(painterResource(iconRes), null, Modifier.size(15.dp), tint = tint)
+        }
+
+        FlowRow(
+            modifier = Modifier.weight(1f),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = details,
+                modifier = Modifier.padding(end = 6.dp),
+                style = MaterialTheme.typography.bodyMedium,
+                fontSize = 13.sp,
+                color = colors.onSurfaceVariant,
+            )
+            Text(amount, style = MaterialTheme.typography.bodySmall, color = colors.onSurface)
         }
     }
 }

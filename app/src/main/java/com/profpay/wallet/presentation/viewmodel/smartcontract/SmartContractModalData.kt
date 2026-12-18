@@ -24,4 +24,5 @@ data class SmartContractModalData(
 
 data class EstimateResourcePriceResult(
     val commission: Long,
+    val isLoading: Boolean = false,
 )

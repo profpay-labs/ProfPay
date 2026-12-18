@@ -1,6 +1,5 @@
 package com.profpay.data.transfer.service
 
-import android.database.sqlite.SQLiteConstraintException
 import com.profpay.core.common.di.IoDispatcher
 import com.profpay.core.tron.Tron
 import com.profpay.core.tron.model.Trc20TransactionData
@@ -66,7 +65,7 @@ class TransactionRecoveryService @Inject constructor(
                 contractAddress = USDT_CONTRACT_ADDRESS,
                 limit = TRANSACTION_LIMIT,
             ).onSuccess { transactions ->
-                transactions.forEach { transaction ->
+                transactions.filter { it.isUsdtTransfer() }.forEach { transaction ->
                     processUsdtTransaction(transaction, address)
                 }
 
@@ -97,7 +96,7 @@ class TransactionRecoveryService @Inject constructor(
 
         val amount = BigInteger(transaction.value)
 
-        insertTransactionSafely(
+        transactionLocalRepository.insertIfMissing(
             Transaction(
                 id = 0L,
                 txId = transaction.transactionId,
@@ -133,7 +132,7 @@ class TransactionRecoveryService @Inject constructor(
                 .onSuccess { transactions ->
                     transactions.forEach { transaction ->
                         val contract = transaction.rawData?.contract?.getOrNull(0)
-                        if (contract?.type == CONTRACT_TYPE_TRANSFER) {
+                        if (contract?.type == CONTRACT_TYPE_TRANSFER && transaction.ret.firstOrNull()?.contractRet == "SUCCESS") {
                             processTrxTransaction(transaction, address)
                         }
                     }
@@ -171,7 +170,7 @@ class TransactionRecoveryService @Inject constructor(
             else -> return
         }
 
-        insertTransactionSafely(
+        transactionLocalRepository.insertIfMissing(
             Transaction(
                 id = 0L,
                 txId = transaction.txId,
@@ -201,14 +200,6 @@ class TransactionRecoveryService @Inject constructor(
     // Helper methods
     // ══════════════════════════════════════════════════════════════════════
 
-    private suspend fun insertTransactionSafely(transaction: Transaction) {
-        try {
-            transactionLocalRepository.insert(transaction)
-        } catch (_: SQLiteConstraintException) {
-            // Транзакция уже существует — игнорируем
-        }
-    }
-
     private fun resolveTransactionType(senderId: Long?, receiverId: Long?): TransactionType {
         return when {
             senderId != null && receiverId != null -> TransactionType.BETWEEN_YOURSELF
@@ -220,7 +211,6 @@ class TransactionRecoveryService @Inject constructor(
 
     private companion object {
         const val BLOCKCHAIN_TRON = "Tron"
-        const val USDT_CONTRACT_ADDRESS = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
         const val TOKEN_USDT = "USDT"
         const val TOKEN_TRX = "TRX"
         const val CONTRACT_TYPE_TRANSFER = "TransferContract"

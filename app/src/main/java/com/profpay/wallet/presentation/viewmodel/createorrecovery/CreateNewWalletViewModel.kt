@@ -5,46 +5,47 @@ import androidx.lifecycle.viewModelScope
 import com.profpay.domain.wallet.model.GeneratedWalletData
 import com.profpay.domain.wallet.repository.WalletGenerationRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import javax.inject.Inject
 
 @HiltViewModel
 class CreateNewWalletViewModel @Inject constructor(
-    private val walletGenerationRepository: WalletGenerationRepository,
+    private val repository: WalletGenerationRepository,
 ) : ViewModel() {
+    private val current = MutableStateFlow<CreateNewWalletState>(CreateNewWalletState.Loading)
+    val state = current.asStateFlow()
 
-    private val _state: MutableStateFlow<CreateNewWalletState> =
-        MutableStateFlow(CreateNewWalletState.Loading)
+    private var started = false
 
-    val state: StateFlow<CreateNewWalletState> = _state.asStateFlow()
+    // Только экран выдачи фразы может запустить генерацию, в том числе после смерти процесса.
+    fun start() {
+        if (started) return
+        started = true
 
-    init {
-        createNewWallet()
-        observeGeneratedWallet()
-    }
-
-    private fun createNewWallet() {
         viewModelScope.launch {
-            walletGenerationRepository.generateNewWallet()
-        }
-    }
-
-    private fun observeGeneratedWallet() {
-        viewModelScope.launch {
-            walletGenerationRepository.generatedWallet.collect { walletData ->
-                _state.value = CreateNewWalletState.Success(walletData)
+            current.value = try {
+                CreateNewWalletState.Success(repository.generateNewWallet())
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                CreateNewWalletState.Failed
             }
         }
+    }
+
+    override fun onCleared() {
+        val generated = current.value as? CreateNewWalletState.Success
+        current.value = CreateNewWalletState.Loading
+        generated?.walletData?.entropy?.fill(0)
     }
 }
 
 sealed interface CreateNewWalletState {
     data object Loading : CreateNewWalletState
+    data object Failed : CreateNewWalletState
 
-    data class Success(
-        val walletData: GeneratedWalletData,
-    ) : CreateNewWalletState
+    data class Success(val walletData: GeneratedWalletData) : CreateNewWalletState
 }

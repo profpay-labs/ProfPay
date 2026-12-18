@@ -3,6 +3,8 @@ package com.profpay.core.database.dao
 import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.Query
+import androidx.room.Transaction
+import androidx.room.Update
 import com.profpay.core.database.entities.ProfileEntity
 import kotlinx.coroutines.flow.Flow
 
@@ -60,6 +62,30 @@ interface ProfileDao {
 
     @Query("UPDATE profile SET device_token = :deviceToken")
     suspend fun updateDeviceToken(deviceToken: String)
+
+    @Query("SELECT app_id FROM profile LIMIT 1")
+    suspend fun getSavedAppId(): String?
+
+    @Update
+    suspend fun updateProfile(profile: ProfileEntity): Int
+
+    @Transaction
+    suspend fun bindVerifiedProfile(profile: ProfileEntity) {
+        require(profile.userId != null && !profile.appId.isNullOrBlank() && !profile.deviceToken.isNullOrBlank())
+
+        val current = getProfile()
+        if (current == null) {
+            insertNewProfile(profile)
+            return
+        }
+
+        check(current.userId == null || current.userId == profile.userId)
+        check(current.appId.isNullOrBlank() || current.appId == profile.appId)
+
+        // Сохраняем локальную привязку Telegram и идентификатор строки.
+        val verified = current.copy(userId = profile.userId, appId = profile.appId, deviceToken = profile.deviceToken)
+        check(updateProfile(verified) == 1)
+    }
 
     @Query("UPDATE profile SET user_id = :userId")
     suspend fun updateUserId(userId: Long)

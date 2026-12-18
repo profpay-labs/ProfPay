@@ -9,7 +9,7 @@ import kotlinx.serialization.Serializable
 @Serializable
 data class WalletDataResponseDto(
     @SerialName("userId")
-    val userId: Long,
+    val userId: Long? = null,
     @SerialName("derivedIndices")
     val derivedIndices: List<Int>,
     @SerialName("timestamp")

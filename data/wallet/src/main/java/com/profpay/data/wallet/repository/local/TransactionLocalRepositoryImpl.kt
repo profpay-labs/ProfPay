@@ -17,9 +17,11 @@ class TransactionLocalRepositoryImpl @Inject constructor(
     private val transactionsDao: TransactionsDao,
 ) : TransactionLocalRepository {
 
-    override suspend fun insert(transaction: Transaction) {
-        transactionsDao.insertNewTransaction(transaction.toEntity())
-    }
+    override suspend fun insertIfMissing(transaction: Transaction): Boolean =
+        transactionsDao.insertIfMissing(transaction.toEntity())
+
+    override suspend fun recordIncoming(transaction: Transaction, eventKey: String): Boolean =
+        transactionsDao.recordIncoming(transaction.toEntity().copy(eventKey = eventKey))
 
     override suspend fun countByTxId(txId: String): Int {
         return transactionsDao.transactionExistsViaTxid(txId)

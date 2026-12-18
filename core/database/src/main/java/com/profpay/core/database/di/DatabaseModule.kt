@@ -3,6 +3,9 @@ package com.profpay.core.database.di
 import android.content.Context
 import androidx.room.Room
 import com.profpay.core.database.AppDatabase
+import com.profpay.core.database.HISTORY_MIGRATION
+import com.profpay.core.database.TRANSFER_ATTEMPT_MIGRATION
+import com.profpay.core.database.WALLET_SYNC_MIGRATION
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -22,5 +25,5 @@ object DatabaseModule {
         context,
         AppDatabase::class.java,
         AppDatabase.DATABASE_NAME,
-    ).build()
+    ).addMigrations(HISTORY_MIGRATION, TRANSFER_ATTEMPT_MIGRATION, WALLET_SYNC_MIGRATION).build()
 }

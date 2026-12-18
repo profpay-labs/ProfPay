@@ -1,6 +1,5 @@
 package com.profpay.data.transfer.service
 
-import android.database.sqlite.SQLiteConstraintException
 import com.profpay.core.tron.Tron
 import com.profpay.domain.transfer.repository.PendingTransactionLocalRepository
 import com.profpay.domain.wallet.model.Transaction
@@ -63,6 +62,7 @@ class IncomingTransactionProcessor @Inject constructor(
         tokenType: TransactionToken,
         blockTimestamp: Long,
         autoCheckAml: Boolean,
+        eventKey: String,
     ): ProcessResult {
         val senderAddressEntity = addressLocalRepository.getByAddress(from)
         val receiverAddressEntity = addressLocalRepository.getByAddress(to)
@@ -83,33 +83,31 @@ class IncomingTransactionProcessor @Inject constructor(
                 txId = txid,
             )
         } else {
-            try {
-                transactionLocalRepository.insert(
-                    Transaction(
-                        id = 0L,
-                        txId = txid,
-                        senderAddressId = senderAddressEntity?.id,
-                        receiverAddressId = receiverAddressEntity?.id,
-                        senderAddress = from,
-                        receiverAddress = to,
-                        walletId = addressEntity.walletId,
-                        tokenName = tokenSymbol,
-                        amount = amount,
-                        timestamp = blockTimestamp,
-                        status = "Success",
-                        isProcessed = false,
-                        type = when {
-                            senderAddressEntity?.id != null && receiverAddressEntity?.id != null -> TransactionType.BETWEEN_YOURSELF
-                            senderAddressEntity?.id != null -> TransactionType.SEND
-                            else -> TransactionType.RECEIVE
-                        },
-                        statusCode = TransactionStatusCode.SUCCESS,
-                        commission = BigInteger.ZERO,
-                    ),
-                )
-            } catch (_: SQLiteConstraintException) {
-                return ProcessResult.Skipped
-            }
+            val claimed = transactionLocalRepository.recordIncoming(
+                Transaction(
+                    id = 0L,
+                    txId = txid,
+                    senderAddressId = senderAddressEntity?.id,
+                    receiverAddressId = receiverAddressEntity?.id,
+                    senderAddress = from,
+                    receiverAddress = to,
+                    walletId = addressEntity.walletId,
+                    tokenName = tokenSymbol,
+                    amount = amount,
+                    timestamp = blockTimestamp,
+                    status = "Success",
+                    isProcessed = false,
+                    type = when {
+                        senderAddressEntity?.id != null && receiverAddressEntity?.id != null -> TransactionType.BETWEEN_YOURSELF
+                        senderAddressEntity?.id != null -> TransactionType.SEND
+                        else -> TransactionType.RECEIVE
+                    },
+                    statusCode = TransactionStatusCode.SUCCESS,
+                    commission = BigInteger.ZERO,
+                ),
+                eventKey,
+            )
+            if (!claimed) return ProcessResult.Skipped
         }
 
         // Обновляем баланс отправителя
@@ -152,6 +150,7 @@ class IncomingTransactionProcessor @Inject constructor(
         amountStr: String,
         tokenSymbol: String,
         blockTimestamp: Long,
+        eventKey: String,
     ): CentralAddressResult = coroutineScope {
         val (senderAddressEntity, receiverAddressEntity) = listOf(
             async { addressLocalRepository.getByAddress(from) },
@@ -160,29 +159,27 @@ class IncomingTransactionProcessor @Inject constructor(
 
         val amount = BigInteger(amountStr)
 
-        try {
-            transactionLocalRepository.insert(
-                Transaction(
-                    id = 0L,
-                    txId = txid,
-                    senderAddressId = senderAddressEntity?.id,
-                    receiverAddressId = receiverAddressEntity?.id,
-                    senderAddress = from,
-                    receiverAddress = to,
-                    walletId = 0,
-                    tokenName = tokenSymbol,
-                    amount = amount,
-                    timestamp = blockTimestamp,
-                    status = "Success",
-                    isProcessed = false,
-                    type = TransactionType.CENTRAL_ADDRESS,
-                    statusCode = TransactionStatusCode.SUCCESS,
-                    commission = BigInteger.ZERO,
-                ),
-            )
-        } catch (_: SQLiteConstraintException) {
-            return@coroutineScope CentralAddressResult.Skipped
-        }
+        val claimed = transactionLocalRepository.recordIncoming(
+            Transaction(
+                id = 0L,
+                txId = txid,
+                senderAddressId = senderAddressEntity?.id,
+                receiverAddressId = receiverAddressEntity?.id,
+                senderAddress = from,
+                receiverAddress = to,
+                walletId = 0,
+                tokenName = tokenSymbol,
+                amount = amount,
+                timestamp = blockTimestamp,
+                status = "Success",
+                isProcessed = false,
+                type = TransactionType.CENTRAL_ADDRESS,
+                statusCode = TransactionStatusCode.SUCCESS,
+                commission = BigInteger.ZERO,
+            ),
+            eventKey,
+        )
+        if (!claimed) return@coroutineScope CentralAddressResult.Skipped
 
         val centralAddress = centralAddressLocalRepository.get()
             ?: return@coroutineScope CentralAddressResult.Skipped

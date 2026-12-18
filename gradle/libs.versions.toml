@@ -18,6 +18,7 @@ jbcrypt = "0.4"
 junit = "4.13.2"
 junitJupiter = "6.0.1"
 junitVersion = "1.2.1"
+androidxTestRunner = "1.6.2"
 coroutines = "1.10.2"
 compose = "2024.06.00"
 kotlinBip39 = "1.0.9"
@@ -75,6 +76,7 @@ androidx-espresso-core = { module = "androidx.test.espresso:espresso-core", vers
 androidx-graphics-shapes = { module = "androidx.graphics:graphics-shapes", version.ref = "graphicsShapes" }
 androidx-hilt-navigation-compose = { module = "androidx.hilt:hilt-navigation-compose", version.ref = "hiltNavigationCompose" }
 androidx-junit = { module = "androidx.test.ext:junit", version.ref = "junitVersion" }
+androidx-test-runner = { module = "androidx.test:runner", version.ref = "androidxTestRunner" }
 androidx-work-runtime = { module = "androidx.work:work-runtime-ktx", version.ref = "workRuntime" }
 androidx-lifecycle-process = { module = "androidx.lifecycle:lifecycle-process", version.ref = "lifecycleProcess" }
 androidx-material3 = { module = "androidx.compose.material3:material3" }
@@ -98,6 +100,7 @@ javax-annotation-api = { module = "javax.annotation:javax.annotation-api", versi
 jbcrypt = { module = "org.mindrot:jbcrypt", version.ref = "jbcrypt" }
 junit = { module = "junit:junit", version.ref = "junit" }
 junit-jupiter = { module = "org.junit.jupiter:junit-jupiter", version.ref = "junitJupiter" }
+junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher", version.ref = "junitJupiter" }
 kotlin-bip39 = { module = "cash.z.ecc.android:kotlin-bip39", version.ref = "kotlinBip39" }
 kotlin-gradle-plugin = { module = "org.jetbrains.kotlin:kotlin-gradle-plugin", version.ref = "kotlinGradlePlugin" }
 kotlin-test = { module = "org.jetbrains.kotlin:kotlin-test" }

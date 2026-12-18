@@ -4,59 +4,69 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
-import android.net.NetworkRequest
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import javax.inject.Inject
 import javax.inject.Singleton
 
-/**
- * Мониторит состояние сетевого подключения устройства.
- *
- * Предоставляет реактивный StateFlow с текущим статусом соединения.
- * Автоматически регистрируется на системные события сети при создании.
- */
-@Singleton
-class NetworkMonitor @Inject constructor(
-    @ApplicationContext private val context: Context,
+enum class ConnectionIssue { Internet, Server, Tron, Profile }
+
+data class ConnectionState(
+    val internet: Boolean = true,
+    val serverUnavailable: Boolean = false,
+    val tronUnavailable: Boolean = false,
+    val profilePending: Boolean = false,
 ) {
-    private val connectivityManager =
-        context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-
-    private val _isConnected = MutableStateFlow(checkCurrentConnection())
-    val isConnected: StateFlow<Boolean> = _isConnected.asStateFlow()
-
-    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
-        override fun onAvailable(network: Network) {
-            _isConnected.value = true
+    val issue: ConnectionIssue?
+        get() = when {
+            !internet -> ConnectionIssue.Internet
+            serverUnavailable -> ConnectionIssue.Server
+            tronUnavailable -> ConnectionIssue.Tron
+            profilePending -> ConnectionIssue.Profile
+            else -> null
         }
+}
 
-        override fun onLost(network: Network) {
-            // При потере сети проверяем, есть ли другие активные соединения
-            _isConnected.value = checkCurrentConnection()
-        }
-
-        override fun onUnavailable() {
-            _isConnected.value = false
-        }
-    }
+@Singleton
+class NetworkMonitor @Inject constructor(@ApplicationContext context: Context) {
+    private val manager = context.getSystemService(ConnectivityManager::class.java)
+    private val current = MutableStateFlow(ConnectionState(internet = validated()))
+    val state = current.asStateFlow()
+    val isConnected = state.map { it.internet }.distinctUntilChanged()
 
     init {
-        register()
+        // Следим за маршрутом по умолчанию. Подключение к Wi-Fi ещё не означает доступ в интернет.
+        manager.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+                current.update { it.copy(internet = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) }
+            }
+
+            override fun onLost(network: Network) {
+                current.update { it.copy(internet = false) }
+            }
+        })
     }
 
-    private fun register() {
-        val request = NetworkRequest.Builder()
-            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-            .build()
-        connectivityManager.registerNetworkCallback(request, networkCallback)
+    private fun validated(): Boolean = manager.getNetworkCapabilities(manager.activeNetwork)
+        ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+
+    fun recheck() {
+        current.update { it.copy(internet = validated()) }
     }
 
-    private fun checkCurrentConnection(): Boolean {
-        val activeNetwork = connectivityManager.activeNetwork ?: return false
-        val capabilities = connectivityManager.getNetworkCapabilities(activeNetwork) ?: return false
-        return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    fun serverUnavailable(unavailable: Boolean) {
+        current.update { it.copy(serverUnavailable = unavailable) }
+    }
+
+    fun tronUnavailable(unavailable: Boolean) {
+        current.update { it.copy(tronUnavailable = unavailable) }
+    }
+
+    fun profilePending(pending: Boolean) {
+        current.update { it.copy(profilePending = pending) }
     }
 }

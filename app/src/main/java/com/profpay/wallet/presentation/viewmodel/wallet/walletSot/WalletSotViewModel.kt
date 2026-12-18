@@ -9,13 +9,13 @@ import androidx.lifecycle.viewModelScope
 import com.profpay.core.common.di.IoDispatcher
 import com.profpay.core.security.CryptoManager
 import com.profpay.core.tron.Tron
+import com.profpay.core.tron.network.TronUnavailableException
 import com.profpay.domain.user.repository.local.ProfileLocalRepository
 import com.profpay.domain.wallet.ActiveWalletManager
 import com.profpay.domain.wallet.model.GeneralAddressUpdateParams
 import com.profpay.domain.wallet.model.SotAddressParams
 import com.profpay.domain.wallet.model.UpdateDerivedIndexParams
 import com.profpay.domain.wallet.model.local.AddressWithTokensLocal
-import com.profpay.domain.wallet.model.local.CentralAddressLocal
 import com.profpay.domain.wallet.model.local.TokenLocal
 import com.profpay.domain.wallet.model.local.WalletAddressLocal
 import com.profpay.domain.wallet.repository.WalletRepository
@@ -25,10 +25,10 @@ import com.profpay.domain.wallet.repository.local.TokenLocalRepository
 import com.profpay.domain.wallet.repository.local.WalletProfileLocalRepository
 import com.profpay.wallet.presentation.viewmodel.dto.BlockchainName
 import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.launch
 import java.math.BigInteger
 import javax.inject.Inject
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.launch
 
 @HiltViewModel
 class WalletSotViewModel @Inject constructor(
@@ -135,32 +135,24 @@ class WalletSotViewModel @Inject constructor(
             }
         }
 
-        val isCentralAddressExists = centralAddressLocalRepository.exists()
-        if (!isCentralAddressExists) {
-            val address = tron.addressUtilities.generateSingleAddress()
-            centralAddressLocalRepository.insert(
-                CentralAddressLocal(
-                    address = address.address,
-                    publicKey = address.publicKey,
-                    privateKey = address.privateKey,
-                ),
-            )
-        }
-
         val centralAddress = centralAddressLocalRepository.get()
         if (centralAddress != null) {
-            val balance = tron.addressUtilities.getTrxBalance(centralAddress.address)
-            if (balance >= BigInteger.valueOf(1_500_000)) {
-                val newBalance = tron.addressUtilities.getTrxBalance(centralAddress.address)
-                if (newBalance < BigInteger.valueOf(1_000_000)) return@launch
-                if (!tron.addressUtilities.isAddressActivated(address)) {
-                    tron.transactions.trxTransfer(
-                        fromAddress = centralAddress.address,
-                        toAddress = address,
-                        privateKey = centralAddress.privateKey,
-                        amount = 1_000,
-                    )
+            try {
+                val balance = tron.addressUtilities.getTrxBalance(centralAddress.address)
+                if (balance >= BigInteger.valueOf(1_500_000)) {
+                    val newBalance = tron.addressUtilities.getTrxBalance(centralAddress.address)
+                    if (newBalance < BigInteger.valueOf(1_000_000)) return@launch
+                    if (!tron.addressUtilities.isAddressActivated(address)) {
+                        tron.transactions.trxTransfer(
+                            fromAddress = centralAddress.address,
+                            toAddress = address,
+                            privateKey = centralAddress.privateKey,
+                            amount = 1_000,
+                        )
+                    }
                 }
+            } catch (e: TronUnavailableException) {
+                Log.w("WalletSot", "Не удалось проверить активацию адреса. Сеть TRON недоступна")
             }
         }
     }

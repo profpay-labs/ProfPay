@@ -1,96 +1,80 @@
 package com.profpay.wallet.presentation.ui.screens.wallet
 
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.livedata.observeAsState
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.profpay.core.common.converter.toTokenAmount
-import com.profpay.domain.wallet.model.TransactionSummary
 import com.profpay.wallet.presentation.ui.components.custom.CustomBottomCard
 import com.profpay.wallet.presentation.ui.components.custom.CustomScaffoldWallet
 import com.profpay.wallet.presentation.ui.components.custom.CustomTopAppBar
-import com.profpay.wallet.presentation.ui.components.feature.transaction.TransactionCardType
-import com.profpay.wallet.presentation.ui.components.feature.transaction.TransactionHistoryList
-import com.profpay.wallet.presentation.ui.feature.wallet.walletAddress.TopCardForWalletAddressFeature
-import com.profpay.wallet.presentation.viewmodel.dto.TokenName
+import com.profpay.wallet.presentation.ui.feature.wallet.transaction.CentralHistoryList
+import com.profpay.wallet.presentation.ui.feature.wallet.walletAddress.CentralAddressBalance
 import com.profpay.wallet.presentation.viewmodel.wallet.transaction.CentralAddressTxHistoryViewModel
-import rememberStackedSnackbarHostState
-import java.math.BigInteger
+import com.profpay.wallet.presentation.viewmodel.wallet.transaction.CentralHistory
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun CentralAddressTxHistoryScreen(
     goToBack: () -> Unit,
     viewModel: CentralAddressTxHistoryViewModel = hiltViewModel(),
 ) {
-    val groupedAllTransaction by viewModel.groupedAllTransaction.collectAsStateWithLifecycle()
+    val history by viewModel.history.collectAsStateWithLifecycle()
+    CentralAddressContent(history, goToBack)
+}
 
-    var address by remember { mutableStateOf("empty") }
-    var balanceTRX by remember { mutableStateOf(BigInteger.ZERO) }
+@Composable
+internal fun CentralAddressContent(
+    history: CentralHistory?,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var hidden by rememberSaveable { mutableStateOf(false) }
 
-    val stackedSnackbarHostState = rememberStackedSnackbarHostState()
-
-    val transactionsByAddressSender by viewModel
-        .getTransactionsByAddressAndTokenLD(
-            walletId = 0,
-            address = address,
-            tokenName = "TRX",
-            isSender = true,
-            isCentralAddress = true,
-        ).observeAsState(emptyList())
-
-    val transactionsByAddressReceiver by viewModel
-        .getTransactionsByAddressAndTokenLD(
-            walletId = 0,
-            address = address,
-            tokenName = "TRX",
-            isSender = false,
-            isCentralAddress = true,
-        ).observeAsState(emptyList())
-
-    val centralAddress by viewModel.getCentralAddressLiveData().observeAsState()
-
-    val allTransaction: List<TransactionSummary> =
-        transactionsByAddressSender + transactionsByAddressReceiver
-
-    LaunchedEffect(allTransaction) {
-        if (allTransaction.isEmpty()) return@LaunchedEffect
-        viewModel.groupTransactions(allTransaction)
-    }
-
-    LaunchedEffect(centralAddress) {
-        if (centralAddress != null) {
-            address = centralAddress!!.address
-            balanceTRX = centralAddress!!.trxBalance
+    CustomScaffoldWallet(modifier, headerHeight = 250.dp) { bottom ->
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val networkFits = maxWidth >= 160.dp + with(LocalDensity.current) { 195.sp.toDp() }
+            CustomTopAppBar(title = "Центральный адрес", goToBack = onBack, showNetwork = networkFits)
         }
-    }
-    CustomScaffoldWallet(stackedSnackbarHostState = stackedSnackbarHostState) { bottomPadding ->
-        CustomTopAppBar(title = "Центральный адрес", goToBack = { goToBack() })
-        TopCardForWalletAddressFeature(
-            tokenNameObj = TokenName.TRX,
-            tokenBalanceWithoutFrozen = "${balanceTRX.toTokenAmount()}",
+
+        CentralAddressBalance(
+            balanceSun = history?.balanceSun,
+            hidden = hidden,
+            onToggle = { hidden = !hidden },
+            modifier = Modifier.align(Alignment.CenterHorizontally).widthIn(max = 560.dp).fillMaxWidth(),
         )
+
         CustomBottomCard(
-            modifier = Modifier.weight(0.8f),
-            modifierColumn = Modifier.padding(vertical = 4.dp),
-            bottomPadding = bottomPadding,
+            modifier = Modifier.weight(1f),
+            bottomPadding = if (history?.days.isNullOrEmpty()) bottom else 0f,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            TransactionHistoryList(
-                groupedTransaction = groupedAllTransaction,
-                type = TransactionCardType.CA,
-            )
+            when {
+                history == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator()
+                }
+                history.days.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text("Операций пока нет", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                else -> key(history.address) {
+                    CentralHistoryList(history, hidden, Modifier.widthIn(max = 560.dp).fillMaxSize())
+                }
+            }
         }
     }
 }

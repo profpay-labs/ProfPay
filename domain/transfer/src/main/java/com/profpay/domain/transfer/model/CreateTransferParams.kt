@@ -6,6 +6,7 @@ package com.profpay.domain.transfer.model
 data class CreateTransferParams(
     val userId: Long,
     val txId: String,
+    val requestId: String,
     val token: TransferToken,
     val transactionData: TransactionData,
     val commissionData: TransferCommissionData,

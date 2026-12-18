@@ -1,27 +1,31 @@
-
 package com.profpay.data.wallet.repository
 
-import android.util.Log
+import androidx.room.withTransaction
 import com.profpay.core.database.AppDatabase
 import com.profpay.core.database.entities.wallet.AddressEntity
+import com.profpay.core.database.entities.wallet.TokenEntity
 import com.profpay.core.database.entities.wallet.WalletProfileEntity
-import com.profpay.core.network.exception.GrpcRequestException
-import com.profpay.core.network.exception.GrpcResponseException
 import com.profpay.core.security.CryptoManager
+import com.profpay.core.tron.api.TronAddressApi
+import com.profpay.data.wallet.mapper.AddressMapper.toLocal
 import com.profpay.domain.user.model.local.UserProfile
-import com.profpay.domain.user.repository.UserRepository
 import com.profpay.domain.user.repository.local.ProfileLocalRepository
+import com.profpay.domain.wallet.model.RecoveryResult
 import com.profpay.domain.wallet.model.TokenType
 import com.profpay.domain.wallet.model.WalletAddressesData
 import com.profpay.domain.wallet.repository.WalletCreationRepository
-import java.util.UUID
+import com.profpay.domain.wallet.repository.WalletRepository
+import java.math.BigInteger
 import javax.inject.Inject
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 class WalletCreationRepositoryImpl @Inject constructor(
     private val profileLocalRepository: ProfileLocalRepository,
-    private val userRepository: UserRepository,
     private val cryptoManager: CryptoManager,
     private val database: AppDatabase,
+    private val tron: TronAddressApi,
+    private val remote: WalletRepository,
 ) : WalletCreationRepository {
 
     override fun getWalletAlias(addressesData: WalletAddressesData): String? {
@@ -30,11 +34,16 @@ class WalletCreationRepositoryImpl @Inject constructor(
             ?.address
     }
 
-    override suspend fun insertNewCryptoAddresses(addressesData: WalletAddressesData): Long {
+    override suspend fun insertNewCryptoAddresses(
+        addressesData: WalletAddressesData,
+        profile: UserProfile?,
+    ): Long {
         val walletAlias = getWalletAlias(addressesData)
             ?: throw IllegalStateException("Главный адрес кошелька не найден")
 
-        val (iv, cipherText) = cryptoManager.encrypt(walletAlias, addressesData.entropy)
+        val (iv, cipherText) = withContext(Dispatchers.IO) {
+            cryptoManager.encrypt(walletAlias, addressesData.entropy)
+        }
 
         val defaultTokenNames = TokenType.entries.map { it.tokenName }
         val blockchainName = TokenType.TRX.blockchainName
@@ -51,53 +60,115 @@ class WalletCreationRepositoryImpl @Inject constructor(
             )
         }
 
-        return database.insertWalletWithAddressesAndTokens(
-            walletProfile = WalletProfileEntity(
-                name = "",
-                iv = iv,
-                cipherText = cipherText,
-            ),
-            addresses = addressList,
-            defaultTokenNames = defaultTokenNames,
-        )
-    }
+        val wallet = WalletProfileEntity(name = "", iv = iv, cipherText = cipherText)
 
-    override suspend fun registerUserDevice(
-        userId: Long,
-        deviceToken: String,
-    ) {
-        val uuid = UUID.randomUUID().toString()
+        return database.withTransaction {
+            if (profile != null) profileLocalRepository.create(profile)
 
-        runCatching {
-            userRepository.registerDevice(userId, deviceToken, uuid)
-                .fold(
-                    onSuccess = {
-                        profileLocalRepository.create(
-                            UserProfile(
-                                userId = userId,
-                                appId = uuid,
-                                deviceToken = deviceToken,
-                                isActive = true
-                            ),
-                        )
-                        Log.i(TAG, "Device successfully registered for userId=$userId")
-                    },
-                    onFailure = { e ->
-                        throw GrpcResponseException("Failed to registerUserDevice", e)
-                            .also {
-                                Log.e(TAG, it.message, e)
-                            }
-                    },
-                )
-        }.onFailure { e ->
-            throw GrpcRequestException("Unexpected error while registerUserDevice", e)
-                .also {
-                    Log.e(TAG, it.message, e)
-                }
+            database.insertWalletWithAddressesAndTokens(wallet, addressList, defaultTokenNames)
         }
     }
 
-    private companion object {
-        const val TAG = "WalletCreationRepositoryImpl"
+    override suspend fun restoreDeletedWallet(recovery: RecoveryResult.Success.Local) {
+        database.withTransaction {
+            val profiles = database.getWalletProfileDao()
+            val id = recovery.walletId
+            val stored = database.getAddressDao().getWalletAddresses(id)
+
+            // Между проверкой фразы и подтверждением набор сот или сам профиль мог измениться.
+            check(stored.isNotEmpty() && stored.map { it.toLocal() } == recovery.addresses)
+            check(profiles.getWalletNameById(id) == null)
+
+            // Возвращаем только профиль. Старые wallet_id и address_id связывают обе стороны переводов.
+            profiles.insert(
+                WalletProfileEntity(
+                    id = id,
+                    name = "Wallet $id",
+                    iv = recovery.cipher.iv,
+                    cipherText = recovery.cipher.cipherText,
+                ),
+            )
+        }
+    }
+
+    override suspend fun repairIncompleteWallet(walletId: Long) {
+        val addresses = database.getAddressDao()
+        val stored = addresses.getWalletAddresses(walletId)
+        val root = stored.single { it.isGeneralAddress }
+        val visible = stored.filter { it.sotIndex >= 0 }
+
+        if (visible.size == 7) {
+            database.withTransaction { fillMissingTokens(stored) }
+            return
+        }
+
+        check(visible.size < 7)
+        val indices = remote.getWalletData(root.address).getOrThrow().derivedIndices.filterNot { it == 0 }
+        require(indices.size == 6 && indices.distinct().size == 6 && indices.all { it in 1..998 })
+
+        val cipher = database.getWalletProfileDao().getWalletCipherData(walletId)
+        val entropy = cryptoManager.decrypt(root.address, cipher.iv, cipher.cipherText)
+        val missing = try {
+            deriveMissing(walletId, stored, indices, entropy)
+        } finally {
+            entropy.fill(0)
+        }
+
+        database.withTransaction {
+            check(database.getWalletProfileDao().getWalletNameById(walletId) != null)
+            check(addresses.getWalletAddresses(walletId) == stored)
+
+            for (row in missing) addresses.insert(row)
+            fillMissingTokens(addresses.getWalletAddresses(walletId))
+        }
+    }
+
+    private fun deriveMissing(
+        walletId: Long,
+        stored: List<AddressEntity>,
+        indices: List<Int>,
+        entropy: ByteArray,
+    ): List<AddressEntity> {
+        val slots = (listOf(0) + indices).withIndex().associate { it.value to it.index.toByte() }
+        val existing = stored.associateBy { it.sotDerivationIndex }
+        check(existing.size == stored.size)
+
+        // Не меняем индексы, уже занятые архивными или действующими сотами.
+        for (row in stored) {
+            val index = row.sotDerivationIndex
+            check(index >= 0 && row.isGeneralAddress == (index == 0))
+            check((slots[index] ?: (-1).toByte()) == row.sotIndex)
+
+            val derived = tron.deriveKeyAtIndex(entropy, index.toLong())
+            check(tron.publicKeyToAddress(derived.publicKeyBytes) == row.address)
+        }
+
+        return (1..indices.max()).filterNot(existing::containsKey).map { index ->
+            val derived = tron.deriveKeyAtIndex(entropy, index.toLong())
+
+            AddressEntity(
+                walletId = walletId,
+                blockchainName = TokenType.TRX.blockchainName,
+                address = checkNotNull(tron.publicKeyToAddress(derived.publicKeyBytes)),
+                publicKey = derived.publicKeyHex,
+                isGeneralAddress = false,
+                sotIndex = slots[index] ?: -1,
+                sotDerivationIndex = index,
+            )
+        }
+    }
+
+    private suspend fun fillMissingTokens(rows: List<AddressEntity>) {
+        val tokens = database.getTokenDao()
+        for (row in rows) {
+            val id = checkNotNull(row.addressId)
+            val present = tokens.names(id)
+
+            for (type in TokenType.entries) {
+                if (type.tokenName !in present) {
+                    tokens.insert(TokenEntity(addressId = id, tokenName = type.tokenName, balance = BigInteger.ZERO))
+                }
+            }
+        }
     }
 }

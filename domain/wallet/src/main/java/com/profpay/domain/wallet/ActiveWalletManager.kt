@@ -31,10 +31,9 @@ interface ActiveWalletManager {
      */
     fun hasActiveWallet(): Boolean
 
-    companion object {
-        /** Значение по умолчанию для первого кошелька */
-        const val DEFAULT_WALLET_ID = 1L
+    suspend fun restoreSelection()
 
+    companion object {
         /** Значение, означающее отсутствие кошелька */
         const val NO_WALLET_ID = -1L
     }

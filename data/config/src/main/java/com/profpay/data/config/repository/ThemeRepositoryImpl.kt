@@ -12,7 +12,7 @@ import javax.inject.Singleton
 @Singleton
 class ThemeRepositoryImpl @Inject constructor(
     private val sharedPreferences: SharedPreferences,
-) : ThemeRepository {
+) : ThemeRepository, SharedPreferences.OnSharedPreferenceChangeListener {
 
     private val _themeValue = MutableStateFlow(
         sharedPreferences.getInt(KEY_THEME, DEFAULT_THEME)
@@ -21,10 +21,13 @@ class ThemeRepositoryImpl @Inject constructor(
     override val themeValue: StateFlow<Int> = _themeValue.asStateFlow()
 
     init {
-        sharedPreferences.registerOnSharedPreferenceChangeListener { _, key ->
-            if (key == KEY_THEME) {
-                _themeValue.value = sharedPreferences.getInt(KEY_THEME, DEFAULT_THEME)
-            }
+        // SharedPreferences хранит слабую ссылку. Сам репозиторий живёт всё время работы приложения.
+        sharedPreferences.registerOnSharedPreferenceChangeListener(this)
+    }
+
+    override fun onSharedPreferenceChanged(sharedPreferences: SharedPreferences, key: String?) {
+        if (key == KEY_THEME || key == null) {
+            _themeValue.value = sharedPreferences.getInt(KEY_THEME, DEFAULT_THEME)
         }
     }
 

@@ -1,268 +1,219 @@
 package com.profpay.wallet.presentation.ui.screens.wallet
 
-import android.app.DownloadManager
 import android.content.ActivityNotFoundException
-import android.content.ContentValues
-import android.content.Context
+import android.content.ClipData
 import android.content.Intent
-import android.os.Environment
-import android.provider.MediaStore
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.livedata.observeAsState
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.core.net.toUri
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.profpay.core.common.converter.toTokenAmount
-import com.profpay.core.common.ext.toBigInteger
-import com.profpay.core.common.format.formatCurrency
-import com.profpay.core.database.entities.wallet.TransactionStatusCode
-import com.profpay.core.database.entities.wallet.getTransactionStatusName
-import com.profpay.wallet.presentation.ui.components.custom.CustomBottomCard
+import com.profpay.domain.wallet.model.Transaction
 import com.profpay.wallet.presentation.ui.components.custom.CustomScaffoldWallet
-import com.profpay.wallet.presentation.ui.components.custom.CustomTopAppBar
-import com.profpay.wallet.presentation.ui.feature.wallet.txdetails.CardTextForTxDetailsFeature
-import com.profpay.wallet.presentation.ui.feature.wallet.txdetails.aml.AmlAndButtonGetAmlForTXDetailsFeature
+import com.profpay.wallet.presentation.ui.components.custom.SuccessCapsuleSpace
+import com.profpay.wallet.presentation.ui.components.custom.WalletMessages
+import com.profpay.wallet.presentation.ui.components.custom.rememberWalletMessages
+import com.profpay.wallet.presentation.ui.connection.LocalConnection
+import com.profpay.wallet.presentation.ui.feature.wallet.txdetails.TransactionHeader
+import com.profpay.wallet.presentation.ui.feature.wallet.txdetails.TransactionRoute
+import com.profpay.wallet.presentation.ui.feature.wallet.txdetails.TransactionTitle
+import com.profpay.wallet.presentation.ui.feature.wallet.txdetails.aml.AmlSection
+import com.profpay.wallet.presentation.ui.screens.wallet.aml.openPdfFile
+import com.profpay.wallet.presentation.ui.screens.wallet.aml.savePdfToDownloads
 import com.profpay.wallet.presentation.ui.shared.sharedPref
-import com.profpay.wallet.presentation.ui.shared.utils.convertTimestampToDateTime
-import com.profpay.wallet.presentation.viewmodel.dto.TokenName
+import com.profpay.wallet.presentation.ui.theme.isGraphite
 import com.profpay.wallet.presentation.viewmodel.wallet.TXDetailsViewModel
+import com.profpay.wallet.presentation.viewmodel.wallet.aml.AmlPaymentUiEvent
+import com.profpay.wallet.presentation.viewmodel.wallet.aml.AmlUiState
 import com.profpay.wallet.presentation.viewmodel.wallet.aml.PdfDownloadUiEvent
-import rememberStackedSnackbarHostState
-import java.math.BigInteger
+import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TXDetailsScreen(
     goToBack: () -> Unit,
     viewModel: TXDetailsViewModel = hiltViewModel(),
 ) {
-    val amlState by viewModel.amlState.collectAsStateWithLifecycle()
-    val pdfDownloadEvent by viewModel.pdfDownloadEvent.collectAsStateWithLifecycle()
-    val rate by viewModel.trxUsdtRate.collectAsStateWithLifecycle()
+    val preferences = sharedPref()
+    val transactionId = rememberSaveable { preferences.getLong("transaction_id", 0L) }
+    if (transactionId <= 0) {
+        LaunchedEffect(Unit) { goToBack() }
+        return
+    }
+    val transaction by remember(viewModel, transactionId) {
+        viewModel.observeTransaction(transactionId)
+    }.collectAsStateWithLifecycle(initialValue = null)
 
-    val sharedPref = sharedPref()
-
-    val transactionId = sharedPref.getLong("transaction_id", 1)
-
-    val stackedSnackbarHostState = rememberStackedSnackbarHostState()
-
-    val transactionEntity by viewModel.getTransactionLiveDataById(transactionId).observeAsState()
-
-    val amlFeeResult by viewModel.amlFeeResult.collectAsStateWithLifecycle()
     val walletName by viewModel.walletName.collectAsStateWithLifecycle()
+    val rate by viewModel.trxUsdtRate.collectAsStateWithLifecycle()
+    val messages = rememberWalletMessages()
+    val clipboard = LocalClipboard.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
 
-    val (isReceive, setIsReceive) = remember { mutableStateOf(false) }
-    val (_, setIsProcessed) = remember { mutableStateOf(false) }
-    val (amlReleaseDialog, setAmlReleaseDialog) = remember { mutableStateOf(false) }
-    var dollarAmount by remember { mutableStateOf("0.0") }
+    LaunchedEffect(viewModel, transaction?.walletId) {
+        transaction?.let { viewModel.loadWallet(it.walletId) }
+    }
+
+    CustomScaffoldWallet(
+        messages = messages,
+        headerHeight = 310.dp,
+    ) { bottomPadding ->
+        TransactionTitle(goToBack)
+        SuccessCapsuleSpace()
+
+        val tx = transaction
+        if (tx == null) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                val colors = MaterialTheme.colorScheme
+                CircularProgressIndicator(color = if (colors.isGraphite) colors.primary else colors.onPrimary)
+            }
+        } else {
+            TransactionDetailsContent(
+                tx = tx,
+                walletName = walletName,
+                trxRate = rate,
+                bottomPadding = bottomPadding.dp,
+                onCopy = { value ->
+                    scope.launch {
+                        val confirmation = if (value == tx.txId) "Хеш скопирован" else "Адрес скопирован"
+                        messages.copy(clipboard, ClipData.newPlainText("ProfPay", value), confirmation)
+                    }
+                },
+                onExplore = { url ->
+                    try {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
+                    } catch (_: ActivityNotFoundException) {
+                        messages.signal("Tronscan", "Не найден браузер")
+                    }
+                },
+                aml = { TransactionAml(tx, walletName, viewModel, messages) },
+            )
+        }
+    }
+}
+
+@Composable
+internal fun TransactionDetailsContent(
+    tx: Transaction,
+    walletName: String?,
+    trxRate: Double,
+    onCopy: (String) -> Unit,
+    onExplore: (String) -> Unit,
+    bottomPadding: Dp,
+    modifier: Modifier = Modifier,
+    aml: @Composable () -> Unit,
+) {
+    val background = MaterialTheme.colorScheme.background
+
+    BoxWithConstraints(modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = maxHeight),
+        ) {
+            TransactionHeader(tx, trxRate)
+
+            Column(
+                modifier = Modifier.fillMaxWidth()
+                    .background(background, RoundedCornerShape(topStart = 27.dp, topEnd = 27.dp))
+                    .padding(start = 15.dp, end = 15.dp, top = 16.dp, bottom = 20.dp + bottomPadding),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                TransactionRoute(tx, walletName, onCopy, onExplore)
+                if (tx.receiverAddressId != null) aml()
+            }
+
+            Spacer(Modifier.weight(1f).fillMaxWidth().background(background))
+        }
+    }
+}
+
+@Composable
+private fun TransactionAml(
+    tx: Transaction,
+    walletName: String?,
+    viewModel: TXDetailsViewModel,
+    messages: WalletMessages,
+) {
+    val state by viewModel.amlState.collectAsStateWithLifecycle()
+    val fee by viewModel.amlFee.collectAsStateWithLifecycle()
+    val payment by viewModel.amlPaymentEvent.collectAsStateWithLifecycle()
+    val pdf by viewModel.pdfDownloadEvent.collectAsStateWithLifecycle()
+
+    val connection = LocalConnection.current
+    LaunchedEffect(viewModel, tx.txId, tx.receiverAddress, tx.tokenName, connection.issue) {
+        if (connection.issue != null) return@LaunchedEffect
+        viewModel.loadAmlReport(tx)
+        viewModel.loadAmlFee()
+    }
+
+    LaunchedEffect(payment) {
+        when (val event = payment) {
+            is AmlPaymentUiEvent.Success -> messages.success("Запрос AML отправлен")
+            is AmlPaymentUiEvent.Error -> messages.critical(event.title, event.message)
+            AmlPaymentUiEvent.Idle, AmlPaymentUiEvent.Loading -> return@LaunchedEffect
+        }
+        viewModel.resetAmlPaymentEvent()
+    }
 
     val context = LocalContext.current
-
-    // Обработка скачивания PDF
-    LaunchedEffect(pdfDownloadEvent) {
-        when (val event = pdfDownloadEvent) {
+    LaunchedEffect(pdf) {
+        when (val event = pdf) {
             is PdfDownloadUiEvent.Success -> {
-                val txId = transactionEntity?.txId ?: "aml_report"
-                val uri = savePdfToDownloads(context, event.pdfBytes, txId)
-
-                if (uri != null) {
-                    stackedSnackbarHostState.showSuccessSnackbar(
-                        "Успешное сохранение",
-                        "Файл был успешно сохранен в папку 'Загрузки'",
-                        "Открыть",
-                        action = {
-                            openPdfFile(context, uri)
-                        },
-                    )
+                val uri = savePdfToDownloads(context, event.pdfBytes, tx.txId)
+                if (uri == null) {
+                    messages.signal("Отчёт AML", "Не удалось сохранить PDF")
+                } else {
+                    messages.success("PDF сохранён") {
+                        openPdfFile(context, uri, messages)
+                    }
                 }
-                viewModel.resetPdfDownloadEvent()
             }
-            is PdfDownloadUiEvent.Error -> {
-                stackedSnackbarHostState.showErrorSnackbar(
-                    title = "Ошибка",
-                    description = event.message,
-                )
-                viewModel.resetPdfDownloadEvent()
-            }
-            is PdfDownloadUiEvent.Loading -> {
-                // Можно показать индикатор загрузки
-            }
-            PdfDownloadUiEvent.Idle -> Unit
+            is PdfDownloadUiEvent.Error -> messages.signal("Отчёт AML", event.message)
+            PdfDownloadUiEvent.Idle, PdfDownloadUiEvent.Loading -> return@LaunchedEffect
         }
+        viewModel.resetPdfDownloadEvent()
     }
 
-    // Загрузка данных при изменении транзакции
-    LaunchedEffect(transactionEntity?.txId) {
-        val tx = transactionEntity ?: return@LaunchedEffect
-
-        viewModel.checkAmlIsPending(tx.txId)
-
-        if (tx.receiverAddressId != null) {
-            setIsReceive(true)
-            viewModel.loadAmlReport(
-                address = tx.receiverAddress,
-                txId = tx.txId,
-                tokenName = tx.tokenName,
-            )
-        }
-
-        dollarAmount = if (tx.tokenName == "USDT") {
-            tx.amount.toTokenAmount().formatCurrency()
-        } else {
-            (tx.amount.toTokenAmount() * rate.toBigDecimal()).formatCurrency()
-        }
-
-        setIsProcessed(tx.isProcessed)
+    if (connection.issue != null && state !is AmlUiState.Success && payment != AmlPaymentUiEvent.Loading) {
+        TextButton(onClick = connection.details) { Text("Для проверки AML нужна связь") }
+        return
     }
 
-    // Инициализация
-    LaunchedEffect(Unit) {
-        viewModel.loadExchangeRate()
-        viewModel.getWalletNameById()
-    }
-
-    val currentTokenName = TokenName.entries.find { it.tokenName == transactionEntity?.tokenName }
-        ?: TokenName.USDT
-
-    CustomScaffoldWallet(stackedSnackbarHostState = stackedSnackbarHostState) { bottomPadding ->
-        CustomTopAppBar(title = "TX Details", goToBack = { goToBack() })
-        CustomBottomCard(
-            modifier = Modifier
-                .weight(0.8f)
-                .shadow(7.dp, RoundedCornerShape(16.dp)),
-            modifierColumn = Modifier
-                .padding(vertical = 8.dp, horizontal = 16.dp)
-                .verticalScroll(rememberScrollState()),
-            bottomPadding = bottomPadding,
-        ) {
-            CardTextForTxDetailsFeature(
-                title = "Кошелёк",
-                contentText = walletName ?: "",
-                stackedSnackbarHostState = stackedSnackbarHostState,
-                isDropdownMenu = false,
-            )
-            CardTextForTxDetailsFeature(
-                title = "Статус транзакции",
-                contentText = getTransactionStatusName(
-                    TransactionStatusCode.fromIndex(
-                        transactionEntity?.statusCode?.code ?: 3,
-                    ),
-                ),
-                stackedSnackbarHostState = stackedSnackbarHostState,
-                isDropdownMenu = false,
-            )
-            CardTextForTxDetailsFeature(
-                title = "Адрес отправителя",
-                contentText = transactionEntity?.senderAddress,
-                stackedSnackbarHostState = stackedSnackbarHostState,
-            )
-            CardTextForTxDetailsFeature(
-                title = "Адрес получения",
-                contentText = transactionEntity?.receiverAddress,
-                stackedSnackbarHostState = stackedSnackbarHostState,
-            )
-            CardTextForTxDetailsFeature(
-                title = "Хэш транзакции",
-                contentText = transactionEntity?.txId,
-                stackedSnackbarHostState = stackedSnackbarHostState,
-                isHashTransaction = true,
-            )
-
-            Text(
-                text = "Сумма",
-                style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp),
-                modifier = Modifier.padding(bottom = 4.dp, top = 12.dp),
-            )
-            CardTextForTxDetailsFeature(
-                title = "${
-                    (transactionEntity?.amount ?: BigInteger.ONE).toTokenAmount().formatCurrency()
-                } ${currentTokenName.shortName}",
-                title2 = "~$dollarAmount$",
-            )
-            if (!isReceive) {
-                CardTextForTxDetailsFeature(
-                    title = "Комиссия",
-                    title2 = "${transactionEntity?.commission?.toTokenAmount()} USDT",
-                )
-            }
-            CardTextForTxDetailsFeature(
-                title = "Дата",
-                title2 = convertTimestampToDateTime(transactionEntity?.timestamp ?: 1),
-            )
-
-            if (isReceive && transactionEntity != null) {
-                AmlAndButtonGetAmlForTXDetailsFeature(
-                    amlState = amlState,
-                    viewModel = viewModel,
-                    transactionEntity = transactionEntity!!,
-                    stackedSnackbarHostState = stackedSnackbarHostState,
-                    amlReleaseDialog = amlReleaseDialog,
-                    setAmlReleaseDialog = setAmlReleaseDialog,
-                    amlFeeResultText = (
-                        amlFeeResult?.toBigInteger()?.toTokenAmount() ?: 0
-                        ).toString(),
-                )
-            }
-        }
-    }
-}
-
-/**
- * Сохраняет PDF файл в папку Downloads
- * @return Uri сохранённого файла или null при ошибке
- */
-private fun savePdfToDownloads(
-    context: Context,
-    pdfBytes: ByteArray,
-    txId: String,
-): android.net.Uri? {
-    val fileName = "aml_$txId.pdf"
-    val contentValues = ContentValues().apply {
-        put(MediaStore.Downloads.DISPLAY_NAME, fileName)
-        put(MediaStore.Downloads.MIME_TYPE, "application/pdf")
-        put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
-    }
-
-    val resolver = context.contentResolver
-    val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, contentValues)
-
-    return uri?.also {
-        resolver.openOutputStream(it)?.use { outputStream ->
-            outputStream.write(pdfBytes)
-        }
-    }
-}
-
-/**
- * Открывает PDF файл
- */
-private fun openPdfFile(context: Context, uri: android.net.Uri) {
-    val intent = Intent(Intent.ACTION_VIEW).apply {
-        setDataAndType(uri, "application/pdf")
-        flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK
-    }
-    try {
-        context.startActivity(intent)
-    } catch (_: ActivityNotFoundException) {
-        val downloadsIntent = Intent(DownloadManager.ACTION_VIEW_DOWNLOADS).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK
-        }
-        context.startActivity(downloadsIntent)
-    }
+    AmlSection(
+        state = state,
+        walletName = walletName,
+        fee = fee,
+        paying = payment == AmlPaymentUiEvent.Loading,
+        downloading = pdf == PdfDownloadUiEvent.Loading || pdf is PdfDownloadUiEvent.Success,
+        onRefresh = { viewModel.loadAmlReport(tx) },
+        onRetryFee = { viewModel.loadAmlFee() },
+        onPay = { viewModel.processAmlPayment(tx, it) },
+        onPdf = { viewModel.downloadPdf(tx.txId) },
+    )
 }

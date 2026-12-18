@@ -1,14 +1,19 @@
 package com.profpay.data.transfer.service
 
-import android.database.sqlite.SQLiteConstraintException
+import android.util.Log
 import com.profpay.core.common.converter.toTokenAmount
 import com.profpay.core.common.di.IoDispatcher
 import com.profpay.core.crypto.util.ByteUtils
 import com.profpay.core.crypto.util.toBase64
+import com.profpay.core.database.entities.wallet.TransferAttempt
+import com.profpay.core.network.exception.ApiException
+import com.profpay.core.network.exception.NetworkError
+import com.profpay.core.network.monitor.NetworkMonitor
 import com.profpay.core.tron.Tron
 import com.profpay.core.tron.model.BandwidthEstimate
 import com.profpay.core.tron.model.EnergyEstimate
 import com.profpay.core.tron.model.SignedTransactionData
+import com.profpay.core.tron.network.TronUnavailableException
 import com.profpay.domain.config.repository.ConfigRepository
 import com.profpay.domain.security.PrivateKeyProvider
 import com.profpay.domain.transfer.exception.TransferError
@@ -16,26 +21,26 @@ import com.profpay.domain.transfer.model.CreateTransferParams
 import com.profpay.domain.transfer.model.EstimateCommissionResult
 import com.profpay.domain.transfer.model.TransactionData
 import com.profpay.domain.transfer.model.TransferCommissionData
-import com.profpay.domain.transfer.model.TransferUiResult
 import com.profpay.domain.transfer.model.TransferToken
-import com.profpay.domain.transfer.model.local.PendingTransactionLocal
-import com.profpay.domain.transfer.repository.PendingTransactionLocalRepository
+import com.profpay.domain.transfer.model.TransferUiResult
 import com.profpay.domain.transfer.repository.TransferRepository
 import com.profpay.domain.transfer.usecase.ValidateTransferUseCase
 import com.profpay.domain.user.repository.local.ProfileLocalRepository
 import com.profpay.domain.wallet.model.TokenType
-import com.profpay.domain.wallet.model.Transaction
-import com.profpay.domain.wallet.model.TransactionStatusCode
-import com.profpay.domain.wallet.model.TransactionType
 import com.profpay.domain.wallet.model.local.TokenBalanceLocal
 import com.profpay.domain.wallet.model.local.WalletAddressLocal
 import com.profpay.domain.wallet.repository.local.AddressLocalRepository
 import com.profpay.domain.wallet.repository.local.CentralAddressLocalRepository
-import com.profpay.domain.wallet.repository.local.TokenLocalRepository
-import com.profpay.domain.wallet.repository.local.TransactionLocalRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.IOException
 import java.math.BigInteger
+import java.net.SocketTimeoutException
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -45,28 +50,28 @@ import javax.inject.Singleton
  * Координирует:
  * - Валидацию параметров перевода
  * - Подписание транзакции и транзакции комиссии
- * - Отправку на сервер
- * - Сохранение в локальную БД
+ * - Сохранение заявки в локальную БД до отправки на сервер
  */
 @Singleton
-class TransactionProcessor @Inject constructor(
+class TransactionProcessor @Inject internal constructor(
     private val addressLocalRepository: AddressLocalRepository,
     private val centralAddressLocalRepository: CentralAddressLocalRepository,
     private val profileLocalRepository: ProfileLocalRepository,
-    private val tokenLocalRepository: TokenLocalRepository,
-    private val pendingTransactionLocalRepository: PendingTransactionLocalRepository,
-    private val transactionLocalRepository: TransactionLocalRepository,
+    private val recovery: TransferRecovery,
     private val transferRepository: TransferRepository,
     private val privateKeyProvider: PrivateKeyProvider,
     private val validateTransfer: ValidateTransferUseCase,
     private val tron: Tron,
     @param:IoDispatcher private val dispatcher: CoroutineDispatcher,
     private val configRepository: ConfigRepository,
+    private val network: NetworkMonitor,
 ) {
+
+    private val inFlight = ConcurrentHashMap<String, String>()
 
     /**
      * Отправить транзакцию.
-     * Возвращает [TransferUiResult] — Success или Failure с типизированной ошибкой.
+     * Повторный запрос с той же суммой и адресами проверяет ранее сохранённую заявку.
      */
     suspend fun sendTransaction(
         sender: String,
@@ -75,90 +80,120 @@ class TransactionProcessor @Inject constructor(
         commission: BigInteger,
         tokenEntity: TokenBalanceLocal?,
         commissionResult: EstimateCommissionResult,
-    ): TransferUiResult {
-        val tokenName = tokenEntity?.tokenName
-            ?: return TransferUiResult.Failure(TransferError.TokenNotFound)
+    ): TransferUiResult = withContext(dispatcher) {
+        if (network.state.value.issue != null) return@withContext offlineFailure()
 
-        val senderAddressEntity = addressLocalRepository.getByAddress(sender)
-            ?: return TransferUiResult.Failure(TransferError.SenderAddressNotFound)
+        if (tokenEntity == null) return@withContext TransferUiResult.Failure(TransferError.TokenNotFound)
+        val key = "$sender:$receiver:${tokenEntity.tokenName}:$amount"
+        val requestId = UUID.randomUUID().toString()
+        inFlight.putIfAbsent(key, requestId)?.let { return@withContext TransferUiResult.Pending(it) }
 
-        // 1. Получаем приватный ключ
-        val privateKey = privateKeyProvider.resolve(senderAddressEntity)
+        try {
+            val senderEntity = addressLocalRepository.getByAddress(sender)
+                ?: return@withContext TransferUiResult.Failure(TransferError.SenderAddressNotFound)
+            val owner = addressLocalRepository.getGeneralAddressByWalletId(senderEntity.walletId)
+            recovery.previous(owner, sender, receiver, tokenEntity.tokenName, amount)?.let { return@withContext it }
 
-        return try {
-            // 2. Определяем адрес для комиссии
-            val commissionAddressInfo = getCommissionAddressInfo(
-                tokenName = tokenName,
-                privateKey = privateKey,
-                addressEntity = senderAddressEntity,
-            )
+            val prepared = withTimeoutOrNull(PREPARATION_TIMEOUT_MS) {
+                val userId = profileLocalRepository.getUserId()
+                prepareTransfer(requestId, userId, senderEntity, receiver, amount, commission, tokenEntity, commissionResult)
+            } ?: return@withContext TransferUiResult.Failure(TransferError.PreparationTimedOut)
 
-            // 3. Валидация
-            val validationResult = validateTransfer.validate(
-                ValidateTransferUseCase.Params(
-                    senderAddress = sender,
-                    commissionAddress = commissionAddressInfo.address,
-                    tokenType = TokenType.fromName(tokenName) ?: TokenType.USDT,
-                    tokenBalance = tokenEntity.availableBalance.toTokenAmount(),
-                    amount = amount.toTokenAmount(),
-                    commission = commission.toTokenAmount(),
-                ),
-            )
-
-            if (validationResult.isFailure) {
-                return TransferUiResult.Failure(
-                    validationResult.exceptionOrNull() ?: TransferError.Unknown(),
-                )
-            }
-
-            // 4. Получаем fee-адрес
-            val feeAddress = getFeeAddress()
-                ?: return TransferUiResult.Failure(TransferError.FeeAddressUnavailable)
-
-            // 5. Рассчитываем итоговую сумму
-            val actualAmount = calculateActualAmount(receiver, tokenName, amount, commission)
-
-            val transferToken = if (tokenName == TokenType.TRX.tokenName) {
-                TransferToken.TRX
-            } else {
-                TransferToken.USDT_TRC20
-            }
-
-            // 6. Подписываем транзакции
-            val (signedTransaction, energyEstimate, bandwidthEstimate) = signTransaction(
-                token = transferToken,
-                sender = sender,
-                receiver = receiver,
-                privateKey = privateKey,
-                amount = actualAmount,
-            )
-
-            val signedCommissionTransaction = signCommissionTransaction(
-                commissionAddressInfo = commissionAddressInfo,
-                feeAddress = feeAddress,
-                commission = commission,
-            )
-
-            // 7. Отправляем на сервер и сохраняем локально
-            executeTransfer(
-                sender = sender,
-                receiver = receiver,
-                amount = actualAmount,
-                energyEstimate = energyEstimate,
-                bandwidthEstimate = bandwidthEstimate,
-                signedTransaction = signedTransaction,
-                commissionAddressInfo = commissionAddressInfo,
-                commission = commission,
-                signedCommissionTransaction = signedCommissionTransaction,
-                token = transferToken,
-                senderAddressEntity = senderAddressEntity,
-                commissionResult = commissionResult,
-            )
+            // Пока шла оценка комиссии, связь могла пропасть. Начатый broadcast не прерываем.
+            if (network.state.value.issue != null) return@withContext offlineFailure()
+            executeTransfer(owner, amount, prepared)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: SocketTimeoutException) {
+            TransferUiResult.Failure(TransferError.PreparationTimedOut)
+        } catch (error: TronUnavailableException) {
+            TransferUiResult.Failure(TransferError.NetworkError(error))
+        } catch (error: TransferError) {
+            TransferUiResult.Failure(error)
+        } catch (error: Exception) {
+            Log.w(TAG, "Transfer preparation failed: ${error.javaClass.simpleName}")
+            TransferUiResult.Failure(TransferError.PreparationFailed)
         } finally {
-            // Обнуляем приватный ключ после использования
+            inFlight.remove(key, requestId)
+        }
+    }
+
+    private fun offlineFailure() = TransferUiResult.Failure(
+        TransferError.NetworkError(IOException("Нет связи для отправки перевода")),
+    )
+
+    suspend fun acknowledgeConfirmation(requestId: String) = recovery.acknowledge(requestId)
+
+    private suspend fun prepareTransfer(
+        requestId: String,
+        userId: Long,
+        senderEntity: WalletAddressLocal,
+        receiver: String,
+        amount: BigInteger,
+        commission: BigInteger,
+        tokenEntity: TokenBalanceLocal,
+        commissionResult: EstimateCommissionResult,
+    ): PreparedTransfer {
+        val sender = senderEntity.address
+        val tokenName = tokenEntity.tokenName
+        val isTrx = tokenName == TokenType.TRX.tokenName
+        val token = if (isTrx) TransferToken.TRX else TransferToken.USDT_TRC20
+        val privateKey = privateKeyProvider.resolve(senderEntity)
+
+        try {
+            val payer = getCommissionAddressInfo(privateKey, tokenName, senderEntity)
+            try {
+                validateTransfer.validate(
+                    ValidateTransferUseCase.Params(
+                        senderAddress = sender,
+                        commissionAddress = payer.address,
+                        tokenType = TokenType.fromName(tokenName) ?: TokenType.USDT,
+                        tokenBalance = tokenEntity.availableBalance.toTokenAmount(),
+                        amount = amount.toTokenAmount(),
+                        commission = commission.toTokenAmount(),
+                    ),
+                ).getOrThrow()
+                val feeAddress = getFeeAddress() ?: throw TransferError.FeeAddressUnavailable
+                val actualAmount = if (isTrx) calculateTrxAmount(receiver, amount, commission) else amount
+                val (signed, energy, bandwidth) = signTransaction(token, sender, receiver, privateKey, actualAmount)
+                val signedCommission = signCommissionTransaction(payer, feeAddress, commission)
+
+                val mainBandwidth = bandwidthToPurchase(sender, bandwidth.bandwidth)
+                val feeBandwidth = bandwidthToPurchase(payer.address, signedCommission.bandwidthEstimate.bandwidth)
+                val params = CreateTransferParams(
+                    userId = userId,
+                    requestId = requestId,
+                    txId = signed.txid,
+                    token = token,
+                    transactionData = TransactionData(
+                        address = sender,
+                        receiverAddress = receiver,
+                        amount = actualAmount.toString(),
+                        bandwidthRequired = mainBandwidth,
+                        estimateEnergy = energy.energy,
+                        txnBytes = checkNotNull(signed.signedTxn).toBase64(),
+                    ),
+                    commissionData = TransferCommissionData(
+                        address = payer.address,
+                        amount = commission.toString(),
+                        bandwidthRequired = feeBandwidth,
+                        categories = commissionResult.categories,
+                        txnBytes = checkNotNull(signedCommission.signedTransaction.signedTxn).toBase64(),
+                    ),
+                )
+                return PreparedTransfer(params, maxOf(signed.expiresAtMillis, signedCommission.signedTransaction.expiresAtMillis))
+            } finally {
+                if (payer.privateKey !== privateKey) payer.privateKey.fill(0)
+            }
+        } finally {
             privateKey.fill(0)
         }
     }
+
+    private suspend fun bandwidthToPurchase(address: String, estimate: Long): Long =
+        runInterruptible(dispatcher) {
+            if (tron.accounts.hasEnoughBandwidth(address, estimate)) 0L else estimate
+        }
 
     /**
      * Получить информацию об адресе для оплаты комиссии.
@@ -185,21 +220,17 @@ class TransactionProcessor @Inject constructor(
         }
     }
 
-    private suspend fun calculateActualAmount(
+    private suspend fun calculateTrxAmount(
         receiver: String,
-        tokenName: String,
         amount: BigInteger,
         commission: BigInteger,
     ): BigInteger {
-        val isReceiverActivated = tron.addressUtilities.isAddressActivated(receiver)
-
-        return when {
-            !isReceiverActivated && tokenName == TokenType.TRX.tokenName ->
-                amount - tron.addressUtilities.getCreateNewAccountFeeInSystemContract() - commission
-            isReceiverActivated && tokenName == TokenType.TRX.tokenName ->
-                amount - commission
-            else -> amount
+        val activationFee = if (tron.addressUtilities.isAddressActivated(receiver)) {
+            BigInteger.ZERO
+        } else {
+            runInterruptible(dispatcher) { tron.addressUtilities.getCreateNewAccountFeeInSystemContract() }
         }
+        return amount - commission - activationFee
     }
 
     private suspend fun getFeeAddress(): String? =
@@ -218,7 +249,7 @@ class TransactionProcessor @Inject constructor(
         privateKey: ByteArray,
         amount: BigInteger,
     ): Triple<SignedTransactionData, EnergyEstimate, BandwidthEstimate> =
-        withContext(dispatcher) {
+        runInterruptible(dispatcher) {
             var energy = EnergyEstimate(0, BigInteger.ZERO)
             var bandwidth: BandwidthEstimate
 
@@ -241,7 +272,7 @@ class TransactionProcessor @Inject constructor(
         commissionAddressInfo: CommissionAddressInfo,
         feeAddress: String,
         commission: BigInteger,
-    ): SignedCommissionTransaction = withContext(dispatcher) {
+    ): SignedCommissionTransaction = runInterruptible(dispatcher) {
         val signedTransaction = tron.transactions.getSignedTrxTransaction(
             fromAddress = commissionAddressInfo.address,
             toAddress = feeAddress,
@@ -260,133 +291,52 @@ class TransactionProcessor @Inject constructor(
     }
 
     private suspend fun executeTransfer(
-        sender: String,
-        receiver: String,
-        amount: BigInteger,
-        energyEstimate: EnergyEstimate,
-        bandwidthEstimate: BandwidthEstimate,
-        signedTransaction: SignedTransactionData,
-        commissionAddressInfo: CommissionAddressInfo,
-        commission: BigInteger,
-        signedCommissionTransaction: SignedCommissionTransaction,
-        token: TransferToken,
-        senderAddressEntity: WalletAddressLocal,
-        commissionResult: EstimateCommissionResult,
-    ): TransferUiResult = withContext(dispatcher) {
-        try {
-            val userId = profileLocalRepository.getUserId()
+        owner: String,
+        requestedAmount: BigInteger,
+        prepared: PreparedTransfer,
+    ): TransferUiResult {
+        val params = prepared.params
+        val transfer = params.transactionData
+        val attempt = TransferAttempt(
+            requestId = params.requestId,
+            owner = owner,
+            sender = transfer.address,
+            recipient = transfer.receiverAddress,
+            token = if (params.token == TransferToken.TRX) "TRX" else "USDT",
+            amount = requestedAmount.toString(),
+            txId = params.txId,
+            expiresAt = prepared.expiresAt,
+        )
 
-            val transferParams = CreateTransferParams(
-                userId = userId,
-                txId = signedTransaction.txid,
-                token = token,
-                transactionData = TransactionData(
-                    address = sender,
-                    receiverAddress = receiver,
-                    amount = amount.toString(),
-                    bandwidthRequired = if (tron.accounts.hasEnoughBandwidth(sender, bandwidthEstimate.bandwidth)) {
-                        0
-                    } else {
-                        bandwidthEstimate.bandwidth
-                    },
-                    estimateEnergy = energyEstimate.energy,
-                    txnBytes = signedTransaction.signedTxn!!.toBase64(),
-                ),
-                commissionData = TransferCommissionData(
-                    address = commissionAddressInfo.address,
-                    amount = commission.toString(),
-                    bandwidthRequired = if (tron.accounts.hasEnoughBandwidth(
-                            commissionAddressInfo.address,
-                            signedCommissionTransaction.bandwidthEstimate.bandwidth,
-                        )
-                    ) 0 else signedCommissionTransaction.bandwidthEstimate.bandwidth,
-                    categories = commissionResult.categories,
-                    txnBytes = signedCommissionTransaction.signedTransaction.signedTxn!!.toBase64(),
-                ),
-            )
+        // Для поиска повтора нужна введённая сумма, для истории и резерва — сумма после вычета комиссии.
+        if (!recovery.begin(attempt, transfer.amount.toBigInteger(), params.commissionData.amount.toBigInteger())) {
+            return recovery.previous(owner, attempt.sender, attempt.recipient, attempt.token, requestedAmount)
+                ?: TransferUiResult.Failure(TransferError.PreparationFailed)
+        }
 
-            val result = transferRepository.createTransfer(transferParams)
+        var saved = attempt
+        return try {
+            val response = transferRepository.createTransfer(params)
+            response.onSuccess { saved = recovery.accepted(attempt, it.requestId) }
 
-            result.fold(
-                onSuccess = {
-                    savePendingTransaction(signedTransaction.txid, amount, token, senderAddressEntity)
-                    saveTransactionToDatabase(sender, receiver, amount, commission, token, signedTransaction.txid)
-                    TransferUiResult.Success
-                },
-                onFailure = { exception ->
-                    TransferUiResult.Failure(TransferError.ServerError(exception))
-                },
-            )
-        } catch (e: Exception) {
-            TransferUiResult.Failure(TransferError.Unknown(e))
+            val rejected = when (val error = response.exceptionOrNull()) {
+                is CancellationException -> throw error
+                is ApiException -> error.httpCode in REJECTED_HTTP_CODES
+                is NetworkError.HttpError -> error.code in REJECTED_HTTP_CODES
+                is TransferError.ValidationError, is TransferError.InsufficientFunds -> true
+                else -> false
+            }
+            recovery.awaitStatus(saved, rejected)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            // После начала POST результат может быть неизвестен. Повторяем только чтение статуса.
+            Log.w(TAG, "Transfer status unavailable: ${error.javaClass.simpleName}")
+            TransferUiResult.Pending(saved.requestId)
         }
     }
 
-    private suspend fun savePendingTransaction(
-        txId: String,
-        amount: BigInteger,
-        token: TransferToken,
-        senderAddressEntity: WalletAddressLocal,
-    ) {
-        val tokenType = if (token == TransferToken.USDT_TRC20) "USDT" else "TRX"
-        val tokenId = tokenLocalRepository.getTokenId(
-            senderAddressEntity.id,
-            tokenType,
-        )
-
-        pendingTransactionLocalRepository.insert(
-            PendingTransactionLocal(
-                tokenId = tokenId,
-                txId = txId,
-                amount = amount,
-            ),
-        )
-    }
-
-    private suspend fun saveTransactionToDatabase(
-        sender: String,
-        receiver: String,
-        amount: BigInteger,
-        commission: BigInteger,
-        token: TransferToken,
-        txId: String,
-    ) {
-        try {
-            val senderAddressEntity = addressLocalRepository.getByAddress(sender)
-            val receiverAddressEntity = addressLocalRepository.getByAddress(receiver)
-
-            val transactionAddressEntity = senderAddressEntity ?: receiverAddressEntity
-            ?: return
-
-            val tokenType = if (token == TransferToken.USDT_TRC20) "USDT" else "TRX"
-
-            transactionLocalRepository.insert(
-                Transaction(
-                    id = 0L,
-                    txId = txId,
-                    senderAddressId = senderAddressEntity?.id,
-                    receiverAddressId = receiverAddressEntity?.id,
-                    senderAddress = sender,
-                    receiverAddress = receiver,
-                    walletId = transactionAddressEntity.walletId,
-                    tokenName = tokenType,
-                    amount = amount,
-                    timestamp = System.currentTimeMillis(),
-                    status = "Success",
-                    isProcessed = false,
-                    type = when {
-                        senderAddressEntity?.id != null && receiverAddressEntity?.id != null -> TransactionType.BETWEEN_YOURSELF
-                        senderAddressEntity?.id != null -> TransactionType.SEND
-                        else -> TransactionType.RECEIVE
-                    },
-                    statusCode = TransactionStatusCode.PENDING,
-                    commission = commission,
-                ),
-            )
-        } catch (_: SQLiteConstraintException) {
-            // Транзакция уже существует
-        }
-    }
+    private data class PreparedTransfer(val params: CreateTransferParams, val expiresAt: Long)
 
     /**
      * Информация об адресе для оплаты комиссии.
@@ -409,4 +359,10 @@ class TransactionProcessor @Inject constructor(
         val signedTransaction: SignedTransactionData,
         val bandwidthEstimate: BandwidthEstimate,
     )
+
+    private companion object {
+        const val TAG = "TransactionProcessor"
+        const val PREPARATION_TIMEOUT_MS = 45_000L
+        val REJECTED_HTTP_CODES = setOf(400, 401, 402, 403, 422)
+    }
 }

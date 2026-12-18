@@ -4,6 +4,8 @@ import com.profpay.core.network.client.RetrofitFactory
 import com.profpay.data.user.api.PublicUserApi
 import com.profpay.data.user.api.UserApi
 import com.profpay.data.user.repository.AppStateRepositoryImpl
+import com.profpay.data.user.repository.ProfileRestoreRepositoryImpl
+import com.profpay.domain.user.repository.ProfileRestoreRepository
 import com.profpay.data.user.repository.UserRepositoryImpl
 import com.profpay.domain.user.repository.AppStateRepository
 import com.profpay.domain.user.repository.UserRepository
@@ -25,6 +27,9 @@ abstract class UserDataModule {
     @Binds
     @Singleton
     abstract fun bindAppStateRepository(impl: AppStateRepositoryImpl): AppStateRepository
+
+    @Binds
+    abstract fun bindProfileRestoreRepository(impl: ProfileRestoreRepositoryImpl): ProfileRestoreRepository
 
     companion object {
 

@@ -9,6 +9,9 @@ import java.math.BigInteger
 
 @Dao
 interface TokenDao {
+    @Query("SELECT token_name FROM tokens WHERE address_id = :addressId")
+    suspend fun names(addressId: Long): List<String>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAll(tokens: List<TokenEntity>)
 

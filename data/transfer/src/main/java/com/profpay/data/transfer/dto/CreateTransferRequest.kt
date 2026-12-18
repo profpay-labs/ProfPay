@@ -10,6 +10,8 @@ import kotlinx.serialization.Serializable
 data class CreateTransferRequest(
     @SerialName("userId")
     val userId: Long,
+    @SerialName("requestId")
+    val requestId: String,
     @SerialName("txId")
     val txId: String,
     @SerialName("token")

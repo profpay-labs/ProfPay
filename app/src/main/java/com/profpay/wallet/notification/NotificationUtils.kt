@@ -11,7 +11,6 @@ import androidx.annotation.DrawableRes
 import androidx.core.app.NotificationCompat
 import com.profpay.wallet.MainActivity
 import com.profpay.wallet.R
-import me.pushy.sdk.Pushy
 import kotlin.random.Random
 
 /**
@@ -19,8 +18,14 @@ import kotlin.random.Random
  */
 object NotificationUtils {
 
-    private const val CHANNEL_ID = "PUSHY_SERVICE_CHANNEL"
-    private const val CHANNEL_NAME = "Pushy Notifications"
+    private const val CHANNEL_ID = "PROFPAY_TRANSACTION_NOTIFICATIONS"
+    private const val CHANNEL_NAME = "Транзакции"
+
+    fun areNotificationsEnabled(context: Context): Boolean {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val channel = manager.getNotificationChannel(CHANNEL_ID)
+        return manager.areNotificationsEnabled() && channel?.importance != NotificationManager.IMPORTANCE_NONE
+    }
 
     /**
      * Показывает push-уведомление.
@@ -35,6 +40,7 @@ object NotificationUtils {
         title: String,
         text: String,
         @DrawableRes icon: Int = R.drawable.icon_smart,
+        notificationKey: String? = null,
     ) {
         val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE)
             as NotificationManager
@@ -60,14 +66,14 @@ object NotificationUtils {
             .setVibrate(VIBRATION_PATTERN)
             .setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION))
             .setContentIntent(pendingIntent)
+            .setOnlyAlertOnce(notificationKey != null)
             .build()
 
-        Pushy.setNotificationChannel(
-            NotificationCompat.Builder(context, CHANNEL_ID),
-            context,
-        )
-
-        notificationManager.notify(Random.nextInt(100_000), notification)
+        if (notificationKey == null) {
+            notificationManager.notify(Random.nextInt(100_000), notification)
+        } else {
+            notificationManager.notify(notificationKey, 0, notification)
+        }
     }
 
     private fun ensureChannelExists(manager: NotificationManager) {
@@ -76,7 +82,7 @@ object NotificationUtils {
         val channel = NotificationChannel(
             CHANNEL_ID,
             CHANNEL_NAME,
-            NotificationManager.IMPORTANCE_DEFAULT,
+            NotificationManager.IMPORTANCE_HIGH,
         ).apply {
             enableLights(true)
             lightColor = Color.RED

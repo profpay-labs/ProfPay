@@ -64,7 +64,7 @@ fun AlertDialogWidget(
         },
         dismissButton = {
             TextButton(
-                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onPrimary),
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
                 onClick = {
                     onDismissRequest()
                 },
@@ -74,7 +74,7 @@ fun AlertDialogWidget(
         },
         confirmButton = {
             TextButton(
-                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onPrimary),
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
                 onClick = {
                     onConfirmation()
                 },

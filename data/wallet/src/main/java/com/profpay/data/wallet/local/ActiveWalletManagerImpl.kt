@@ -4,84 +4,44 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
+import com.profpay.core.database.dao.wallet.AddressDao
 import com.profpay.domain.wallet.ActiveWalletManager
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
+import com.profpay.domain.wallet.ActiveWalletManager.Companion.NO_WALLET_ID
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
-/**
- * Имплементация менеджера активного кошелька.
- *
- * Хранит ID текущего выбранного кошелька в DataStore и предоставляет
- * реактивный доступ через StateFlow. При старте загружает значение
- * из персистентного хранилища.
- */
 @Singleton
 class ActiveWalletManagerImpl @Inject constructor(
     private val dataStore: DataStore<Preferences>,
+    private val addresses: AddressDao,
 ) : ActiveWalletManager {
+    private val selection = Mutex()
+    private val selected = MutableStateFlow(NO_WALLET_ID)
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    override val activeWalletIdFlow = selected.asStateFlow()
+    override val activeWalletId: Long get() = selected.value
 
-    /**
-     * In-memory кэш для быстрого синхронного доступа.
-     * Инициализируется из DataStore при создании.
-     */
-    private val _activeWalletIdFlow = MutableStateFlow(NO_WALLET_ID)
-    override val activeWalletIdFlow: StateFlow<Long> = _activeWalletIdFlow.asStateFlow()
+    override suspend fun restoreSelection() = selection.withLock {
+        val saved = dataStore.data.first()[KEY_ACTIVE_WALLET_ID]
+        val ids = addresses.getGeneralAddresses().map { it.walletId }
 
-    override val activeWalletId: Long
-        get() = _activeWalletIdFlow.value
-
-    init {
-        // Загружаем начальное значение синхронно (один раз при старте)
-        runBlocking {
-            _activeWalletIdFlow.value = loadFromDataStore()
-        }
-
-        // Подписываемся на изменения в DataStore
-        observeDataStoreChanges()
+        // Старые установки могли пользоваться первым кошельком без записи в DataStore.
+        selected.value = saved?.takeIf { it in ids } ?: ids.minOrNull() ?: NO_WALLET_ID
     }
 
-    override suspend fun setActiveWallet(walletId: Long) {
-        dataStore.edit { prefs ->
-            prefs[KEY_ACTIVE_WALLET_ID] = walletId
-        }
-        // StateFlow обновится автоматически через observeDataStoreChanges()
+    override suspend fun setActiveWallet(walletId: Long) = selection.withLock {
+        dataStore.edit { it[KEY_ACTIVE_WALLET_ID] = walletId }
+        selected.value = walletId
     }
 
-    override fun hasActiveWallet(): Boolean =
-        _activeWalletIdFlow.value != NO_WALLET_ID
+    override fun hasActiveWallet(): Boolean = activeWalletId > 0
 
-    private suspend fun loadFromDataStore(): Long =
-        dataStore.data
-            .map { prefs -> prefs[KEY_ACTIVE_WALLET_ID] ?: DEFAULT_WALLET_ID }
-            .first()
-
-    private fun observeDataStoreChanges() {
-        scope.launch {
-            dataStore.data
-                .map { prefs -> prefs[KEY_ACTIVE_WALLET_ID] ?: DEFAULT_WALLET_ID }
-                .distinctUntilChanged()
-                .collect { walletId ->
-                    _activeWalletIdFlow.value = walletId
-                }
-        }
-    }
-
-    companion object {
-        private val KEY_ACTIVE_WALLET_ID = longPreferencesKey("active_wallet_id")
-        private const val DEFAULT_WALLET_ID = 1L
-        private const val NO_WALLET_ID = -1L
+    private companion object {
+        val KEY_ACTIVE_WALLET_ID = longPreferencesKey("active_wallet_id")
     }
 }

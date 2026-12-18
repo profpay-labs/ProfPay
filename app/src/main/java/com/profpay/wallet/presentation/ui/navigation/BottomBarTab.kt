@@ -9,22 +9,26 @@ import com.profpay.wallet.R
 enum class BottomBarTab(
     val route: Route,
     val title: String,
-    @DrawableRes val iconRes: Int,
+    @param:DrawableRes val iconRes: Int,
+    @param:DrawableRes val selectedIconRes: Int,
 ) {
     SmartContracts(
         route = Route.SmartContractList,
-        title = "Smart",
-        iconRes = R.drawable.icon_smart,
+        title = "Смарт",
+        iconRes = R.drawable.pp_nav_smart,
+        selectedIconRes = R.drawable.pp_nav_smart_filled,
     ),
     Profile(
         route = Route.Wallet,
-        title = "Wallet",
-        iconRes = R.drawable.icon_wallet,
+        title = "Кошелёк",
+        iconRes = R.drawable.pp_nav_wallet,
+        selectedIconRes = R.drawable.pp_nav_wallet_filled,
     ),
     Settings(
         route = Route.SettingsGraph,
-        title = "Settings",
-        iconRes = R.drawable.icon_settings,
+        title = "Настройки",
+        iconRes = R.drawable.pp_nav_settings,
+        selectedIconRes = R.drawable.pp_nav_settings_filled,
     );
 
     @Composable

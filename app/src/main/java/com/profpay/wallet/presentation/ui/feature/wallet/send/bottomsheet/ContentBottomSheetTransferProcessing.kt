@@ -19,9 +19,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import com.profpay.wallet.presentation.ui.theme.BackgroundLight
-import com.profpay.wallet.presentation.ui.theme.GreenColor
-import com.profpay.wallet.presentation.ui.theme.ProgressIndicator
 
 @Composable
 fun ContentBottomSheetTransferProcessing(onClick: () -> Unit) {
@@ -37,7 +34,7 @@ fun ContentBottomSheetTransferProcessing(onClick: () -> Unit) {
                 Modifier
                     .padding(top = 40.dp, bottom = 20.dp)
                     .size(50.dp),
-            color = ProgressIndicator,
+            color = MaterialTheme.colorScheme.primary,
         )
 
         Text(
@@ -65,8 +62,8 @@ fun ContentBottomSheetTransferProcessing(onClick: () -> Unit) {
                         .padding(horizontal = 4.dp),
                 colors =
                     ButtonDefaults.buttonColors(
-                        containerColor = GreenColor,
-                        contentColor = BackgroundLight,
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
                     ),
                 shape = RoundedCornerShape(12.dp),
             ) {

@@ -1,230 +1,110 @@
 package com.profpay.wallet.presentation.ui.feature.wallet.walletSots
 
-import android.graphics.Matrix
-import androidx.compose.animation.animateContentSize
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.GenericShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Outline
-import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.asComposePath
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.unit.times
-import androidx.core.content.edit
-import androidx.graphics.shapes.CornerRounding
-import androidx.graphics.shapes.RoundedPolygon
-import androidx.graphics.shapes.toPath
-import com.profpay.domain.wallet.model.local.AddressWithTokensLocal
-import com.profpay.wallet.PrefKeys
-import com.profpay.wallet.presentation.ui.shared.sharedPref
-import com.profpay.wallet.presentation.ui.theme.HexagonColor1
-import com.profpay.wallet.presentation.ui.theme.HexagonColor2
-import com.profpay.wallet.presentation.ui.theme.HexagonColor3
-import com.profpay.wallet.presentation.ui.theme.HexagonColor4
-import com.profpay.wallet.presentation.ui.theme.HexagonColor5
-import com.profpay.wallet.presentation.ui.theme.HexagonColor6
-import com.profpay.wallet.presentation.ui.theme.HexagonColor7
-import com.profpay.wallet.presentation.ui.widgets.dialog.AlertDialogWidget
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.sin
+import androidx.compose.ui.zIndex
+import com.profpay.wallet.presentation.ui.theme.isGraphite
 
-class HexagonShape(
-    private val rotate: Boolean = false,
-) : Shape {
-    override fun createOutline(
-        size: Size,
-        layoutDirection: LayoutDirection,
-        density: Density,
-    ): Outline {
-        val path =
-            RoundedPolygon(
-                numVertices = 6,
-                radius = size.minDimension / 2,
-                centerX = size.width / 2,
-                centerY = size.height / 2,
-                rounding =
-                    CornerRounding(
-                        size.minDimension / 15f,
-                        smoothing = 0.75f,
-                    ),
-            ).toPath()
-        if (rotate) {
-            val matrix = Matrix()
-            matrix.postRotate(30f, size.width / 2, size.height / 2)
-            path.transform(matrix)
-        }
-        return Outline.Generic(path.asComposePath())
-    }
+private val positions = listOf(
+    Offset.Zero,
+    Offset(0f, -2f),
+    Offset(1f, -1f),
+    Offset(1f, 1f),
+    Offset(0f, 2f),
+    Offset(-1f, 1f),
+    Offset(-1f, -1f),
+)
+
+private val tileShape = GenericShape { size, _ ->
+    val w = size.width
+    val h = size.height
+
+    moveTo(0f, h / 2)
+    lineTo(w / 4, 0f)
+    lineTo(w * 0.75f, 0f)
+    lineTo(w, h / 2)
+    lineTo(w * 0.75f, h)
+    lineTo(w / 4, h)
+    close()
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+private val liftSpec = tween<Float>(280, easing = CubicBezierEasing(0.22f, 0.8f, 0.25f, 1f))
+
 @Composable
-fun HexagonsFeature(
-    goToBack: () -> Unit,
-    goToReceive: () -> Unit,
-    addressList: List<AddressWithTokensLocal>,
-    size: Dp,
+internal fun HexagonsFeature(
+    cells: List<SotBalance>,
+    selectedIndex: Int,
+    onCellClick: (SotBalance) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    val sharedPref = sharedPref()
-    var openDialog by remember { mutableStateOf(false) }
+    val dark = MaterialTheme.colorScheme.isGraphite
+    val activeInk = if (dark) Color(0xFF084E44) else Color(0xFF113DAF)
+    val shadow = if (dark) Color(0xFF021714) else Color(0xFF03217D)
 
-    val listColors: List<Color> =
-        listOf(
-            HexagonColor2,
-            HexagonColor3,
-            HexagonColor4,
-            HexagonColor5,
-            HexagonColor6,
-            HexagonColor7,
-        )
-    val hexagonPoints = generateHexagonPoints()
+    BoxWithConstraints(
+        modifier = modifier.aspectRatio(360f / 265f).prismContours(dark).selectableGroup(),
+        contentAlignment = Alignment.Center,
+    ) {
+        val stepX = maxWidth * (105.65f / 360f)
+        val stepY = maxHeight * (61f / 374f)
+        val tileWidth = maxWidth * 0.375f
+        val tileHeight = maxHeight * 0.31f
 
-    var clickSot1 by remember { mutableStateOf(false) }
+        positions.forEachIndexed { index, point ->
+            val cell = cells.firstOrNull { it.index == index }
+            val selected = cell != null && selectedIndex == index
+            val progress by animateFloatAsState(if (selected) 1f else 0f, liftSpec, label = "Сота ${index + 1}")
 
-    Box(modifier = Modifier) {
-        TopAppBar(
-            title = {
-                Text(
-                    text = "Wallet",
-                    fontSize = if ((size.value / 16) >= 18) (size.value / 16).sp else 18.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    style = TextStyle(color = Color.White),
-                )
-            },
-            colors =
-                TopAppBarDefaults.topAppBarColors(
-                    containerColor = Color.Transparent,
-                ),
-            navigationIcon = {
-                run {
-                    IconButton(
-                        modifier = Modifier.size(32.dp),
-                        onClick = { goToBack() },
-                    ) {
-                        Icon(
-                            modifier = Modifier.size(30.dp),
-                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                            contentDescription = "Back",
-                            tint = Color.White,
-                        )
-                    }
-                }
-            },
-        )
-        Box(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .size(size),
-            contentAlignment = Alignment.Center,
-        ) {
             Box(
-                modifier =
-                    Modifier
-                        .clip(HexagonShape(clickSot1))
-                        .size(size / 4)
-                        .border(size / 80, HexagonColor1, HexagonShape(clickSot1))
-                        .clickable {
-                            openDialog = !openDialog
-                        }.animateContentSize(),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(text = "1", fontSize = (size / 10).value.sp, fontWeight = FontWeight.Thin, color = Color.White)
-            }
-            hexagonPoints.forEachIndexed { index, point ->
-                var clickSots by remember { mutableStateOf(false) }
-                Box(
-                    modifier =
-                        Modifier
-                            .size(size / 4)
-                            .offset(x = point.first * size / 6.25f, y = point.second * size / 6.25f)
-                            .clip(HexagonShape(clickSots))
-                            .border(size / 80, listColors[index], HexagonShape(clickSots))
-                            .clickable {
-                                sharedPref
-                                    .edit {
-                                        putString(
-                                            PrefKeys.ADDRESS_FOR_RECEIVE,
-                                            addressList[index + 1].address.address,
-                                        )
-                                    }
-                                goToReceive()
-                            }.animateContentSize(),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = "${index + 2}",
-                        fontSize = (size / 10).value.sp,
-                        fontWeight = FontWeight.Thin,
-                        color = Color.White,
-                    )
-                }
-            }
-
-            if (openDialog) {
-                AlertDialogWidget(
-                    onConfirmation = {
-                        sharedPref
-                            .edit {
-                                putString(
-                                    PrefKeys.ADDRESS_FOR_RECEIVE,
-                                    addressList[0].address.address,
-                                )
-                            }
-                        goToReceive()
-                        openDialog = !openDialog
-                    },
-                    onDismissRequest = {
-                        openDialog = !openDialog
-                    },
-                    dialogTitle = "Главный адрес",
-                    dialogText =
-                        "Пополнение главной соты не рекомендуется " +
-                            "вместо этого откройте любую доп-соту и пополните ее.\nПосле AML проверки " +
-                            "Вы сможете перевести валюту на центральную соту, " +
-                            "так Ваш центральный адрес будет чист всегда.",
-                    textConfirmButton = "Всё-равно открыть",
-                    textDismissButton = "Закрыть",
-                )
-            }
+                Modifier
+                    // Выбранная сота сразу перекрывает весь ряд, включая центральную.
+                    .zIndex(if (selected) 3f else point.y)
+                    .offset(stepX * point.x, stepY * point.y)
+                    .size(tileWidth, tileHeight)
+                    .graphicsLayer {
+                        translationY = -size.height * 0.145f * progress
+                        alpha = if (cell == null) 0.34f else 1f
+                        clip = false
+                    }.shadow(12.dp, tileShape, clip = false, ambientColor = shadow, spotColor = shadow)
+                    .prismGlass(dark) { progress }
+                    .clip(tileShape)
+                    .selectable(
+                        selected = selected,
+                        enabled = cell != null,
+                        role = Role.Button,
+                        onClick = { if (cell != null) onCellClick(cell) },
+                    ).semantics {
+                        contentDescription = if (cell != null) {
+                            "${cell.title}, ${cell.amount}"
+                        } else {
+                            "Сота ${index + 1}, адрес недоступен"
+                        }
+                    }.sotDigit(index + 1, 0.31f) { lerp(Color.White, activeInk, progress) },
+            )
         }
-    }
-}
-
-private fun generateHexagonPoints(): List<Pair<Float, Float>> {
-    val angleStep = (2 * PI / 6).toFloat()
-    val radius = 1.5f // Радиус круга, содержащего точки шестиугольника
-
-    return (0 until 6).map { index ->
-        val angle = angleStep * index
-        Pair(radius * cos(angle - 32.99f), radius * sin(angle - 32.99f))
     }
 }

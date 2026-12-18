@@ -1,0 +1,184 @@
+package com.profpay.data.transfer.service
+
+import android.util.Log
+import com.profpay.core.database.dao.wallet.TransferAttemptDao
+import com.profpay.core.database.dao.wallet.WalletSyncDao
+import com.profpay.core.database.entities.wallet.BalanceRefresh
+import com.profpay.core.network.auth.WalletAuthProvider
+import com.profpay.core.network.client.RetrofitFactory
+import com.profpay.core.network.monitor.NetworkMonitor
+import com.profpay.core.tron.Tron
+import com.profpay.core.tron.api.TronAddressApi
+import com.profpay.core.tron.network.TronUnavailableException
+import com.profpay.data.transfer.api.HistoryApi
+import com.profpay.data.transfer.api.HistoryPage
+import com.profpay.domain.wallet.repository.local.AddressLocalRepository
+import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.mockkStatic
+import io.mockk.unmockkStatic
+import io.mockk.verify
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import okhttp3.OkHttpClient
+import org.junit.After
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import java.io.IOException
+import java.math.BigInteger
+import java.util.concurrent.TimeUnit
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class HistorySyncTest {
+    private val network = mockk<NetworkMonitor>(relaxUnitFun = true)
+    private val auth = mockk<WalletAuthProvider>()
+    private val api = mockk<HistoryApi>()
+    private val store = mockk<HistoryStore>(relaxUnitFun = true)
+    private val queue = mockk<WalletSyncDao>()
+    private val balances = mockk<TronAddressApi>()
+    private val trx = BalanceRefresh("owner", "first", "TRX", 1)
+    private val usdt = BalanceRefresh("owner", "second", "USDT", 2)
+    private val page = HistoryPage("owner", emptyList(), false)
+    private lateinit var sync: HistorySync
+
+    @Before
+    fun setUp() {
+        mockkStatic(Log::class)
+        every { Log.w(any(), any<String>()) } returns 0
+
+        val factory = mockk<RetrofitFactory>()
+        val client = mockk<OkHttpClient>()
+        val addresses = mockk<AddressLocalRepository>()
+        val recovery = mockk<TransferRecovery>()
+        val attempts = mockk<TransferAttemptDao>()
+        val tron = mockk<Tron>()
+
+        every { factory.createAuthenticatedApi(HistoryApi::class.java) } returns api
+        every { client.newBuilder().pingInterval(30, TimeUnit.SECONDS).build() } returns client
+        every { client.newWebSocket(any(), any()) } returns mockk(relaxed = true)
+
+        every { auth.getWalletAddress() } returns "owner"
+        coEvery { addresses.getGeneralAddressByWalletId(1) } returns "owner"
+        coEvery { recovery.reconcile("owner") } returns true
+        coEvery { api.page(any()) } returns page
+
+        every { store.sync } returns queue
+        every { store.attempts } returns attempts
+        every { attempts.partial(any()) } returns flowOf(null)
+        every { queue.observe(any()) } returns flowOf(null)
+
+        coEvery { store.position("owner") } returns 0L
+        coEvery { queue.pending("owner") } returns listOf(trx, usdt)
+        coEvery { queue.complete(any(), any()) } returns true
+
+        every { tron.addressUtilities } returns balances
+        every { balances.getTrxBalance("first") } returns BigInteger.TEN
+        every { balances.getUsdtBalance("second") } returns BigInteger.ONE
+
+        sync = HistorySync(factory, client, "https://example.invalid/", auth, store, addresses, tron, recovery, network)
+    }
+
+    @After
+    fun releaseLog() {
+        unmockkStatic(Log::class)
+    }
+
+    @Test
+    fun nodeAndServerRecoverIndependently() = runTest {
+        coEvery { api.page(any()) } throws IOException()
+
+        backgroundScope.launch { sync.observe(1) }
+        runCurrent()
+
+        verify { network.serverUnavailable(true) }
+        verify { network.tronUnavailable(false) }
+
+        coEvery { api.page(any()) } returns page
+        every { balances.getTrxBalance("first") } throws TronUnavailableException(IOException())
+
+        sync.requestBalanceRefresh(1)
+        runCurrent()
+
+        verify { network.serverUnavailable(false) }
+        verify { network.tronUnavailable(true) }
+
+        every { balances.getTrxBalance("first") } returns BigInteger.ONE
+
+        sync.requestBalanceRefresh(1)
+        runCurrent()
+
+        verify(exactly = 2) { network.tronUnavailable(false) }
+    }
+
+    @Test
+    fun pullDuringBackgroundSyncRunsOnceAndWaitsForBothBalances() = runTest {
+        val response = CompletableDeferred<HistoryPage>()
+        coEvery { api.page(any()) } coAnswers { response.await() }
+
+        backgroundScope.launch { sync.observe(1) }
+        runCurrent()
+
+        assertTrue(sync.requestBalanceRefresh(1))
+        assertFalse(sync.requestBalanceRefresh(1))
+        assertTrue(sync.status(1).first().refreshing)
+        assertFalse(sync.status(2).first().refreshing)
+
+        coVerify(exactly = 1) { store.requestBalances("owner", 1) }
+        verify(exactly = 0) { balances.getTrxBalance(any()) }
+
+        response.complete(page)
+        runCurrent()
+
+        assertFalse(sync.status(1).first().refreshing)
+
+        coVerify(exactly = 2) { store.requestBalances("owner", 1) }
+        coVerify(exactly = 2) { queue.complete(trx, BigInteger.TEN) }
+        coVerify(exactly = 2) { queue.complete(usdt, BigInteger.ONE) }
+        coVerify(exactly = 2) { store.finish("owner", true) }
+    }
+
+    @Test
+    fun cancellationReleasesIndicatorWithoutCompletingPendingBalances() = runTest {
+        val response = CompletableDeferred<HistoryPage>()
+        coEvery { api.page(any()) } coAnswers { response.await() }
+
+        assertTrue(sync.requestBalanceRefresh(1))
+
+        val observer = backgroundScope.launch { sync.observe(1) }
+        runCurrent()
+        observer.cancelAndJoin()
+
+        assertFalse(sync.status(1).first().refreshing)
+
+        coVerify(exactly = 0) { queue.complete(any(), any()) }
+        coVerify(exactly = 0) { store.finish(any(), any()) }
+        assertTrue(sync.requestBalanceRefresh(1))
+    }
+
+    @Test
+    fun switchingWalletMidRefreshNeverWritesTheOldResult() = runTest {
+        every { balances.getTrxBalance("first") } answers {
+            every { auth.getWalletAddress() } returns "another"
+            BigInteger.TEN
+        }
+
+        assertTrue(sync.requestBalanceRefresh(1))
+        backgroundScope.launch { sync.observe(1) }
+        runCurrent()
+
+        assertFalse(sync.status(1).first().refreshing)
+        verify(exactly = 0) { balances.getUsdtBalance(any()) }
+        coVerify(exactly = 0) { queue.complete(any(), any()) }
+        coVerify(exactly = 0) { store.finish(any(), any()) }
+    }
+}

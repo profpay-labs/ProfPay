@@ -1,93 +1,99 @@
 package com.profpay.wallet.presentation.ui.components.custom
 
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.profpay.wallet.presentation.ui.theme.transparent
-import com.profpay.wallet.presentation.ui.theme.white
+import com.profpay.wallet.R
+import com.profpay.wallet.presentation.ui.connection.ConnectionCapsule
+import com.profpay.wallet.presentation.ui.connection.LocalConnection
+import com.profpay.wallet.presentation.ui.theme.isGraphite
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CustomTopAppBar(
+    title: String,
     modifier: Modifier = Modifier,
-    title: String,
-    goToBack: () -> Unit,
+    goToBack: (() -> Unit)? = null,
+    showNetwork: Boolean = false,
+    onWalletClick: (() -> Unit)? = null,
+    actions: (@Composable () -> Unit)? = null,
 ) {
-    TopAppBar(
-        title = {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.headlineSmall.copy(color = MaterialTheme.colorScheme.white),
-            )
-        },
-        colors =
-            TopAppBarDefaults.topAppBarColors(
-                containerColor = MaterialTheme.colorScheme.transparent,
-            ),
-        navigationIcon = {
-            run {
-                IconButton(onClick = { goToBack() }) {
-                    Icon(
-                        modifier = Modifier.size(34.dp),
-                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                        contentDescription = "Back",
-                        tint = MaterialTheme.colorScheme.white,
-                    )
-                }
-            }
-        },
-    )
-}
+    val colors = MaterialTheme.colorScheme
+    val foreground = if (colors.isGraphite) colors.onBackground else Color.White
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun CustomTopAppBar(
-    title: String,
-    goToNext: () -> Unit,
-    iconNext: ImageVector,
-) {
-    TopAppBar(
-        title = {
+    Row(
+        modifier = modifier.fillMaxWidth().padding(bottom = successCapsuleInset()).statusBarsPadding()
+            .padding(start = if (goToBack == null) 21.dp else 8.dp, end = if (actions == null) 20.dp else 8.dp)
+            .heightIn(min = 70.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (goToBack != null) {
+            IconButton(onClick = goToBack) {
+                Icon(painterResource(R.drawable.pp_back), "Назад", tint = foreground)
+            }
+        }
+
+        val selector = if (onWalletClick == null) Modifier else {
+            Modifier.clip(MaterialTheme.shapes.small).clickable(onClick = onWalletClick)
+        }
+        Box(Modifier.weight(1f)) {
             Row(
-                modifier =
-                    Modifier
-                        .clip(RoundedCornerShape(16.dp))
-                        .clickable { goToNext() },
+                modifier = selector.heightIn(min = 48.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    modifier = Modifier.padding(start = 2.dp),
                     text = title,
-                    style = MaterialTheme.typography.headlineSmall.copy(color = MaterialTheme.colorScheme.white),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = foreground,
+                    modifier = Modifier.weight(1f, fill = false),
+                    maxLines = if (onWalletClick == null) 2 else 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
-                Icon(
-                    modifier = Modifier.size(30.dp),
-                    imageVector = iconNext,
-                    contentDescription = "",
-                    tint = MaterialTheme.colorScheme.white,
-                )
+
+                if (onWalletClick != null) {
+                    Spacer(Modifier.width(6.dp))
+                    Icon(painterResource(R.drawable.pp_down), null, Modifier.size(19.dp), tint = foreground)
+                }
             }
-        },
-        colors =
-            TopAppBarDefaults.topAppBarColors(
-                containerColor = MaterialTheme.colorScheme.transparent,
-            ),
-    )
+        }
+
+        if (onWalletClick == null) ConnectionCapsule(compact = actions != null || title.length > 18)
+
+        if (showNetwork && (onWalletClick != null || LocalConnection.current.issue == null)) {
+            Row(
+                modifier = Modifier.padding(start = 8.dp)
+                    .background(if (colors.isGraphite) colors.surfaceContainer else Color.White.copy(0.13f), CircleShape)
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Image(painterResource(R.drawable.trx_tron), null, Modifier.size(18.dp))
+                Text("TRON", style = MaterialTheme.typography.labelMedium, color = foreground)
+            }
+        }
+
+        actions?.invoke()
+    }
 }

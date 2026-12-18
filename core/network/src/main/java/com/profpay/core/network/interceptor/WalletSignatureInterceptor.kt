@@ -1,13 +1,13 @@
 package com.profpay.core.network.interceptor
 
 import com.profpay.core.network.auth.WalletAuthProvider
+import java.security.MessageDigest
+import javax.inject.Inject
+import javax.inject.Singleton
 import okhttp3.Interceptor
 import okhttp3.Request
 import okhttp3.Response
 import okio.Buffer
-import java.security.MessageDigest
-import javax.inject.Inject
-import javax.inject.Singleton
 
 /**
  * Interceptor для подписи запросов приватным ключом кошелька.
@@ -35,33 +35,15 @@ class WalletSignatureInterceptor @Inject constructor(
             )
         }
 
-        // Если нет кошелька — пропускаем
-        if (!walletAuthProvider.hasWallet()) {
-            return chain.proceed(originalRequest)
-        }
-
-        val walletAddress = walletAuthProvider.getWalletAddress()
-        val publicKeyHex = walletAuthProvider.getPublicKeyHex()
-
-        if (walletAddress.isNullOrBlank() || publicKeyHex.isNullOrBlank()) {
-            return chain.proceed(originalRequest)
-        }
-
         val timestamp = (System.currentTimeMillis() / 1000).toString()
         val payload = buildPayload(originalRequest, timestamp)
 
-        // Подписываем payload (синхронно, из кэша)
-        val signature = walletAuthProvider.signPayload(payload)
-
-        if (signature.isNullOrBlank()) {
-            // Не удалось подписать — отправляем без авторизации
-            return chain.proceed(originalRequest)
-        }
+        val signed = walletAuthProvider.signPayload(payload)
 
         val signedRequest = originalRequest.newBuilder()
-            .header(HEADER_WALLET_ADDRESS, walletAddress)
-            .header(HEADER_WALLET_PUBLIC_KEY, publicKeyHex)
-            .header(HEADER_WALLET_SIGNATURE, signature)
+            .header(HEADER_WALLET_ADDRESS, signed.address)
+            .header(HEADER_WALLET_PUBLIC_KEY, signed.publicKey)
+            .header(HEADER_WALLET_SIGNATURE, signed.signature)
             .header(HEADER_WALLET_TIMESTAMP, timestamp)
             .build()
 

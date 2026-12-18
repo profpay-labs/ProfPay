@@ -1,260 +1,139 @@
 package com.profpay.wallet.presentation.viewmodel.createorrecovery
 
-import android.content.SharedPreferences
-import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.profpay.core.network.exception.NetworkError
 import com.profpay.domain.user.exception.UserError
-import com.profpay.domain.user.model.AppState
-import com.profpay.domain.user.model.CentralAddress
-import com.profpay.domain.user.model.GeneralAddress
-import com.profpay.domain.user.model.SotAddress
-import com.profpay.domain.user.model.WalletOnboardingData
 import com.profpay.domain.user.model.local.UserProfile
-import com.profpay.domain.user.repository.AppStateRepository
-import com.profpay.domain.user.repository.local.ProfileLocalRepository
-import com.profpay.domain.user.usecase.OnboardUserUseCase
+import com.profpay.domain.wallet.ActiveWalletManager
 import com.profpay.domain.wallet.exception.WalletError
-import com.profpay.domain.wallet.model.AddWalletParams
-import com.profpay.domain.wallet.model.GeneralAddressParams
 import com.profpay.domain.wallet.model.GeneratedWalletData
 import com.profpay.domain.wallet.model.RecoveredAddressData
-import com.profpay.domain.wallet.model.SotAddressParams
+import com.profpay.domain.wallet.model.RecoveryResult
 import com.profpay.domain.wallet.model.WalletAddressesData
 import com.profpay.domain.wallet.repository.WalletCreationRepository
-import com.profpay.domain.wallet.repository.local.CentralAddressLocalRepository
-import com.profpay.domain.wallet.usecase.AddWalletUseCase
-import com.profpay.wallet.PrefKeys
+import com.profpay.domain.wallet.repository.WalletEnrollment
+import com.profpay.wallet.initializer.DeviceUnavailable
 import dagger.hilt.android.lifecycle.HiltViewModel
 import io.sentry.Sentry
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.asSharedFlow
-import kotlinx.coroutines.launch
-import java.util.UUID
+import io.sentry.SentryLevel
+import java.io.IOException
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+
+sealed interface WalletCreationState {
+    data object Ready : WalletCreationState
+
+    data object Saving : WalletCreationState
+
+    data class Saved(
+        val needsSelection: Boolean
+    ) : WalletCreationState
+
+    // У каждой попытки свой ползунок, даже если подряд пришли одинаковые ошибки.
+    class Failed(
+        val title: String,
+        val message: String,
+        val retryable: Boolean = false,
+    ) : WalletCreationState
+}
 
 @HiltViewModel
 class WalletAddedViewModel @Inject constructor(
-    private val appStateRepository: AppStateRepository,
-    private val onboardUserUseCase: OnboardUserUseCase,
-    private val addWalletUseCase: AddWalletUseCase,
+    private val registration: WalletEnrollment,
     private val walletCreationRepository: WalletCreationRepository,
-    private val profileRepo: ProfileLocalRepository,
-    private val centralAddressLocalRepository: CentralAddressLocalRepository,
+    private val activeWallets: ActiveWalletManager,
 ) : ViewModel() {
 
-    private val _uiEvent = MutableSharedFlow<WalletUiEvent>()
-    val uiEvent = _uiEvent.asSharedFlow()
+    // У создания и восстановления свои записи в стеке навигации и свои экземпляры ViewModel.
+    private val _creation = MutableStateFlow<WalletCreationState>(WalletCreationState.Ready)
+    val creation = _creation.asStateFlow()
 
-    sealed class WalletUiEvent {
-        data object NavigateToHome : WalletUiEvent()
-        data class ShowError(val message: String) : WalletUiEvent()
-    }
+    private var verified: Pair<String, UserProfile>? = null
 
-    /**
-     * Создание кошелька из GeneratedWalletData (новый кошелёк).
-     *
-     * Логика определяется по AppState:
-     * - NotRegistered → полный онбординг
-     * - Registered → добавление дополнительного кошелька
-     */
-    fun onWalletCreatedClicked(
-        walletData: GeneratedWalletData,
-        sharedPref: SharedPreferences,
-    ) = viewModelScope.launch {
+    fun onWalletCreatedClicked(walletData: GeneratedWalletData) = viewModelScope.launch {
+        val previous = _creation.value
+        if (previous != WalletCreationState.Ready && previous !is WalletCreationState.Failed) return@launch
+        if (!_creation.compareAndSet(previous, WalletCreationState.Saving)) return@launch
+
         try {
-            val deviceToken = sharedPref.getString(PrefKeys.DEVICE_TOKEN, null)
-                ?: throw IllegalStateException("Device Token not found")
-
-            // Конвертируем GeneratedWalletData в WalletAddressesData
-            val addressesData = walletData.toWalletAddressesData()
-
-            // Определяем действие по состоянию приложения
-            when (appStateRepository.getAppState()) {
-                is AppState.NotRegistered -> {
-                    performOnboarding(
-                        deviceToken = deviceToken,
-                        addressesData = addressesData,
-                    )
-                }
-                is AppState.Registered -> {
-                    performAddWallet(addressesData)
-                }
-            }
-
-            // Сохраняем адреса в локальную базу данных
-            walletCreationRepository.insertNewCryptoAddresses(addressesData)
-
-            _uiEvent.emit(WalletUiEvent.NavigateToHome)
+            val id = save(walletData.toWalletAddressesData(), importing = false, owner = null)
+            _creation.value = WalletCreationState.Saved(needsSelection = !activateIfNeeded(id))
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
-            Sentry.captureException(e)
-            _uiEvent.emit(WalletUiEvent.ShowError(e.toUserMessage()))
+            _creation.value = e.toCreationFailure()
+            // Текст исключения может содержать идентификатор устройства или ответ сервера.
+            Sentry.captureMessage("Wallet creation failed (${e.javaClass.simpleName})", SentryLevel.ERROR)
         }
     }
 
-    /**
-     * Восстановление кошелька (существующий пользователь).
-     */
     fun onWalletRecoveryClicked(
-        sharedPref: SharedPreferences,
-        addressData: RecoveredAddressData,
-        accountWasFound: Boolean,
-        userId: Long?,
+        recovery: RecoveryResult.Success,
     ) = viewModelScope.launch {
-        try {
-            val deviceToken = sharedPref.getString(PrefKeys.DEVICE_TOKEN, null)
-                ?: throw IllegalStateException("Device Token not found")
-
-            // Конвертируем RecoveredAddressData в WalletAddressesData
-            val addressesData = addressData.toWalletAddressesData()
-
-            if (accountWasFound && userId != null) {
-                // Регистрация нового устройства для существующего пользователя
-                walletCreationRepository.registerUserDevice(userId, deviceToken)
-            } else {
-                // Новый пользователь — полный онбординг
-                performOnboarding(
-                    deviceToken = deviceToken,
-                    addressesData = addressesData,
-                )
-            }
-
-            // Сохраняем адреса локально
-            walletCreationRepository.insertNewCryptoAddresses(addressesData)
-
-            _uiEvent.emit(WalletUiEvent.NavigateToHome)
-        } catch (e: Exception) {
-            Sentry.captureException(e)
-            _uiEvent.emit(WalletUiEvent.ShowError(e.toUserMessage()))
+        val previous = _creation.value
+        if (previous != WalletCreationState.Ready && (previous as? WalletCreationState.Failed)?.retryable != true) {
+            return@launch
         }
-    }
+        if (!_creation.compareAndSet(previous, WalletCreationState.Saving)) return@launch
 
-    /**
-     * Выполняет онбординг через единый endpoint (первый запуск).
-     */
-    private suspend fun performOnboarding(
-        deviceToken: String,
-        addressesData: WalletAddressesData,
-    ) {
-        val appId = UUID.randomUUID().toString()
-        val walletData = buildWalletOnboardingData(addressesData)
+        try {
+            val id = when (recovery) {
+                is RecoveryResult.Success.Local -> {
+                    // Привязка устройства и учётная запись остальных кошельков остаются прежними.
+                    walletCreationRepository.restoreDeletedWallet(recovery)
+                    recovery.walletId
+                }
 
-        val result = onboardUserUseCase(
-            deviceToken = deviceToken,
-            appId = appId,
-            consentAccepted = true,
-            wallet = walletData,
-        )
-
-        result.fold(
-            onSuccess = { onboardResult ->
-                profileRepo.create(
-                    UserProfile(
-                        userId = onboardResult.userId,
-                        appId = appId,
-                        deviceToken = deviceToken,
-                        isActive = true
-                    )
-                )
-                Log.i(TAG, "Onboarding successful: userId=${onboardResult.userId}, walletId=${onboardResult.walletId}")
-            },
-            onFailure = { error ->
-                throw error
-            }
-        )
-    }
-
-    /**
-     * Добавляет дополнительный кошелёк к существующему пользователю.
-     */
-    private suspend fun performAddWallet(addressesData: WalletAddressesData) {
-        val params = buildAddWalletParams(addressesData)
-
-        val result = addWalletUseCase(params)
-
-        result.fold(
-            onSuccess = { addWalletResult ->
-                Log.i(TAG, "Wallet added: walletId=${addWalletResult.id}, addresses=${addWalletResult.addresses.size}")
-            },
-            onFailure = { error ->
-                throw error
-            }
-        )
-    }
-
-    /**
-     * Конвертирует WalletAddressesData в параметры для добавления кошелька.
-     */
-    private fun buildAddWalletParams(addressesData: WalletAddressesData): AddWalletParams {
-        val generalAddressData = addressesData.addresses
-            .firstOrNull { it.derivationIndex == 0 }
-            ?: throw IllegalStateException("General address not found")
-
-        val sotAddresses = addressesData.addresses
-            .filter { it.derivationIndex != 0 }
-            .map { address ->
-                SotAddressParams(
-                    address = address.address,
-                    pubKey = address.publicKey,
-                    index = address.sotIndex,
-                    derivationIndex = address.derivationIndex,
+                is RecoveryResult.Success.Import -> save(
+                    recovery.addressData.toWalletAddressesData(),
+                    importing = true,
+                    owner = recovery.userId,
                 )
             }
 
-        val derivedIndices = addressesData.addresses.map { it.derivationIndex }
-
-        return AddWalletParams(
-            generalAddress = GeneralAddressParams(
-                address = generalAddressData.address,
-                pubKey = generalAddressData.publicKey,
-                derivedIndices = derivedIndices,
-            ),
-            sotAddresses = sotAddresses,
-        )
-    }
-
-    /**
-     * Конвертирует WalletAddressesData в domain модель для онбординга.
-     */
-    private suspend fun buildWalletOnboardingData(
-        addressesData: WalletAddressesData,
-    ): WalletOnboardingData {
-        val generalAddressData = addressesData.addresses
-            .firstOrNull { it.derivationIndex == 0 }
-            ?: throw IllegalStateException("General address not found")
-
-        val sotAddresses = addressesData.addresses
-            .filter { it.derivationIndex != 0 }
-            .map { address ->
-                SotAddress(
-                    address = address.address,
-                    pubKey = address.publicKey,
-                    index = address.sotIndex,
-                    derivationIndex = address.derivationIndex,
-                )
-            }
-
-        val centralAddress = centralAddressLocalRepository.get()?.let { entity ->
-            CentralAddress(
-                address = entity.address,
-                pubKey = entity.publicKey,
+            _creation.value = WalletCreationState.Saved(needsSelection = !activateIfNeeded(id))
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: DeviceUnavailable) {
+            _creation.value = WalletCreationState.Failed(
+                title = "Устройство не готово",
+                message = "Не удалось получить токен уведомлений. Проверьте соединение и повторите попытку.",
+                retryable = true,
+            )
+        } catch (_: Exception) {
+            _creation.value = WalletCreationState.Failed(
+                title = "Не удалось восстановить кошелёк",
+                message = "Вернитесь к вводу seed-фразы и повторите попытку.",
             )
         }
-
-        val derivedIndices = addressesData.addresses.map { it.derivationIndex }
-
-        return WalletOnboardingData(
-            generalAddress = GeneralAddress(
-                address = generalAddressData.address,
-                pubKey = generalAddressData.publicKey,
-                derivedIndices = derivedIndices,
-            ),
-            centralAddress = centralAddress,
-            sotAddresses = sotAddresses,
-        )
     }
 
-    // Extension functions для конвертации
+    private suspend fun activateIfNeeded(id: Long): Boolean {
+        // После удаления последнего кошелька ранее выбранного профиля уже нет.
+        return try {
+            if (activeWallets.hasActiveWallet()) return true
+
+            activeWallets.setActiveWallet(id)
+            activeWallets.activeWalletIdFlow.first { it == id }
+
+            true
+        } catch (_: IOException) {
+            false
+        }
+    }
+
+    private suspend fun save(data: WalletAddressesData, importing: Boolean, owner: Long?): Long {
+        val address = data.addresses.single { it.derivationIndex == 0 }.address
+        val profile = verified?.takeIf { it.first == address }?.second
+            ?: registration.enroll(data, importing, owner).also { verified = address to it }
+
+        return walletCreationRepository.insertNewCryptoAddresses(data, profile)
+    }
 
     private fun GeneratedWalletData.toWalletAddressesData(): WalletAddressesData {
         return WalletAddressesData(
@@ -284,23 +163,23 @@ class WalletAddedViewModel @Inject constructor(
         )
     }
 
-    private fun Throwable.toUserMessage(): String = when (this) {
-        // User errors
-        is UserError.ConsentNotAccepted -> "Необходимо принять соглашение"
-        is UserError.DeviceAlreadyRegistered -> "Устройство уже зарегистрировано"
-        is UserError.OnboardingFailed -> "Ошибка регистрации"
-        is UserError.ServerError -> "Ошибка сервера, попробуйте позже"
-        // Wallet errors
-        is WalletError.AddressAlreadyExists -> "Адрес уже существует"
-        is WalletError.AddWalletFailed -> "Не удалось добавить кошелёк"
-        is WalletError.Unauthorized -> "Ошибка авторизации"
-        is WalletError.ServerError -> "Ошибка сервера, попробуйте позже"
-        // Generic
-        is IllegalStateException -> message ?: "Ошибка данных"
-        else -> message ?: "Неизвестная ошибка"
-    }
+    private fun Throwable.toCreationFailure(): WalletCreationState.Failed {
+        if (this is NetworkError.ConnectionError || cause is NetworkError.ConnectionError) {
+            return WalletCreationState.Failed("Нет связи", "Проверьте подключение к интернету и повторите попытку.")
+        }
 
-    private companion object {
-        const val TAG = "WalletAddedViewModel"
+        val message = when {
+            this is DeviceUnavailable -> "Не удалось зарегистрировать устройство. Проверьте сеть и повторите попытку."
+            this is NetworkError.TimeoutError || cause is NetworkError.TimeoutError ->
+                "Сервер не ответил вовремя. Результат создания пока неизвестен."
+            this is UserError.ConsentNotAccepted -> "Необходимо принять соглашение."
+            this is UserError.DeviceAlreadyRegistered -> "Устройство уже зарегистрировано."
+            this is WalletError.AddressAlreadyExists -> "Этот адрес уже зарегистрирован."
+            this is WalletError.Unauthorized -> "Не удалось подтвердить доступ к профилю."
+            this is UserError.ServerError || this is WalletError.ServerError -> "Ошибка сервера. Попробуйте позже."
+            else -> "Не удалось сохранить кошелёк. Повторите попытку."
+        }
+
+        return WalletCreationState.Failed("Не удалось завершить", message)
     }
 }

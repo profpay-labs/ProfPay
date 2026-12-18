@@ -6,4 +6,5 @@ package com.profpay.domain.transfer.model
 data class TransferResult(
     val operationId: Long,
     val timestampSeconds: Long,
+    val requestId: String? = null,
 )

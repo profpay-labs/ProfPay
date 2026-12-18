@@ -2,6 +2,7 @@ package com.profpay.data.user.repository
 
 import com.profpay.core.database.dao.ProfileDao
 import com.profpay.core.database.dao.wallet.WalletProfileDao
+import com.profpay.core.database.entities.ProfileEntity
 import com.profpay.domain.user.model.AppState
 import com.profpay.domain.user.repository.AppStateRepository
 import kotlinx.coroutines.flow.Flow
@@ -15,36 +16,18 @@ class AppStateRepositoryImpl @Inject constructor(
     private val walletProfileDao: WalletProfileDao,
 ) : AppStateRepository {
 
-    override suspend fun getAppState(): AppState {
-        val profile = profileDao.getProfile()
+    override suspend fun getAppState(): AppState =
+        toAppState(profileDao.getProfile(), walletProfileDao.getWalletsCount())
 
-        // Профиль существует И userId не null — считаем зарегистрированным
-        return if (profile != null && profile.userId != null && profile.appId != null) {
-            val walletsCount = walletProfileDao.getWalletsCount()
-            AppState.Registered(
-                userId = profile.userId!!,
-                appId = profile.appId!!,
-                walletsCount = walletsCount,
-            )
-        } else {
-            AppState.NotRegistered
-        }
-    }
+    override fun observeAppState(): Flow<AppState> =
+        combine(profileDao.observeProfile(), walletProfileDao.observeWalletsCount(), ::toAppState)
 
-    override fun observeAppState(): Flow<AppState> {
-        return combine(
-            profileDao.observeProfile(),
-            walletProfileDao.observeWalletsCount(),
-        ) { profile, walletsCount ->
-            if (profile != null && profile.userId != null && profile.appId != null) {
-                AppState.Registered(
-                    userId = profile.userId!!,
-                    appId = profile.appId!!,
-                    walletsCount = walletsCount,
-                )
-            } else {
-                AppState.NotRegistered
-            }
+    private fun toAppState(profile: ProfileEntity?, walletCount: Int): AppState {
+        val userId = profile?.userId
+        val appId = profile?.appId
+        if (userId != null && !appId.isNullOrBlank()) {
+            return AppState.Registered(userId, appId, walletCount)
         }
+        return if (walletCount > 0) AppState.NeedsProfileRestore else AppState.NotRegistered
     }
 }

@@ -3,14 +3,14 @@ package com.profpay.core.tron.impl
 import android.util.Log
 import com.profpay.core.tron.api.TronAccountsApi
 import com.profpay.core.tron.network.TronNodeManager
+import java.math.BigInteger
+import javax.inject.Inject
+import javax.inject.Singleton
 import org.tron.trident.core.ApiWrapper
 import org.tron.trident.core.contract.Contract
 import org.tron.trident.core.contract.Trc20Contract
 import org.tron.trident.core.key.KeyPair
 import org.tron.trident.proto.Response
-import java.math.BigInteger
-import javax.inject.Inject
-import javax.inject.Singleton
 
 @Singleton
 class AccountsImpl @Inject constructor() : TronAccountsApi {
@@ -20,7 +20,7 @@ class AccountsImpl @Inject constructor() : TronAccountsApi {
         privateKey: String,
     ): Response.AccountResourceMessage {
         return TronNodeManager.executeWithFailover { node ->
-            val wrapper = ApiWrapper(node.grpc, node.solidityGrpc, privateKey)
+            val wrapper = node.client(privateKey)
             try {
                 wrapper.getAccountResource(ownerAddress)
             } finally {
@@ -34,7 +34,7 @@ class AccountsImpl @Inject constructor() : TronAccountsApi {
         privateKey: String,
     ): Response.Account {
         return TronNodeManager.executeWithFailover { node ->
-            val wrapper = ApiWrapper(node.grpc, node.solidityGrpc, privateKey)
+            val wrapper = node.client(privateKey)
             try {
                 wrapper.getAccount(ownerAddress)
             } finally {
@@ -49,7 +49,7 @@ class AccountsImpl @Inject constructor() : TronAccountsApi {
         privateKey: String,
     ): BigInteger? {
         return TronNodeManager.executeWithFailover { node ->
-            val wrapper = ApiWrapper(node.grpc, node.solidityGrpc, privateKey)
+            val wrapper = node.client(privateKey)
             try {
                 val contract: Contract = wrapper.getContract(USDT_CONTRACT_ADDRESS)
                 val token = Trc20Contract(contract, ownerAddress, wrapper)
@@ -66,7 +66,7 @@ class AccountsImpl @Inject constructor() : TronAccountsApi {
         privateKey: String,
     ): Boolean {
         return TronNodeManager.executeWithFailover { node ->
-            val wrapper = ApiWrapper(node.grpc, node.solidityGrpc, privateKey)
+            val wrapper = node.client(privateKey)
             try {
                 val contract: Contract = wrapper.getContract(USDT_CONTRACT_ADDRESS)
                 val token = Trc20Contract(contract, ownerAddress, wrapper)
@@ -86,11 +86,7 @@ class AccountsImpl @Inject constructor() : TronAccountsApi {
         requiredBandwidth: Long,
     ): Boolean {
         return TronNodeManager.executeWithFailover { node ->
-            val wrapper = ApiWrapper(
-                node.grpc,
-                node.solidityGrpc,
-                KeyPair.generate().toPrivateKey()
-            )
+            val wrapper = node.client(KeyPair.generate().toPrivateKey())
 
             try {
                 val resources = wrapper.getAccountResource(address)

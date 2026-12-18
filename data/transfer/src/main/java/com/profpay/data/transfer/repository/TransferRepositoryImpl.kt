@@ -11,6 +11,7 @@ import com.profpay.domain.transfer.exception.TransferError
 import com.profpay.domain.transfer.model.CreateTransferParams
 import com.profpay.domain.transfer.model.EstimateCommissionParams
 import com.profpay.domain.transfer.model.EstimateCommissionResult
+import com.profpay.domain.transfer.model.TransferRequestStatus
 import com.profpay.domain.transfer.model.TransferResult
 import com.profpay.domain.transfer.repository.TransferRepository
 import kotlinx.serialization.json.Json
@@ -32,6 +33,18 @@ internal class TransferRepositoryImpl @Inject constructor(
             .map { dto -> dto.toDomain() }
             .recoverCatching { error -> throw error.toTransferError() }
     }
+
+    override suspend fun getRequestStatus(requestId: String): Result<TransferRequestStatus> =
+        safeApiCall(json) { transferApi.getRequestStatus(requestId) }.mapCatching { dto ->
+            TransferRequestStatus(
+                dto.requestId,
+                TransferRequestStatus.State.valueOf(dto.state),
+                dto.txId,
+                dto.mainStatus,
+                dto.commissionStatus,
+                dto.checkedAtMs,
+            )
+        }
 
     override suspend fun estimateCommission(
         params: EstimateCommissionParams,

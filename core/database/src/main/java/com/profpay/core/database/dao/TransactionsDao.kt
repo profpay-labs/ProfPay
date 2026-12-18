@@ -3,15 +3,82 @@ package com.profpay.core.database.dao
 import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.Query
+import androidx.room.RewriteQueriesToDropUnusedColumns
 import androidx.room.Transaction
+import androidx.room.Update
+import androidx.room.Upsert
+import com.profpay.core.database.entities.wallet.HistoryCursor
 import com.profpay.core.database.entities.wallet.TransactionEntity
 import com.profpay.core.database.models.TransactionModel
 import kotlinx.coroutines.flow.Flow
 
 @Dao
+@RewriteQueriesToDropUnusedColumns
 interface TransactionsDao {
-    @Insert(entity = TransactionEntity::class)
-    suspend fun insertNewTransaction(transactionsEntity: TransactionEntity)
+    @Insert
+    suspend fun insertRow(row: TransactionEntity)
+
+    @Update
+    suspend fun updateRow(row: TransactionEntity)
+
+    @Query("SELECT position FROM history_cursors WHERE address = :address")
+    suspend fun historyPosition(address: String): Long?
+
+    @Upsert
+    suspend fun saveHistoryPosition(cursor: HistoryCursor)
+
+    @Query("SELECT * FROM transactions WHERE tx_id = :txId AND wallet_id = :walletId")
+    suspend fun events(txId: String, walletId: Long): List<TransactionEntity>
+
+    @Transaction
+    suspend fun insertIfMissing(row: TransactionEntity): Boolean {
+        // Ответ истории по адресу не содержит позиции лога. Не дублируем уже разобранную транзакцию.
+        if (events(row.txId, row.walletId).isNotEmpty()) return false
+        insertRow(row)
+        return true
+    }
+
+    @Query("UPDATE transactions SET incoming_claimed = 1 WHERE tx_id = :txId AND wallet_id = :walletId")
+    suspend fun markIncomingClaimed(txId: String, walletId: Long)
+
+    @Transaction
+    suspend fun recordIncoming(row: TransactionEntity): Boolean {
+        // История и push могут прийти в любом порядке. AML и активацию запускаем один раз на транзакцию.
+        val existing = events(row.txId, row.walletId)
+        if (row.eventKey.isNotEmpty()) {
+            mergeConfirmed(row)
+        } else if (existing.isEmpty()) {
+            insertRow(row)
+        }
+        if (existing.any { it.incomingClaimed }) return false
+        markIncomingClaimed(row.txId, row.walletId)
+        return true
+    }
+
+    @Transaction
+    suspend fun mergeConfirmed(row: TransactionEntity) {
+        require(row.eventKey.isNotBlank())
+        val rows = events(row.txId, row.walletId)
+        if (rows.any { it.eventKey == row.eventKey }) return
+        val previous = rows.singleOrNull {
+            it.eventKey.isEmpty() && it.tokenName == row.tokenName &&
+                it.senderAddress == row.senderAddress && it.receiverAddress == row.receiverAddress
+        }
+        if (previous == null) {
+            insertRow(row)
+        } else {
+            updateRow(
+                row.copy(
+                    transactionId = previous.transactionId,
+                    isProcessed = previous.isProcessed,
+                    status = if (previous.status == "ONLY_MAIN") previous.status else row.status,
+                    incomingClaimed = previous.incomingClaimed,
+                    serverResponseReceived = previous.serverResponseReceived,
+                    commission = previous.commission,
+                ),
+            )
+        }
+    }
 
     @Query("SELECT EXISTS(SELECT * FROM transactions WHERE tx_id = :txid)")
     suspend fun transactionExistsViaTxid(txid: String): Int
@@ -69,7 +136,7 @@ interface TransactionsDao {
         isCentralAddress: Boolean,
     ): Flow<List<TransactionModel>>
 
-    @Query("SELECT * FROM transactions WHERE tx_id = :txId")
+    @Query("SELECT * FROM transactions WHERE tx_id = :txId ORDER BY transaction_id LIMIT 1")
     suspend fun getTransactionByTxId(txId: String): TransactionEntity
 
     @Query("UPDATE transactions SET status_code = :statusCode, timestamp = :timestamp WHERE tx_id = :txid")

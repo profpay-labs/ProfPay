@@ -1,5 +1,7 @@
 package com.profpay.wallet.presentation.viewmodel.dto.transfer
 
+import com.profpay.domain.transfer.model.TransferOutcome
+
 /**
  * Унифицированное UI-событие для операций перевода.
  * Используется во всех ViewModel, связанных с отправкой транзакций.
@@ -14,13 +16,28 @@ sealed class TransferUiEvent {
     data object Loading : TransferUiEvent()
 
     /** Транзакция успешно отправлена */
-    data object Success : TransferUiEvent()
+    data class Success(val requestId: String) : TransferUiEvent()
+
+    // Сверка может вернуть уже известный итог. Его нельзя выдавать за новую отправку.
+    data class Pending(
+        val message: String,
+        val previousRequestId: String? = null,
+        val outcome: TransferOutcome = TransferOutcome.PENDING,
+    ) : TransferUiEvent()
 
     /** Ошибка при отправке */
     data class Error(
         val title: String,
         val message: String,
+        val feeAddress: String? = null,
     ) : TransferUiEvent()
+
+    val acknowledgementId: String?
+        get() = when (this) {
+            is Success -> requestId
+            is Pending -> previousRequestId
+            else -> null
+        }
 
     /** Проверка: является ли событие терминальным (требует обработки UI) */
     val isTerminal: Boolean

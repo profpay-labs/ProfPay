@@ -6,6 +6,7 @@ import org.bouncycastle.crypto.params.ECDomainParameters
 import org.bouncycastle.crypto.params.ECPrivateKeyParameters
 import org.bouncycastle.crypto.signers.ECDSASigner
 import org.bouncycastle.jce.ECNamedCurveTable
+import org.bouncycastle.math.ec.FixedPointCombMultiplier
 import java.math.BigInteger
 
 /**
@@ -19,6 +20,11 @@ object EcdsaSigner {
     private val domainParams = ECDomainParameters(
         ecParams.curve, ecParams.g, ecParams.n, ecParams.h
     )
+
+    fun derivePublicKey(privateKey: ByteArray): ByteArray {
+        val params = ECPrivateKeyParameters(BigInteger(1, privateKey), domainParams)
+        return FixedPointCombMultiplier().multiply(ecParams.g, params.d).getEncoded(false)
+    }
 
     /**
      * Подписывает данные приватным ключом.

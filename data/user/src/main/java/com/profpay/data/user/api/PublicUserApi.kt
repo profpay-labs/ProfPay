@@ -2,6 +2,10 @@ package com.profpay.data.user.api
 
 import com.profpay.data.user.dto.OnboardUserRequestDto
 import com.profpay.data.user.dto.OnboardUserResponseDto
+import com.profpay.data.user.dto.ProfileChallengeRequest
+import com.profpay.data.user.dto.ProfileChallengeResponse
+import com.profpay.data.user.dto.ProfileRestoreRequest
+import com.profpay.data.user.dto.ProfileRestoreResponse
 import retrofit2.Response
 import retrofit2.http.Body
 import retrofit2.http.POST
@@ -11,6 +15,14 @@ import retrofit2.http.POST
  * Не требуют авторизации кошельком.
  */
 interface PublicUserApi {
+    @POST("users/profile-restore/challenge")
+    suspend fun requestProfileChallenge(@Body request: ProfileChallengeRequest): Response<ProfileChallengeResponse>
+
+    @POST("users/profile-restore/enroll")
+    suspend fun enroll(@Body request: ProfileRestoreRequest): Response<ProfileRestoreResponse>
+
+    @POST("users/profile-restore")
+    suspend fun restoreProfile(@Body request: ProfileRestoreRequest): Response<ProfileRestoreResponse>
 
     /**
      * Онбординг пользователя с созданием кошелька.

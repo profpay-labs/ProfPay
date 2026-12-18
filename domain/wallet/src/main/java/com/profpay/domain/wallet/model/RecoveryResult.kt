@@ -1,14 +1,21 @@
 package com.profpay.domain.wallet.model
 
+import com.profpay.domain.wallet.model.local.WalletAddressLocal
+import com.profpay.domain.wallet.model.local.WalletCipherData
+
 /**
  * Результат восстановления кошелька по мнемонике.
  */
 sealed class RecoveryResult {
-    data class Success(
-        val addressData: RecoveredAddressData,
-        val accountWasFound: Boolean,
-        val userId: Long? = null,
-    ) : RecoveryResult()
+    sealed class Success : RecoveryResult() {
+        class Local(
+            val walletId: Long,
+            val addresses: List<WalletAddressLocal>,
+            val cipher: WalletCipherData,
+        ) : Success()
+
+        class Import(val addressData: RecoveredAddressData, val userId: Long?) : Success()
+    }
 
     data object InvalidMnemonic : RecoveryResult()
     data object RepeatingMnemonic : RecoveryResult()

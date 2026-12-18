@@ -1,6 +1,12 @@
 package com.profpay.domain.wallet.repository
 
+import com.profpay.domain.user.model.local.UserProfile
+import com.profpay.domain.wallet.model.RecoveryResult
 import com.profpay.domain.wallet.model.WalletAddressesData
+
+fun interface WalletEnrollment {
+    suspend fun enroll(data: WalletAddressesData, importing: Boolean, owner: Long?): UserProfile
+}
 
 /**
  * Репозиторий для создания кошельков.
@@ -16,14 +22,9 @@ interface WalletCreationRepository {
      * Сохраняет адреса кошелька в локальное хранилище.
      * @return ID созданного кошелька
      */
-    suspend fun insertNewCryptoAddresses(addressesData: WalletAddressesData): Long
+    suspend fun insertNewCryptoAddresses(addressesData: WalletAddressesData, profile: UserProfile? = null): Long
 
-    /**
-     * Регистрирует устройство пользователя на сервере.
-     * @param deviceToken Токен устройства для push-уведомлений
-     */
-    suspend fun registerUserDevice(
-        userId: Long,
-        deviceToken: String,
-    )
+    suspend fun restoreDeletedWallet(recovery: RecoveryResult.Success.Local)
+
+    suspend fun repairIncompleteWallet(walletId: Long)
 }

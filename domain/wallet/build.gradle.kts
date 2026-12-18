@@ -13,7 +13,11 @@ kotlin {
 }
 
 dependencies {
+    api(project(":domain:user"))
+
     implementation(libs.kotlinx.coroutines.core)
     // Для @Inject аннотации (легковесная зависимость, без Android)
     implementation(libs.javax.inject)
+
+    testImplementation(libs.junit)
 }

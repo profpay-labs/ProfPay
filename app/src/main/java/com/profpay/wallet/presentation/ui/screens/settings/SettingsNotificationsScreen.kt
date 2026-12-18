@@ -1,215 +1,112 @@
 package com.profpay.wallet.presentation.ui.screens.settings
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
-import androidx.compose.material3.Card
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
-import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.provider.Settings
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.paint
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalContext
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.profpay.wallet.R
-import com.profpay.wallet.presentation.ui.shared.sharedPref
-import com.profpay.wallet.presentation.ui.theme.BackgroundIcon
-import com.profpay.wallet.presentation.ui.theme.DarkBlue
-import com.profpay.wallet.presentation.ui.theme.SwitchColor
+import com.profpay.wallet.presentation.ui.connection.LocalConnection
+import com.profpay.wallet.presentation.ui.feature.settings.SettingsDivider
+import com.profpay.wallet.presentation.ui.feature.settings.SettingsGroup
+import com.profpay.wallet.presentation.ui.feature.settings.SettingsIntro
+import com.profpay.wallet.presentation.ui.feature.settings.SettingsLayout
+import com.profpay.wallet.presentation.ui.feature.settings.SettingsRow
+import com.profpay.wallet.presentation.ui.feature.settings.SettingsSwitch
+import com.profpay.wallet.presentation.ui.widgets.openSettingsBot
+import com.profpay.wallet.presentation.viewmodel.settings.ProfileState
+import com.profpay.wallet.presentation.viewmodel.settings.SettingsAccountViewModel
+import com.profpay.wallet.presentation.viewmodel.settings.SettingsViewModel
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsNotificationsScreen(goToBack: () -> Unit) {
-    var checkIsTest by remember { mutableStateOf(false) }
+fun SettingsNotificationsScreen(
+    goToBack: () -> Unit,
+    viewModel: SettingsViewModel,
+    account: SettingsAccountViewModel = hiltViewModel(),
+) {
+    val context = LocalContext.current
+    val profile by account.state.collectAsStateWithLifecycle()
+    val telegram by viewModel.telegramEnabled.collectAsStateWithLifecycle()
 
-    val (checkNotificationsInWallet, setCheckNotificationsInWallet) =
-        remember {
-            mutableStateOf(
-                false,
-            )
-        }
-    val bottomPadding = sharedPref().getFloat("bottomPadding", 54f)
+    val issue = LocalConnection.current.issue
+    LifecycleResumeEffect(issue) {
+        if (issue == null) account.refreshTelegram()
+        onPauseOrDispose { }
+    }
 
-    Scaffold(modifier = Modifier) { padding ->
-        Column(
-            modifier =
-                Modifier
-                    .fillMaxSize()
-                    .paint(
-                        painterResource(id = R.drawable.wallet_background),
-                        contentScale = ContentScale.FillBounds,
-                    ),
-            verticalArrangement = Arrangement.Bottom,
-        ) {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = "Settings notifications",
-                        style = MaterialTheme.typography.headlineSmall.copy(color = Color.White),
+    WithSettingsMessages(viewModel) { messages ->
+        NotificationsContent(
+            state = profile,
+            appEnabled = notificationsAllowed(),
+            telegramEnabled = telegram,
+            onTelegramChange = viewModel::setTelegramEnabled,
+            onBack = goToBack,
+            onLink = { context.openSettingsBot(it, messages) },
+            onSystemSettings = {
+                val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                try {
+                    context.startActivity(intent)
+                } catch (_: ActivityNotFoundException) {
+                    messages.signal("Уведомления", "Откройте настройки уведомлений ProfPay в Android.", transient = true)
+                }
+            },
+        )
+    }
+}
+
+@Composable
+internal fun NotificationsContent(
+    state: ProfileState,
+    appEnabled: Boolean,
+    telegramEnabled: Boolean,
+    onTelegramChange: (Boolean) -> Unit,
+    onBack: () -> Unit,
+    onLink: (String) -> Unit,
+    onSystemSettings: () -> Unit,
+) {
+    val profile = (state as? ProfileState.Ready)?.profile
+    val note = when {
+        state == ProfileState.Unavailable -> "Не удалось загрузить данные Telegram."
+        profile?.linked == true -> "Выбор Telegram сохраняется на этом устройстве. Рассылкой управляет бот."
+        else -> null
+    }
+
+    SettingsLayout("Уведомления", onBack = onBack) {
+        SettingsIntro(
+            icon = R.drawable.pp_settings_bell,
+            title = "Каналы уведомлений",
+            subtitle = "Выберите, где получать уведомления от ProfPay.",
+        )
+
+        SettingsGroup(note = note) {
+            SettingsSwitch(
+                icon = R.drawable.pp_settings_phone,
+                title = "В приложении",
+                subtitle = "Настройки Android",
+                checked = appEnabled,
+            ) { onSystemSettings() }
+
+            if (profile != null) {
+                SettingsDivider()
+                if (profile.linked) {
+                    SettingsSwitch(
+                        icon = R.drawable.pp_settings_telegram,
+                        title = "В Telegram",
+                        subtitle = profile.handle ?: "Telegram ID ${profile.telegramId}",
+                        checked = telegramEnabled,
+                        onChange = onTelegramChange,
                     )
-                },
-                colors =
-                    TopAppBarDefaults.topAppBarColors(
-                        containerColor = Color.Transparent,
-                    ),
-                navigationIcon = {
-                    run {
-                        IconButton(onClick = { goToBack() }) {
-                            Icon(
-                                modifier = Modifier.size(34.dp),
-                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                                contentDescription = "Back",
-                                tint = Color.White,
-                            )
-                        }
+                } else {
+                    SettingsRow(R.drawable.pp_settings_telegram, "Привязать Telegram") {
+                        onLink(profile.appId)
                     }
-                },
-            )
-
-            Card(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(
-                            RoundedCornerShape(
-                                topStart = 20.dp,
-                                topEnd = 20.dp,
-                                bottomEnd = 0.dp,
-                                bottomStart = 0.dp,
-                            ),
-                        ).weight(0.8f),
-            ) {
-                Column(
-                    modifier =
-                        Modifier
-                            .padding(bottom = bottomPadding.dp)
-                            .padding(vertical = 0.dp, horizontal = 0.dp)
-                            .verticalScroll(rememberScrollState()),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Spacer(modifier = Modifier.size(16.dp))
-                    CardWithText(label = "Уведомления в Telegram") {
-                        setCheckNotificationsInWallet(
-                            switchForSettings(checkNotificationsInWallet) {
-                                // Todo: переменные для изменеия
-                                checkIsTest = it
-                            },
-                        )
-                    }
-                    CardWithText(label = "Уведомления в приложении") {
-                        setCheckNotificationsInWallet(
-                            switchForSettings(checkNotificationsInWallet) {
-                                // Todo: переменные для изменеия
-                                checkIsTest = it
-                            },
-                        )
-                    }
-                    Spacer(modifier = Modifier.size(20.dp))
                 }
             }
-        }
-    }
-}
-
-@Composable
-fun switchForSettings(
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-): Boolean {
-    var checkIs by remember { mutableStateOf(checked) }
-    Switch(
-        modifier = Modifier.padding(end = 8.dp),
-        checked = checkIs,
-        onCheckedChange = {
-            checkIs = it
-            onCheckedChange(it)
-        },
-        colors =
-            SwitchDefaults.colors(
-                checkedThumbColor = DarkBlue,
-                checkedTrackColor = SwitchColor,
-                checkedBorderColor = MaterialTheme.colorScheme.primary,
-                uncheckedThumbColor = MaterialTheme.colorScheme.primary,
-                uncheckedTrackColor = BackgroundIcon,
-                uncheckedBorderColor = MaterialTheme.colorScheme.primary,
-            ),
-    )
-    return checkIs
-}
-
-@Composable
-fun CardWithText(
-    label: String,
-    noClick: Boolean = true,
-    onClick: () -> Unit = {},
-    content: @Composable () -> Unit = {},
-) {
-    @Composable
-    fun contentThis() {
-        Row(
-            modifier =
-                Modifier
-                    .padding(vertical = 4.dp)
-                    .fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(
-                modifier = Modifier.padding(horizontal = 16.dp),
-                text = label,
-                style = MaterialTheme.typography.bodyLarge,
-            )
-            content()
-        }
-    }
-
-    if (noClick) {
-        Card(
-            modifier =
-                Modifier
-                    .padding(top = 4.dp, bottom = 4.dp, start = 16.dp, end = 16.dp)
-                    .fillMaxWidth()
-                    .shadow(7.dp, RoundedCornerShape(10.dp)),
-        ) {
-            contentThis()
-        }
-    } else {
-        Card(
-            modifier =
-                Modifier
-                    .padding(top = 4.dp, bottom = 4.dp, start = 16.dp, end = 16.dp)
-                    .fillMaxWidth()
-                    .shadow(7.dp, RoundedCornerShape(10.dp)),
-            onClick = { onClick() },
-        ) {
-            contentThis()
         }
     }
 }

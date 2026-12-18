@@ -1,32 +1,25 @@
 package com.profpay.wallet.presentation.ui.screens.wallet
 
-import androidx.compose.ui.graphics.Color
-import com.profpay.wallet.presentation.ui.theme.RedColor
+import com.profpay.domain.aml.model.RiskLevel
 
 enum class AMLType(
-    val index: Int,
+    val level: RiskLevel,
     val label: String,
     val description: String,
-    val color: Color,
 ) {
     HIGH_RISC(
-        index = 2,
-        label = "Высокий риск",
-        description = "Есть высокая вероятность, что преводы с этого адреса могут быть заблокированы...",
-        color = RedColor,
+        RiskLevel.HIGH,
+        "Высокий риск",
+        "Биржи могут заблокировать перевод. Проверьте источники средств.",
     ),
     MEDIUM_RISC(
-        index = 1,
-        label = "Средний риск",
-        description =
-            "Есть вероятность, что преводы с этого адреса могут быть заблокированы " +
-                "централизованными биржами криптовалют",
-        color = Color(0xFFFFB218),
+        RiskLevel.MEDIUM,
+        "Средний риск",
+        "Биржа может запросить подтверждение происхождения средств.",
     ),
     LOW_RISC(
-        index = 0,
-        label = "Низкий риск",
-        description = "Низкая вероятность, что преводы с этого адреса могут быть заблокированы...",
-        color = Color(0xFF51B413),
+        RiskLevel.LOW,
+        "Низкий риск",
+        "Вероятность блокировки перевода на бирже низкая.",
     ),
 }

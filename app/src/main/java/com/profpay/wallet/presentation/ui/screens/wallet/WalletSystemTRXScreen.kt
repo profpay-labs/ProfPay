@@ -1,159 +1,118 @@
 package com.profpay.wallet.presentation.ui.screens.wallet
 
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.Intent
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.livedata.observeAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.toClipEntry
-import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
 import androidx.hilt.navigation.compose.hiltViewModel
-import com.profpay.core.common.converter.toTokenAmount
-import com.profpay.core.ui.qrcode.rememberQrCodeBitmap
-import com.profpay.wallet.R
-import com.profpay.wallet.presentation.ui.components.custom.ActionButtonData
-import com.profpay.wallet.presentation.ui.components.custom.CustomActionButtonsRow
-import com.profpay.wallet.presentation.ui.components.custom.CustomBottomCard
-import com.profpay.wallet.presentation.ui.components.custom.CustomQRCodeAddressBlock
-import com.profpay.wallet.presentation.ui.components.custom.CustomScaffoldWallet
-import com.profpay.wallet.presentation.ui.components.custom.CustomTopAppBar
-import com.profpay.wallet.presentation.ui.feature.wallet.bottomSheetReissueAddress
-import com.profpay.wallet.presentation.ui.feature.wallet.walletSystemTRX.InfoCardSystemTrxFeature
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.profpay.wallet.presentation.ui.components.custom.rememberWalletMessages
+import com.profpay.wallet.presentation.ui.connection.LocalConnection
+import com.profpay.wallet.presentation.ui.feature.wallet.walletSystemTRX.BackupMode
+import com.profpay.wallet.presentation.ui.feature.wallet.walletSystemTRX.SystemTrxBackup
+import com.profpay.wallet.presentation.ui.feature.wallet.walletSystemTRX.SystemTrxContent
+import com.profpay.wallet.presentation.viewmodel.wallet.ReissueCentralAddressViewModel
 import com.profpay.wallet.presentation.viewmodel.wallet.WalletSystemTRXScreenViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
-import rememberStackedSnackbarHostState
-import java.math.BigInteger
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-@Suppress("UNUSED_VARIABLE") // Sonar считает setIsOpenRejectReceiptSheet неиспользуемой переменной.
 fun WalletSystemTRXScreen(
     goToBack: () -> Unit,
     goToCentralAddressTxHistory: () -> Unit,
     viewModel: WalletSystemTRXScreenViewModel = hiltViewModel(),
+    reissueViewModel: ReissueCentralAddressViewModel = hiltViewModel(),
 ) {
-    val scope = rememberCoroutineScope()
+    val connection = LocalConnection.current
+    val reserve by viewModel.reserve.collectAsStateWithLifecycle()
+    val account = reserve?.account
     val clipboard = LocalClipboard.current
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val messages = rememberWalletMessages()
 
-    var address by remember { mutableStateOf("") }
-    var balanceTRX by remember { mutableStateOf(BigInteger.ZERO) }
+    var busy by remember { mutableStateOf(false) }
 
-    val centralAddress by viewModel.getCentralAddressLiveData().observeAsState()
+    fun perform(success: String, action: suspend () -> Unit) {
+        if (busy) return
 
-    val qrBitmapState = rememberQrCodeBitmap(address)
+        busy = true
 
-    LaunchedEffect(centralAddress) {
-        if (centralAddress != null) {
-            balanceTRX = centralAddress!!.trxBalance
-            address = centralAddress!!.address
-        }
-    }
-
-    val (_, setIsOpenRejectReceiptSheet) = bottomSheetReissueAddress()
-
-    val stackedSnackbarHostState = rememberStackedSnackbarHostState()
-
-    val textInfo = buildString {
-        appendLine("Для удобства и безопасности, в нашем приложении все ваши кошельки связаны с общим TRX-адресом.")
-        appendLine("Этот адрес необходим для следующих целей:\n")
-        appendLine("1. Активации кошельков — автоматически активирует все ваши кошельки.")
-        appendLine("2. Оплаты комиссий — покрывает расходы на смарт-контракты.\n")
-        append("Используйте его для всех операций активации и оплаты комиссий. ")
-        append("При создании нового кошелька внесите на этот адрес 20 TRX для активации адресов.")
-    }
-
-    val actions = remember(address) {
-        listOf(
-            ActionButtonData(
-                iconRes = R.drawable.icon_restart,
-                contentDescription = "Restart",
-                onClick = { setIsOpenRejectReceiptSheet(true) }
-            ),
-            ActionButtonData(
-                iconRes = R.drawable.icon_copy,
-                contentDescription = "Copy address",
-                onClick = {
-                    scope.launch {
-                        clipboard.setClipEntry(
-                            ClipData.newPlainText("Wallet address", address).toClipEntry()
-                        )
-                    }
-                    stackedSnackbarHostState.showSuccessSnackbar(
-                        "Успешное действие",
-                        "Адрес кошелька успешно скопирован.",
-                        "Закрыть"
-                    )
-                }
-            ),
-            ActionButtonData(
-                iconRes = R.drawable.icon_share,
-                contentDescription = "Share address",
-                onClick = {
-                    val extraText =
-                        "Мой публичный адрес для получения TRX:\n" +
-                            "$address\n\n" +
-                            "Данное сообщение отправлено с помощью приложения ProfPay Wallet"
-
-                    val intent = Intent(Intent.ACTION_SEND).apply {
-                        type = "text/plain"
-                        putExtra(Intent.EXTRA_SUBJECT, "Пополнение кошелька")
-                        putExtra(Intent.EXTRA_TEXT, extraText)
-                    }
-
-                    ContextCompat.startActivity(
-                        context,
-                        Intent.createChooser(intent, "ShareWith"),
-                        null
-                    )
-                }
-            ),
-            ActionButtonData(
-                iconRes = R.drawable.icon_tx_history,
-                contentDescription = "Transaction history",
-                onClick = { goToCentralAddressTxHistory() }
-            )
-        )
-    }
-
-    CustomScaffoldWallet(stackedSnackbarHostState = stackedSnackbarHostState) { bottomPadding ->
-        CustomTopAppBar(title = "System TRX", goToBack = { goToBack() })
-        CustomBottomCard(
-            modifier = Modifier.weight(0.8f),
-            modifierColumn =
-                Modifier
-                    .padding(vertical = 8.dp, horizontal = 16.dp)
-                    .verticalScroll(rememberScrollState()),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            bottomPadding = bottomPadding,
-        ) {
-            InfoCardSystemTrxFeature(text = textInfo)
-            if (address.isNotEmpty()) {
-                CustomQRCodeAddressBlock(
-                    qrBitmap = qrBitmapState.value,
-                    address = address,
-                    balanceText = "${balanceTRX.toTokenAmount()} TRX"
+        scope.launch {
+            try {
+                action()
+                messages.success(success)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                messages.signal(
+                    "Не удалось завершить действие",
+                    "Проверьте доступ к файлу и выбранный кошелёк. Другой системный адрес заменить нельзя.",
                 )
-                CustomActionButtonsRow(actions = actions)
+            } finally {
+                busy = false
             }
-            Spacer(modifier = Modifier.size(10.dp))
         }
     }
-}
 
+    val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        if (uri != null) perform("Копия сохранена и проверена") {
+            viewModel.saveBackup(context.contentResolver, uri)
+        }
+    }
+
+    val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) perform(if (account == null) "Системный TRX восстановлен" else "Копия проверена") {
+            viewModel.restoreBackup(context.contentResolver, uri)
+        }
+    }
+
+    val backupMode = when {
+        reserve == null -> null
+        account != null -> BackupMode.Available
+        reserve?.unavailable == true -> BackupMode.KeyUnavailable
+        else -> BackupMode.Missing
+    }
+
+    SystemTrxContent(
+        address = account?.address.orEmpty(),
+        balanceSun = account?.trxBalance,
+        messages = messages,
+        backupActions = backupMode?.let { mode ->
+            @Composable {
+                SystemTrxBackup(
+                    mode = mode,
+                    enabled = !busy,
+                    onSave = { save.launch("ProfPay-TRX.pptrx") },
+                    onOpen = { open.launch(arrayOf("*/*")) },
+                    onCreate = { perform("Адрес создан") { viewModel.createReserve() } },
+                )
+            }
+        },
+        onBack = goToBack,
+        onHistory = goToCentralAddressTxHistory,
+        onReissue = { connection.whenOnline { reissueViewModel.reissueCentralAddress() } },
+        onCopy = { address ->
+            scope.launch {
+                val clip = ClipData.newPlainText("Wallet address", address)
+                messages.copy(clipboard, clip, "Адрес скопирован")
+            }
+        },
+        onShare = { address ->
+            try {
+                context.startActivity(Intent.createChooser(receiveShareIntent(address, "TRX"), "Поделиться адресом"))
+            } catch (_: ActivityNotFoundException) {
+                messages.signal("Не удалось поделиться", "Скопируйте адрес вручную.")
+            }
+        },
+    )
+}

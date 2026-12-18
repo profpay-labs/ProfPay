@@ -1,6 +1,7 @@
 package com.profpay.wallet.presentation.ui.screens.wallet
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.pager.HorizontalPager
@@ -49,21 +50,18 @@ fun WalletArchivalSotsScreen(
                 token,
             )
         }
-    CustomScaffoldWallet { bottomPadding ->
-        CustomTopAppBar(title = "Wallet Archival Sots", goToBack = { goToBack() })
+    CustomScaffoldWallet { bottom ->
+        CustomTopAppBar(title = "Архив сот", goToBack = { goToBack() })
         TopCardForArchivalAddressFeature(
             title = "Архив сот",
             text = "Список ваших замененных адресов сот.",
         )
         CustomBottomCard(
             modifier = Modifier.weight(0.8f),
-            modifierColumn =
-                Modifier
-                    .padding(vertical = 8.dp),
+            modifierColumn = Modifier.padding(top = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            bottomPadding = bottomPadding,
         ) {
-            val titles = listOf("All", "With funds")
+            val titles = listOf("Все", "С балансом")
             val pagerState = rememberPagerState(pageCount = { titles.size })
             CustomTabRow(titles = titles, pagerState = pagerState)
             HorizontalPager(
@@ -86,9 +84,11 @@ fun WalletArchivalSotsScreen(
                         if (page == 0) {
                             "У вас пока нет архивных сот..."
                         } else {
-                            "Нет архивных сот\nс средствами..."
+                            "Нет архивных сот\nсо средствами"
                         }
-                    EmptyArchivalListFeature(emptyMessage)
+                    Box(Modifier.padding(bottom = bottom.dp)) {
+                        EmptyArchivalListFeature(emptyMessage)
+                    }
                 }
             }
         }

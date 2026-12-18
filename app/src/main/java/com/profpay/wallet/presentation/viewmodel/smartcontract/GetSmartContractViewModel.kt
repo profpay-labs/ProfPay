@@ -2,14 +2,13 @@ package com.profpay.wallet.presentation.viewmodel.smartcontract
 
 import android.os.Build
 import androidx.annotation.RequiresApi
-import androidx.lifecycle.LiveData
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.asLiveData
-import androidx.lifecycle.liveData
 import androidx.lifecycle.viewModelScope
 import com.profpay.core.common.converter.toTokenAmount
 import com.profpay.core.common.di.IoDispatcher
+import com.profpay.core.network.monitor.NetworkMonitor
 import com.profpay.core.tron.Tron
+import com.profpay.core.tron.network.TronUnavailableException
 import com.profpay.data.contract.repository.DealsStore
 import com.profpay.domain.config.repository.ConfigRepository
 import com.profpay.domain.contract.model.Deal
@@ -17,34 +16,39 @@ import com.profpay.domain.contract.model.local.SmartContractLocal
 import com.profpay.domain.contract.repository.SmartContractLocalRepository
 import com.profpay.domain.transfer.model.EstimateCommissionParams
 import com.profpay.domain.transfer.repository.TransferRepository
+import com.profpay.domain.user.model.AppState
+import com.profpay.domain.user.repository.AppStateRepository
 import com.profpay.domain.user.repository.local.ProfileLocalRepository
 import com.profpay.domain.wallet.repository.local.AddressLocalRepository
 import com.profpay.domain.wallet.repository.local.CentralAddressLocalRepository
+import com.profpay.domain.wallet.repository.local.WalletProfileLocalRepository
 import com.profpay.wallet.presentation.viewmodel.smartcontract.usecases.ProcessSmartContractUseCase
 import com.profpay.wallet.presentation.viewmodel.smartcontract.usecases.estimate.ProcessContractEstimatorUseCase
 import com.profpay.wallet.presentation.viewmodel.smartcontract.usecases.estimate.TransactionEstimatorResult
-import com.profpay.wallet.presentation.viewmodel.smartcontract.usecases.getOppositeUserId
-import com.profpay.wallet.presentation.viewmodel.smartcontract.usecases.isBuyerNotDeposited
-import com.profpay.wallet.presentation.viewmodel.smartcontract.usecases.isBuyerRequestInitialized
-import com.profpay.wallet.presentation.viewmodel.smartcontract.usecases.isContractAwaitingUserConfirmation
-import com.profpay.wallet.presentation.viewmodel.smartcontract.usecases.isDisputeNotAgreed
-import com.profpay.wallet.presentation.viewmodel.smartcontract.usecases.isDisputeNotDeclined
-import com.profpay.wallet.presentation.viewmodel.smartcontract.usecases.isExpertNotDecision
-import com.profpay.wallet.presentation.viewmodel.smartcontract.usecases.isSellerNotPayedExpertFee
 import dagger.hilt.android.lifecycle.HiltViewModel
 import io.sentry.Sentry
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.math.BigDecimal
 import java.math.BigInteger
 import javax.inject.Inject
+
+private const val CONTRACT_WALLET_ID = 1L
 
 @HiltViewModel
 class GetSmartContractViewModel
@@ -53,30 +57,32 @@ constructor(
     private val transferRepository: TransferRepository,
     private val dealsStore: DealsStore,
     modalStateHolder: SmartContractModalStateHolder,
-    val profileLocalRepository: ProfileLocalRepository,
+    private val profileLocalRepository: ProfileLocalRepository,
     private val processSmartContractUseCase: ProcessSmartContractUseCase,
     private val processContractEstimatorUseCase: ProcessContractEstimatorUseCase,
     private val addressLocalRepository: AddressLocalRepository,
     private val centralAddressLocalRepository: CentralAddressLocalRepository,
     private val smartContractLocalRepository: SmartContractLocalRepository,
-    val tron: Tron,
+    private val walletProfiles: WalletProfileLocalRepository,
+    private val tron: Tron,
     @param:IoDispatcher private val ioDispatcher: CoroutineDispatcher,
     private val configRepository: ConfigRepository,
+    private val network: NetworkMonitor,
+    appState: AppStateRepository,
 ) : ViewModel() {
 
-    private val _isActivated = MutableStateFlow(false)
-    val isActivated: StateFlow<Boolean> = _isActivated.asStateFlow()
+    private val _overview = MutableStateFlow<ContractOverview?>(null)
+    internal val overview = _overview.asStateFlow()
 
-    private val _generalAddress = MutableStateFlow<String?>(null)
-    val generalAddress: StateFlow<String?> = _generalAddress.asStateFlow()
+    private val profile = appState.observeAppState().map { it as? AppState.Registered }
+    val appId = profile.map { it?.appId.orEmpty() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), "")
 
-    private val _appId = MutableStateFlow("")
-    val appId: StateFlow<String> = _appId.asStateFlow()
-
-    val state: StateFlow<List<Deal>> = dealsStore.deals
-
-    private val _contractBalance = MutableStateFlow(BigInteger.ZERO)
-    val contractBalance: StateFlow<BigInteger> = _contractBalance.asStateFlow()
+    internal val cards = combine(dealsStore.deals, profile) { deals, registered ->
+        if (registered == null) emptyList() else deals.map { it.toCardState(registered.userId) }
+    }
+        .flowOn(ioDispatcher)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     /** Модалка подтверждения действия (открывается по кнопке на карточке сделки). */
     private val _confirmationModal = MutableStateFlow(SmartContractModalData.Hidden)
@@ -98,32 +104,72 @@ constructor(
             initialValue = SmartContractModalData.Hidden,
         )
 
+    private var quoteJob: Job? = null
     private val _stateEstimateResourcePrice =
         MutableStateFlow(EstimateResourcePriceResult(commission = 0))
     val stateEstimateResourcePrice: StateFlow<EstimateResourcePriceResult> =
         _stateEstimateResourcePrice.asStateFlow()
 
-    val smartContractLiveData: LiveData<SmartContractLocal?> =
-        liveData(ioDispatcher) {
-            emitSource(smartContractLocalRepository.observe().asLiveData())
+    init {
+        viewModelScope.launch(ioDispatcher) {
+            network.state.map { it.issue == null }.distinctUntilChanged().collectLatest { online ->
+                if (online) dealsStore.refresh()
+            }
         }
 
-    private fun loadAppId() = viewModelScope.launch(ioDispatcher) {
-        _appId.value = profileLocalRepository.getAppId()
+        viewModelScope.launch(ioDispatcher) {
+            combine(smartContractLocalRepository.observe(), network.state) { contract, state ->
+                contract to (state.issue == null)
+            }.distinctUntilChanged().collectLatest { (contract, online) ->
+                loadOverview(contract, online)
+            }
+        }
     }
 
-    fun loadContractBalance(contractAddress: String) = viewModelScope.launch(ioDispatcher) {
-        _contractBalance.value = tron.addressUtilities.getUsdtBalance(contractAddress)
+    private suspend fun loadOverview(contract: SmartContractLocal?, online: Boolean) = coroutineScope {
+        if (contract == null) {
+            // Выпуск использует тот же кошелёк, что и расчёт комиссии.
+            val name = walletProfiles.getNameById(CONTRACT_WALLET_ID).orEmpty()
+            _overview.value = ContractOverview(walletName = name)
+            if (!online || name.isEmpty()) return@coroutineScope
+
+            val address = addressLocalRepository.getGeneralAddressByWalletId(CONTRACT_WALLET_ID)
+            val activated = readTron("Проверка активации") {
+                tron.addressUtilities.isAddressActivated(address)
+            }
+            _overview.value = ContractOverview(walletName = name, activated = activated)
+            return@coroutineScope
+        }
+
+        val address = contract.contractAddress
+        if (_overview.value?.address != address) _overview.value = ContractOverview(address = address)
+        if (!online) return@coroutineScope
+
+        launch {
+            val balance = readTron("Баланс контракта") {
+                tron.addressUtilities.getUsdtBalance(address).toTokenAmount()
+            }
+            _overview.update { it?.copy(balance = balance) }
+        }
+        launch {
+            val counts = readTron("Статистика контракта") {
+                tron.smartContracts.multiSigRead.getContractStats(
+                    ownerAddress = contract.ownerAddress.ifBlank { address },
+                    privateKey = "",
+                    contractAddress = address,
+                )
+            }
+            _overview.update { it?.copy(openDeals = counts?.first, closedDeals = counts?.second) }
+        }
     }
 
-    init {
-        refreshDeals()
-        loadGeneralAddress()
-        loadAppId()
-    }
-
-    private fun loadGeneralAddress() = viewModelScope.launch(ioDispatcher) {
-        _generalAddress.value = addressLocalRepository.getGeneralAddressByWalletId(1L)
+    private suspend fun <T> readTron(operation: String, read: suspend () -> T): T? = try {
+        read()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        android.util.Log.w("Contract", "Не удалось получить данные TRON. $operation (${error.javaClass.simpleName})")
+        null
     }
 
     fun refreshDeals() {
@@ -131,14 +177,6 @@ constructor(
             dealsStore.refresh()
         }
     }
-
-    fun checkActivation(address: String) =
-        viewModelScope.launch {
-            _isActivated.value =
-                withContext(ioDispatcher) {
-                    tron.addressUtilities.isAddressActivated(address)
-                }
-        }
 
     fun setSmartContractModalActive(
         isActive: Boolean,
@@ -158,25 +196,28 @@ constructor(
             }
     }
 
-    fun getResourceQuote(
-        energy: Long,
-        bandwidth: Long,
-    ) = viewModelScope.launch(ioDispatcher) {
-        val address = addressLocalRepository.getGeneralAddressByWalletId(1L)
-        val userId = profileLocalRepository.getUserId()
+    fun getResourceQuote(energy: Long, bandwidth: Long) {
+        // При повторном открытии нельзя подтверждать сумму из прошлого расчёта.
+        quoteJob?.cancel()
+        _stateEstimateResourcePrice.value = EstimateResourcePriceResult(commission = 0, isLoading = true)
 
-        transferRepository.estimateCommission(
-            EstimateCommissionParams(
-                userId = userId,
-                address = address,
-                energyRequired = energy,
-                bandwidthRequired = bandwidth,
-            ),
-        ).onSuccess { result ->
-            _stateEstimateResourcePrice.value =
-                EstimateResourcePriceResult(commission = result.commission.toLong())
-        }.onFailure {
-            Sentry.captureException(it)
+        quoteJob = viewModelScope.launch {
+            val commission = withContext(ioDispatcher) {
+                readTron("Расчёт комиссии контракта") {
+                    val params = EstimateCommissionParams(
+                        userId = profileLocalRepository.getUserId(),
+                        address = addressLocalRepository.getGeneralAddressByWalletId(CONTRACT_WALLET_ID),
+                        energyRequired = energy,
+                        bandwidthRequired = bandwidth,
+                    )
+
+                    transferRepository.estimateCommission(params)
+                        .onFailure { if (it !is CancellationException) Sentry.captureException(it) }
+                        .getOrThrow().commissionSun
+                }
+            }
+
+            _stateEstimateResourcePrice.value = EstimateResourcePriceResult(commission = commission ?: 0L)
         }
     }
 
@@ -232,87 +273,25 @@ constructor(
         dealsStore.refresh()
     }
 
-    suspend fun isButtonVisible(deal: Deal): ContractButtonVisibleType {
-        val userId = profileLocalRepository.getUserId()
-        return when {
-            isBuyerRequestInitialized(deal, userId) ->
-                ContractButtonVisibleType(agreeVisible = true, cancelVisible = true)
-            isBuyerNotDeposited(deal, userId) ->
-                ContractButtonVisibleType(agreeVisible = true, cancelVisible = true)
-            isContractAwaitingUserConfirmation(deal, userId) ->
-                ContractButtonVisibleType(agreeVisible = true, cancelVisible = true)
-            isSellerNotPayedExpertFee(deal, userId) ->
-                ContractButtonVisibleType(agreeVisible = true, cancelVisible = true)
-            isExpertNotDecision(deal, userId) ->
-                ContractButtonVisibleType(agreeVisible = true, cancelVisible = false)
-            isDisputeNotAgreed(deal, userId) && isDisputeNotDeclined(deal, userId) ->
-                ContractButtonVisibleType(agreeVisible = true, cancelVisible = true)
-            !isDisputeNotAgreed(deal, userId) && isDisputeNotDeclined(deal, userId) ->
-                ContractButtonVisibleType(agreeVisible = false, cancelVisible = true)
-            isDisputeNotAgreed(deal, userId) && !isDisputeNotDeclined(deal, userId) ->
-                ContractButtonVisibleType(agreeVisible = true, cancelVisible = false)
-            else -> ContractButtonVisibleType(agreeVisible = false, cancelVisible = false)
-        }
-    }
-
-    suspend fun getOppositeTelegramId(deal: Deal): Long {
-        val userId = profileLocalRepository.getUserId()
-        return if (deal.buyer.userId == userId) deal.seller.telegramId else deal.buyer.telegramId
-    }
-
-    suspend fun getOppositeUsername(deal: Deal): String {
-        val userId = profileLocalRepository.getUserId()
-        return if (deal.buyer.userId == userId) deal.seller.username else deal.buyer.username
-    }
-
-    suspend fun smartContractStatus(deal: Deal): StatusData {
-        val userId = profileLocalRepository.getUserId()
-        return when {
-            isBuyerRequestInitialized(deal, userId) ->
-                StatusData("Ожидание создания сделки в контракте", "Создать", "Отменить")
-            isBuyerNotDeposited(deal, userId) ->
-                StatusData("Ожидание депозита на смарт-контракт", "Пополнить", "Отменить")
-            isSellerNotPayedExpertFee(deal, userId) ->
-                StatusData("Ожидание подтверждения от продавца", "Оплатить", "Отменить")
-            isContractAwaitingUserConfirmation(deal, userId) ->
-                StatusData("Выполните условия договора и нажмите «Отправить»", "Отправить", "Открыть спор")
-            isExpertNotDecision(deal, userId) ->
-                StatusData("Решение над диспутом", "Подтвердить", "Отклонить")
-            isDisputeNotAgreed(deal, userId) || isDisputeNotDeclined(deal, userId) ->
-                StatusData("Примите решение над условиями диспута", "Подтвердить", "Отклонить")
-            else -> determineOppositeStatus(deal)
-        }
-    }
-
-    private suspend fun determineOppositeStatus(deal: Deal): StatusData {
-        val userId = profileLocalRepository.getUserId()
-        val oppositeUserId = getOppositeUserId(deal, userId)
-        return when {
-            isBuyerRequestInitialized(deal, oppositeUserId) ->
-                StatusData("Ожидание создания сделки в контракте", "Создать", "Отменить")
-            isBuyerNotDeposited(deal, oppositeUserId) ->
-                StatusData("Ожидание депозита на смарт-контракт", "Пополнить", "Отменить")
-            isSellerNotPayedExpertFee(deal, oppositeUserId) ->
-                StatusData("Ожидание подтверждения от продавца", "Оплатить", "Отменить")
-            isContractAwaitingUserConfirmation(deal, oppositeUserId) ->
-                StatusData("Выполните условия договора и нажмите «Отправить»", "Отправить", "Открыть спор")
-            else ->
-                StatusData("Неизвестный статус контракта", "Нет действий", "Нет действий")
-        }
-    }
-
     fun deploySmartContract(
         commission: BigDecimal,
         energy: Long,
         bandwidth: Long,
     ) = viewModelScope.launch(ioDispatcher) {
-        val address = addressLocalRepository.getGeneralAddressByWalletId(1L)
+        if (network.state.value.issue != null) return@launch
+
+        val address = addressLocalRepository.getGeneralAddressByWalletId(CONTRACT_WALLET_ID)
         val centralAddressEntity = centralAddressLocalRepository.get()
         val addressEntity = addressLocalRepository.getByAddress(address)
 
         if (centralAddressEntity == null || addressEntity == null) return@launch
 
-        val centralAddressBalance = tron.addressUtilities.getTrxBalance(centralAddressEntity.address)
+        val centralAddressBalance = try {
+            tron.addressUtilities.getTrxBalance(centralAddressEntity.address)
+        } catch (e: TronUnavailableException) {
+            android.util.Log.w("Contract", "Сеть TRON недоступна. Операция не начата")
+            return@launch
+        }
         if (centralAddressBalance.toTokenAmount() < commission) return@launch
 
         val trxFeeAddress = configRepository.getFeeConfiguration().fold(
@@ -329,13 +308,11 @@ constructor(
     }
 }
 
-data class StatusData(
-    val status: String,
-    val completeButtonName: String,
-    val rejectButtonName: String,
-)
-
-data class ContractButtonVisibleType(
-    val agreeVisible: Boolean,
-    val cancelVisible: Boolean,
+internal data class ContractOverview(
+    val walletName: String = "",
+    val activated: Boolean? = null,
+    val address: String? = null,
+    val balance: BigDecimal? = null,
+    val openDeals: String? = null,
+    val closedDeals: String? = null,
 )

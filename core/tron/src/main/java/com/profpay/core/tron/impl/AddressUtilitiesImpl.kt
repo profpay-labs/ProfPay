@@ -14,7 +14,14 @@ import com.profpay.core.tron.model.AddressGenerateResult
 import com.profpay.core.tron.model.AddressesWithKeysForM
 import com.profpay.core.tron.model.DerivedKeyData
 import com.profpay.core.tron.network.TronNodeManager
-import kotlinx.coroutines.withTimeout
+import java.math.BigInteger
+import java.net.SocketTimeoutException
+import java.security.MessageDigest
+import java.security.NoSuchAlgorithmException
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.withTimeoutOrNull
 import org.bitcoinj.base.Base58
 import org.bitcoinj.crypto.ChildNumber
 import org.bitcoinj.crypto.DeterministicHierarchy
@@ -26,12 +33,6 @@ import org.tron.trident.core.ApiWrapper
 import org.tron.trident.core.contract.Contract
 import org.tron.trident.core.contract.Trc20Contract
 import org.tron.trident.core.key.KeyPair
-import java.math.BigInteger
-import java.security.MessageDigest
-import java.security.NoSuchAlgorithmException
-import javax.inject.Inject
-import javax.inject.Singleton
-import kotlin.time.Duration.Companion.milliseconds
 
 @Singleton
 class AddressUtilitiesImpl @Inject constructor() : TronAddressApi {
@@ -63,30 +64,22 @@ class AddressUtilitiesImpl @Inject constructor() : TronAddressApi {
 
     override suspend fun isAddressActivated(address: String): Boolean {
         return TronNodeManager.executeWithFailoverSuspend { node ->
-            val wrapper = ApiWrapper(
-                node.grpc,
-                node.solidityGrpc,
-                KeyPair.generate().toPrivateKey()
-            )
-
-            try {
-                withTimeout(5000.milliseconds) {
-                    val res = wrapper.getAccount(address)
-                    res.activePermissionList.isNotEmpty()
+            withTimeoutOrNull(5_000L) {
+                runInterruptible {
+                    val wrapper = node.client(KeyPair.generate().toPrivateKey())
+                    try {
+                        wrapper.getAccount(address).activePermissionList.isNotEmpty()
+                    } finally {
+                        safeClose(wrapper)
+                    }
                 }
-            } finally {
-                safeClose(wrapper)
-            }
+            } ?: throw SocketTimeoutException("TRON account lookup timed out")
         }
     }
 
     override fun isContractAddress(address: String): Boolean {
         return TronNodeManager.executeWithFailover { node ->
-            val wrapper = ApiWrapper(
-                node.grpc,
-                node.solidityGrpc,
-                KeyPair.generate().toPrivateKey()
-            )
+            val wrapper = node.client(KeyPair.generate().toPrivateKey())
 
             try {
                 val contract = wrapper.getContract(address)
@@ -103,11 +96,7 @@ class AddressUtilitiesImpl @Inject constructor() : TronAddressApi {
 
     override fun getTrxBalance(address: String): BigInteger {
         return TronNodeManager.executeWithFailover { node ->
-            val wrapper = ApiWrapper(
-                node.grpc,
-                node.solidityGrpc,
-                KeyPair.generate().toPrivateKey()
-            )
+            val wrapper = node.client(KeyPair.generate().toPrivateKey())
 
             try {
                 BigInteger.valueOf(wrapper.getAccountBalance(address))
@@ -119,11 +108,7 @@ class AddressUtilitiesImpl @Inject constructor() : TronAddressApi {
 
     override fun getUsdtBalance(address: String): BigInteger {
         return TronNodeManager.executeWithFailover { node ->
-            val wrapper = ApiWrapper(
-                node.grpc,
-                node.solidityGrpc,
-                KeyPair.generate().toPrivateKey()
-            )
+            val wrapper = node.client(KeyPair.generate().toPrivateKey())
 
             try {
                 val contract: Contract = wrapper.getContract(USDT_CONTRACT_ADDRESS)
@@ -141,11 +126,7 @@ class AddressUtilitiesImpl @Inject constructor() : TronAddressApi {
 
     override fun getCreateNewAccountFeeInSystemContract(): BigInteger {
         return TronNodeManager.executeWithFailover { node ->
-            val wrapper = ApiWrapper(
-                node.grpc,
-                node.solidityGrpc,
-                KeyPair.generate().toPrivateKey()
-            )
+            val wrapper = node.client(KeyPair.generate().toPrivateKey())
 
             try {
                 for (chainParameter in wrapper.chainParameters.chainParameterList) {
@@ -263,48 +244,25 @@ class AddressUtilitiesImpl @Inject constructor() : TronAddressApi {
         // 0-й индекс всегда включаем
         resultList.add(generateAddressData(mnemonic, 0, 0))
 
-        var index = 1
-        var foundIndex: Int
+        // Один запрос на индекс. Ошибка узла не означает, что адрес свободен.
+        var inactive = 0
+        val scanned = mutableListOf<AddressDataWithoutPrivKey>()
+        for (index in 1..128) {
+            val candidate = generateAddressData(mnemonic, index, -1)
+            scanned.add(candidate)
 
-        while (true) {
-            val currentAddr = generateAddressData(mnemonic, index, index.toByte())
-            val currentActivated = isAddressActivated(currentAddr.address)
+            inactive = if (isAddressActivated(candidate.address)) 0 else inactive + 1
+            if (inactive == 6) break
+        }
+        check(inactive == 6) { "Address discovery limit reached" }
 
-            if (currentActivated) {
-                index++
-                continue
-            }
-
-            // Проверяем следующие 5 адресов (всего 6)
-            var allSixInactive = true
-            for (offset in 1..5) {
-                val nextAddr = generateAddressData(mnemonic, index + offset, (index + offset).toByte())
-                if (isAddressActivated(nextAddr.address)) {
-                    allSixInactive = false
-                    break
-                }
-            }
-
-            if (allSixInactive) {
-                foundIndex = index
-                break
-            }
-
-            index++
+        val active = scanned.takeLast(6)
+        val derivedIndices = active.map { it.indexDerivationSot }
+        active.forEachIndexed { index, address ->
+            resultList.add(address.copy(indexSot = (index + 1).toByte()))
         }
 
-        val derivedIndices = (listOf(0) + (foundIndex until foundIndex + 6))
-        val archiveIndices = getArchiveSots(derivedIndices)
-
-        // Добавляем найденные 6 адресов
-        (foundIndex until foundIndex + 6).forEach { idx ->
-            resultList.add(generateAddressData(mnemonic, idx, idx.toByte()))
-        }
-
-        // Добавляем архивные
-        archiveIndices.forEach { idx ->
-            resultList.add(generateAddressData(mnemonic, idx, -1))
-        }
+        resultList.addAll(scanned.dropLast(6))
 
         return AddressGenerateFromSeedPhr(
             AddressesWithKeysForM(

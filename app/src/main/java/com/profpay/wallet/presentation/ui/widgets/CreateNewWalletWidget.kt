@@ -1,203 +1,180 @@
 package com.profpay.wallet.presentation.ui.widgets
 
-import android.content.ClipData
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalClipboard
-import androidx.compose.ui.platform.toClipEntry
-import androidx.compose.ui.res.vectorResource
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.profpay.domain.wallet.model.GeneratedWalletData
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import com.profpay.wallet.R
-import com.profpay.wallet.presentation.ui.feature.createOrRecoveryWallet.bottomSheetAttentionWhenSavingMnemonic
-import com.profpay.wallet.presentation.ui.screens.createOrRecoveryWallet.BottomButtonsForCoRFeature
-import com.profpay.wallet.presentation.ui.screens.createOrRecoveryWallet.TitleCreateOrRecoveryWalletFeature
-import com.profpay.wallet.presentation.ui.theme.BackgroundDark
-import com.profpay.wallet.presentation.ui.theme.DarkBlue
-import com.profpay.wallet.presentation.ui.theme.RedColor
-import kotlinx.coroutines.launch
+import com.profpay.wallet.presentation.ui.feature.createOrRecoveryWallet.SeedActionButton
+import com.profpay.wallet.presentation.ui.feature.createOrRecoveryWallet.SeedPhraseCard
+import com.profpay.wallet.presentation.ui.feature.createOrRecoveryWallet.SeedSafetySheet
+import com.profpay.wallet.presentation.ui.theme.isGraphite
+
+private enum class GuideAction { Read, Verify }
 
 @Composable
-fun CreateNewWalletWidget(
-    addressGenerateResult: GeneratedWalletData,
+internal fun CreateNewWalletWidget(
+    words: List<String>,
     goToBack: () -> Unit,
     goToSeedPhraseConfirmation: () -> Unit,
+    onCopy: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    val clipboard = LocalClipboard.current
-    val scope = rememberCoroutineScope()
+    val colors = MaterialTheme.colorScheme
+    var revealed by remember(words) { mutableStateOf(false) }
+    var acknowledged by remember(words) { mutableStateOf(false) }
+    var guide by remember(words) { mutableStateOf<GuideAction?>(null) }
 
-    val (isOpenAWSMS, setIsOpenAttentionWhenSavingMnemonicSheet) = bottomSheetAttentionWhenSavingMnemonic()
-    var allowGoToNext by remember { mutableStateOf(false) }
-
-    if (isOpenAWSMS && !allowGoToNext) {
-        allowGoToNext = true
+    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) {
+        revealed = false
+        guide = null
     }
 
-    TitleCreateOrRecoveryWalletFeature(
-        title = "Запишите вашу seed-фразу",
-        bottomContent = {
-            BottomButtonsForCoRFeature(
-                goToBack = { goToBack() },
-                goToNext = { goToSeedPhraseConfirmation() },
-                allowGoToNext = allowGoToNext,
-                currentScreen = 1,
-                quantityScreens = 2,
-            )
-        },
-    ) {
+    fun verify() {
+        if (!revealed) return
+
+        revealed = false
+        goToSeedPhraseConfirmation()
+    }
+
+    SeedStepLayout(
+        step = 1,
+        onBack = goToBack,
+        modifier = modifier,
+        header = { SeedHeader(it) },
+    ) { compact, availableHeight ->
         Column(
-            modifier = Modifier.fillMaxHeight(0.75f),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.CenterHorizontally,
+            Modifier.widthIn(max = 500.dp).fillMaxWidth().padding(horizontal = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 16.dp),
         ) {
-            val mnemonicWords = addressGenerateResult.mnemonicWords
+            Text(
+                "Важны все 12 слов и их порядок.",
+                style = MaterialTheme.typography.bodyMedium,
+                fontSize = 16.sp,
+                color = colors.onSurfaceVariant,
+            )
 
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(2),
-                modifier = Modifier.weight(5f),
-            ) {
-                itemsIndexed(mnemonicWords) { index, word ->
-                    Card(
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.padding(4.dp),
-                        elevation = CardDefaults.cardElevation(6.dp),
-                        colors = CardDefaults.cardColors(containerColor = Color.White),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxSize(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(
-                                text = word,
-                                style = MaterialTheme.typography.bodyLarge,
-                                maxLines = 1,
-                                color = BackgroundDark,
-                                modifier = Modifier
-                                    .padding(vertical = 8.dp)
-                                    .padding(start = 8.dp),
-                            )
+            SeedPhraseCard(
+                words = words,
+                revealed = revealed && guide == null,
+                rowHeight = (availableHeight * 0.054f).coerceIn(38.dp, 52.dp),
+                onReveal = { revealed = true },
+                onHide = { revealed = false },
+                onCopy = onCopy,
+            )
+        }
 
-                            Text(
-                                text = "${index + 1}",
-                                style = MaterialTheme.typography.labelMedium,
-                                modifier = Modifier.padding(top = 16.dp, end = 4.dp, bottom = 2.dp),
-                            )
-                        }
-                    }
-                }
-                item { Spacer(modifier = Modifier.size(10.dp)) }
-            }
+        Spacer(Modifier.weight(1f))
 
-            Column(
-                verticalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier,
+        Column(
+            Modifier.widthIn(max = 500.dp).fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 16.dp),
+        ) {
+            Surface(
+                onClick = { guide = GuideAction.Read },
+                shape = RoundedCornerShape(18.dp),
+                color = colors.surface,
             ) {
                 Row(
-                    modifier = Modifier
+                    Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable {
-                            scope.launch {
-                                clipboard.setClipEntry(
-                                    ClipData
-                                        .newPlainText("Wallet address", addressGenerateResult.mnemonicPhrase)
-                                        .toClipEntry(),
-                                )
-                            }
-                        },
+                        .heightIn(min = 54.dp)
+                        .padding(horizontal = if (compact) 12.dp else 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
+                    Icon(painterResource(R.drawable.pp_settings_verified), null, Modifier.size(23.dp), colors.primary)
                     Text(
-                        text = "Скопировать в буфер обмена ",
-                        style = MaterialTheme.typography.bodyLarge.copy(color = DarkBlue),
+                        "Как хранить seed-фразу",
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = if (compact) 15.sp else 16.sp,
                     )
-                    Icon(
-                        modifier = Modifier.size(18.dp),
-                        imageVector = ImageVector.vectorResource(id = R.drawable.icon_copy),
-                        contentDescription = "",
-                        tint = DarkBlue,
-                    )
-                }
-
-                Card(
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(IntrinsicSize.Min)
-                        .padding(top = 4.dp),
-                    elevation = CardDefaults.cardElevation(10.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color.White),
-                    onClick = {
-                        setIsOpenAttentionWhenSavingMnemonicSheet(true)
-                    },
-                ) {
-                    Row(
-                        modifier = Modifier.padding(vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(0.9f),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Start,
-                        ) {
-                            Icon(
-                                imageVector = ImageVector.vectorResource(id = R.drawable.icon_exclamation_mark_in_circle),
-                                contentDescription = "",
-                                tint = RedColor,
-                                modifier = Modifier
-                                    .fillMaxSize(0.5f)
-                                    .weight(1f),
-                            )
-                            Text(
-                                text = "На что стоит обратить внимание при сохранении сид-фразы",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = RedColor,
-                                modifier = Modifier.weight(5f),
-                            )
-                        }
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Default.KeyboardArrowRight,
-                            contentDescription = "",
-                            tint = RedColor,
-                        )
-                    }
+                    Icon(painterResource(R.drawable.pp_right), null, Modifier.size(19.dp), colors.onSurfaceVariant)
                 }
             }
+
+            SeedActionButton(
+                label = "Я записал фразу",
+                enabled = revealed,
+                onClick = {
+                    if (acknowledged) verify() else guide = GuideAction.Verify
+                },
+            )
         }
+    }
+
+    guide?.let { action ->
+        SeedSafetySheet(
+            confirmLabel = if (action == GuideAction.Verify) "Перейти к проверке" else "Понятно",
+            onDismiss = { guide = null },
+            onConfirm = {
+                guide = null
+                acknowledged = true
+                if (action == GuideAction.Verify) verify()
+            },
+        )
+    }
+}
+
+@Composable
+private fun SeedHeader(compact: Boolean) {
+    val dark = MaterialTheme.colorScheme.isGraphite
+
+    Row(
+        Modifier
+            .widthIn(max = 500.dp)
+            .fillMaxWidth()
+            .padding(start = 22.dp, end = 12.dp, top = if (compact) 2.dp else 10.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        BasicText(
+            text = "Запишите\nseed-фразу",
+            modifier = Modifier.weight(1f).semantics { heading() },
+            style = MaterialTheme.typography.displayMedium.copy(
+                color = Color.White,
+                lineHeight = 1.1.em,
+                letterSpacing = (-0.035).em,
+            ),
+            autoSize = TextAutoSize.StepBased(minFontSize = 16.sp, maxFontSize = 32.sp),
+            maxLines = 2,
+        )
+
+        Image(
+            painterResource(if (dark) R.drawable.seed_notebook_mint else R.drawable.seed_notebook_blue),
+            contentDescription = null,
+            modifier = Modifier.fillMaxWidth(0.42f).heightIn(max = if (compact) 108.dp else 144.dp),
+        )
     }
 }

@@ -1,0 +1,127 @@
+package com.profpay.core.tron.impl
+
+import com.google.protobuf.ByteString
+import com.profpay.core.tron.network.TronNodeManager
+import io.grpc.ManagedChannelBuilder
+import java.math.BigInteger
+import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
+import javax.inject.Inject
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.tron.trident.api.GrpcAPI
+import org.tron.trident.api.WalletSolidityGrpc
+import org.tron.trident.core.ApiWrapper
+import org.tron.trident.proto.Chain
+import org.tron.trident.proto.Contract
+import org.tron.trident.proto.Response
+
+data class TransferClaim(
+    val txId: String,
+    val eventKey: String,
+    val sender: String,
+    val recipient: String,
+    val token: String,
+    val amount: BigInteger,
+    val timestamp: Long,
+)
+
+class ConfirmedTransferVerifier @Inject constructor() {
+    // Для проверки входящего push не нужен приватный ключ, в том числе при заблокированном кошельке.
+    suspend fun verifiedKey(claim: TransferClaim): String? = withContext(Dispatchers.IO) {
+        if (claim.amount.signum() <= 0 || !TX_ID.matches(claim.txId)) return@withContext null
+
+        val request = GrpcAPI.BytesMessage
+            .newBuilder()
+            .setValue(ApiWrapper.parseHex(claim.txId))
+            .build()
+
+        TronNodeManager.executeWithFailover { node ->
+            val channel = ManagedChannelBuilder.forTarget(node.solidityGrpc).usePlaintext().build()
+
+            try {
+                val stub = WalletSolidityGrpc.newBlockingStub(channel).withDeadlineAfter(5, TimeUnit.SECONDS)
+                val info = stub.getTransactionInfoById(request)
+
+                if (info.id != request.value ||
+                    info.blockNumber <= 0 ||
+                    info.blockTimeStamp != claim.timestamp ||
+                    info.resultValue != 0
+                ) return@executeWithFailover null
+
+                when (claim.token) {
+                    "USDT" -> verifyUsdt(claim, info)
+                    "TRX" -> if (verifyTrx(claim, info, stub.getTransactionById(request))) {
+                        if (claim.eventKey == "legacy") "trx" else claim.eventKey
+                    } else null
+                    else -> null
+                }
+            } finally {
+                channel.shutdownNow()
+            }
+        }
+    }
+
+    private fun verifyUsdt(claim: TransferClaim, info: Response.TransactionInfo): String? {
+        if (info.receipt.result.name != "SUCCESS") return null
+
+        val from = topic(claim.sender)
+        val to = topic(claim.recipient)
+
+        return info.logList
+            .withIndex()
+            .firstOrNull { (index, log) ->
+                (claim.eventKey == "legacy" || claim.eventKey == "log:$index") &&
+                    log.address == USDT &&
+                    log.topicsCount == 3 &&
+                    log.getTopics(0) == TRANSFER &&
+                    log.getTopics(1) == from &&
+                    log.getTopics(2) == to &&
+                    log.data.size() == 32 &&
+                    BigInteger(1, log.data.toByteArray()) == claim.amount
+            }?.let { "log:" + it.index }
+    }
+
+    private fun verifyTrx(claim: TransferClaim, info: Response.TransactionInfo, tx: Chain.Transaction): Boolean {
+        val hash = MessageDigest.getInstance("SHA-256").digest(tx.rawData.toByteArray())
+        if (!hash.contentEquals(info.id.toByteArray()) || tx.retList.singleOrNull()?.contractRet?.name != "SUCCESS") return false
+
+        val from = ApiWrapper.parseAddress(claim.sender)
+        val to = ApiWrapper.parseAddress(claim.recipient)
+        val contract = tx.rawData.contractList.singleOrNull() ?: return false
+
+        if (contract.type.name == "TransferContract") {
+            val value = Contract.TransferContract.parseFrom(contract.parameter.value)
+
+            return claim.eventKey in setOf("legacy", "trx") &&
+                value.ownerAddress == from &&
+                value.toAddress == to &&
+                value.amount.toBigInteger() == claim.amount
+        }
+
+        if (info.receipt.result.name != "SUCCESS") return false
+
+        if (claim.eventKey == "attached") {
+            return when (contract.type.name) {
+                "TriggerSmartContract" -> Contract.TriggerSmartContract.parseFrom(contract.parameter.value).let {
+                    it.ownerAddress == from && it.contractAddress == to && it.callValue.toBigInteger() == claim.amount
+                }
+                "CreateSmartContract" -> Contract.CreateSmartContract.parseFrom(contract.parameter.value).let {
+                    it.ownerAddress == from && info.contractAddress == to && it.newContract.callValue.toBigInteger() == claim.amount
+                }
+                else -> false
+            }
+        }
+
+        return matchesInternalTransfer(info.internalTransactionsList, claim.eventKey, from, to, claim.amount)
+    }
+
+    private fun topic(address: String): ByteString =
+        ByteString.copyFrom(ByteArray(12)).concat(ApiWrapper.parseAddress(address).substring(1))
+
+    private companion object {
+        val TX_ID = Regex("[0-9a-f]{64}")
+        val USDT: ByteString = ApiWrapper.parseAddress("TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t").substring(1)
+        val TRANSFER: ByteString = ApiWrapper.parseHex("ddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef")
+    }
+}

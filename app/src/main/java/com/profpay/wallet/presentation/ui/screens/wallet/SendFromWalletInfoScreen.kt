@@ -1,9 +1,19 @@
 package com.profpay.wallet.presentation.ui.screens.wallet
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -11,28 +21,33 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.profpay.core.common.converter.toTokenAmount
-import com.profpay.domain.transfer.model.EstimateCommissionResult
-import com.profpay.wallet.presentation.ui.components.custom.CustomBottomCard
 import com.profpay.wallet.presentation.ui.components.custom.CustomScaffoldWallet
 import com.profpay.wallet.presentation.ui.components.custom.CustomTopAppBar
+import com.profpay.wallet.presentation.ui.components.custom.SignalAction
+import com.profpay.wallet.presentation.ui.components.custom.WalletMessages
+import com.profpay.wallet.presentation.ui.components.custom.rememberWalletMessages
+import com.profpay.wallet.presentation.ui.connection.LocalConnection
+import com.profpay.wallet.presentation.ui.connection.title
 import com.profpay.wallet.presentation.ui.feature.wallet.send.ButtonSendFeature
 import com.profpay.wallet.presentation.ui.feature.wallet.send.CardWithAddressForSendFromWallet
-import com.profpay.wallet.presentation.ui.feature.wallet.send.RowSumForSendFeature
+import com.profpay.wallet.presentation.ui.feature.wallet.send.SendAmountPresets
+import com.profpay.wallet.presentation.ui.feature.wallet.send.SendTransferDetails
 import com.profpay.wallet.presentation.ui.feature.wallet.send.SendWarningTextFeature
 import com.profpay.wallet.presentation.ui.feature.wallet.send.TextFieldForSendFeature
-import com.profpay.wallet.presentation.ui.feature.wallet.send.bottomsheet.ModelTransferFromBS
-import com.profpay.wallet.presentation.ui.feature.wallet.send.bottomsheet.bottomSheetTransferConfirmation
+import com.profpay.wallet.presentation.ui.feature.wallet.send.bottomsheet.BottomSheetTransferConfirmation
+import com.profpay.wallet.presentation.ui.feature.wallet.walletInfo.sendAssetBackdrop
+import com.profpay.wallet.presentation.ui.theme.isGraphite
 import com.profpay.wallet.presentation.viewmodel.dto.TokenName
-import com.profpay.wallet.presentation.viewmodel.dto.transfer.CommissionUiState
 import com.profpay.wallet.presentation.viewmodel.wallet.send.SendFromWalletViewModel
 import kotlinx.coroutines.FlowPreview
-import rememberStackedSnackbarHostState
 import java.math.BigDecimal
 
 @OptIn(ExperimentalMaterial3Api::class, FlowPreview::class)
@@ -44,112 +59,173 @@ fun SendFromWalletInfoScreen(
     goToBack: () -> Unit,
     goToSystemTRX: () -> Unit,
 ) {
-    val stackedSnackbarHostState = rememberStackedSnackbarHostState()
+    val messages = rememberWalletMessages()
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
 
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
-    val tokenNameModel = TokenName.valueOf(tokenName)
-    val currentTokenName = TokenName.entries.find { it.tokenName == tokenName } ?: TokenName.USDT
+    val review by viewModel.review.collectAsStateWithLifecycle()
+    val trxRate by viewModel.trxToUsdtRate.collectAsStateWithLifecycle()
+    val currentTokenName = TokenName.valueOf(tokenName)
 
     var addressSending by rememberSaveable { mutableStateOf("") }
     var sumSending by rememberSaveable { mutableStateOf("") }
 
-    LaunchedEffect(Unit) {
+    val issue = LocalConnection.current.issue
+    LaunchedEffect(issue, addressId, currentTokenName) {
+        if (issue != null) {
+            viewModel.suspendReview()
+            return@LaunchedEffect
+        }
+        if (currentTokenName == TokenName.TRX) viewModel.loadTrxToUsdtRate()
+
         viewModel.loadAddressWithTokens(
             addressId,
-            tokenNameModel.blockchainName,
+            currentTokenName.blockchainName,
             currentTokenName.tokenName,
         )
     }
 
     LaunchedEffect(uiState.isAddressActivated) {
         if (!uiState.isAddressActivated) {
-            stackedSnackbarHostState.showErrorSnackbar(
+            messages.signal(
                 title = "Перевод валюты невозможен",
-                description = "Для активации необходимо перейти в «Системный TRX»",
-                actionTitle = "Перейти",
-                action = { goToSystemTRX() },
+                message = "Для активации необходимо перейти в «Системный TRX»",
+                action = SignalAction("Перейти", goToSystemTRX),
             )
         }
     }
 
-    LaunchedEffect(addressSending, sumSending) {
-        viewModel.updateInputs(addressSending, sumSending, currentTokenName)
+    LaunchedEffect(issue, addressSending, sumSending, currentTokenName, uiState.addressWithTokens) {
+        if (issue == null) viewModel.updateInputs(addressSending, sumSending, currentTokenName)
     }
 
-    LaunchedEffect(viewModel.commissionState.collectAsStateWithLifecycle().value) {
-        // Обработка результата комиссии
-        when (val state = viewModel.commissionState.value) {
-            is CommissionUiState.Success -> {
-                // обработка успешного результата
-            }
-            is CommissionUiState.Error -> {
-                // обработка ошибки
-            }
-            else -> {}
-        }
+    val amount = sumSending.toBigDecimalOrNull()
+    val readyTransfer = uiState.readyTransfer?.takeIf {
+        issue == null && amount != null && it.amount.compareTo(amount) == 0 &&
+            it.addressReceiver == addressSending && it.tokenName == currentTokenName &&
+            it.addressWithTokens == uiState.addressWithTokens
     }
 
-    val (_, setIsOpenTransferProcessingSheet) =
-        bottomSheetTransferConfirmation(
-            modelTransferFromBS =
-                ModelTransferFromBS(
-                    amount =
-                        sumSending.takeIf { it.isNotBlank() }?.toBigDecimalOrNull()
-                            ?: BigDecimal.ZERO,
-                    tokenName = tokenNameModel,
-                    addressReceiver = addressSending,
-                    addressSender = uiState.addressWithTokens?.address?.address ?: "",
-                    commission = uiState.commission,
-                    addressWithTokens = uiState.addressWithTokens,
-                    commissionResult = uiState.commissionResult ?: EstimateCommissionResult.EMPTY,
-                ),
-            snackbar = stackedSnackbarHostState,
-        )
+    review?.let { BottomSheetTransferConfirmation(viewModel, it, trxRate) }
 
     CustomScaffoldWallet(
-        stackedSnackbarHostState = stackedSnackbarHostState,
+        messages = messages,
         keyboardController = keyboardController,
         focusManager = focusManager,
     ) { bottomPadding ->
-        CustomTopAppBar(title = "Transfer", goToBack = { goToBack() })
+        SendForm(
+            messages = messages,
+            token = currentTokenName,
+            balance = uiState.tokenBalance.toTokenAmount(),
+            address = addressSending,
+            amount = sumSending,
+            rate = trxRate,
+            invalidAddress = !uiState.isValidRecipientAddress && addressSending.isNotEmpty(),
+            warning = issue?.title ?: uiState.warning,
+            estimating = uiState.isEstimatingCommission,
+            commission = readyTransfer?.commission,
+            onAddressChange = { addressSending = it },
+            onAmountChange = { sumSending = it },
+            onContinue = {
+                focusManager.clearFocus()
+                keyboardController?.hide()
+                readyTransfer?.let(viewModel::openReview)
+            },
+            onBack = goToBack,
+            bottomPadding = bottomPadding.dp,
+            modifier = if (review != null) Modifier.blur(2.5.dp) else Modifier,
+        )
+    }
+}
 
-        CustomBottomCard(
-            modifier = Modifier.weight(0.8f),
-            modifierColumn =
-                Modifier
-                    .padding(vertical = 8.dp, horizontal = 16.dp)
-                    .verticalScroll(rememberScrollState()),
-            bottomPadding = bottomPadding,
+@Composable
+internal fun SendForm(
+    token: TokenName,
+    balance: BigDecimal,
+    address: String,
+    amount: String,
+    rate: BigDecimal,
+    invalidAddress: Boolean,
+    warning: String?,
+    estimating: Boolean,
+    commission: BigDecimal?,
+    onAddressChange: (String) -> Unit,
+    onAmountChange: (String) -> Unit,
+    onContinue: () -> Unit,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    bottomPadding: Dp = 0.dp,
+    messages: WalletMessages = rememberWalletMessages(),
+) {
+    val colors = MaterialTheme.colorScheme
+    val quantity = amount.toBigDecimalOrNull()
+    val canContinue = commission != null && !estimating && !invalidAddress && warning == null &&
+        address.isNotBlank() && quantity != null && quantity.signum() > 0 && quantity <= balance
+
+    Column(
+        modifier
+            .fillMaxSize()
+            .background(colors.background)
+            .imePadding()
+            .sendAssetBackdrop(colors.isGraphite),
+    ) {
+        CustomTopAppBar("Отправить ${token.shortName}", goToBack = onBack, showNetwork = true)
+
+        Column(
+            Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
         ) {
-            CardWithAddressForSendFromWallet(
-                title = "Адрес получения",
-                addressSending = addressSending,
-                onAddressChange = { addressSending = it },
-                warningAddress = !uiState.isValidRecipientAddress && addressSending != "",
-            )
-            RowSumForSendFeature(
-                tokenBalance = uiState.tokenBalance.toTokenAmount().toString(),
-                currentTokenName = currentTokenName,
-            )
-
             TextFieldForSendFeature(
-                sumSending = sumSending,
-                currentTokenName = currentTokenName,
-                tokenBalance = uiState.tokenBalance.toTokenAmount().toString(),
-                onSumChange = { sumSending = it },
+                sumSending = amount,
+                currentTokenName = token,
+                balance = balance,
+                onSumChange = onAmountChange,
+                trxRate = rate,
+                modifier = Modifier.padding(start = 22.dp, end = 20.dp, bottom = 17.dp),
             )
 
-            SendWarningTextFeature(uiState.warning)
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .background(colors.background, RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp))
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+            ) {
+                SendAmountPresets(balance, quantity, onAmountChange)
+                SendWarningTextFeature(warning)
+                CardWithAddressForSendFromWallet(
+                    messages = messages,
+                    title = "Адрес получателя",
+                    addressSending = address,
+                    onAddressChange = onAddressChange,
+                    warningAddress = invalidAddress,
+                )
+                SendTransferDetails(
+                    token = token,
+                    amount = quantity,
+                    estimating = estimating,
+                    commission = commission,
+                    modifier = Modifier.padding(top = 20.dp),
+                )
+            }
+
+            Spacer(
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .background(colors.background),
+            )
             ButtonSendFeature(
-                isButtonEnabled = uiState.isButtonEnabled,
-                onClick = {
-                    if (viewModel.isValidTronAddress(addressSending)) {
-                        setIsOpenTransferProcessingSheet(true)
-                    }
-                },
+                onClick = onContinue,
+                isButtonEnabled = canContinue,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(colors.background)
+                    .windowInsetsPadding(WindowInsets(bottom = bottomPadding))
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
             )
         }
     }

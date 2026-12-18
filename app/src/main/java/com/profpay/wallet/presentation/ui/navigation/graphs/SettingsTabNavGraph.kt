@@ -1,5 +1,9 @@
 package com.profpay.wallet.presentation.ui.navigation.graphs
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavController
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.compose.composable
@@ -12,15 +16,15 @@ import com.profpay.wallet.presentation.ui.screens.settings.SettingsAmlScreen
 import com.profpay.wallet.presentation.ui.screens.settings.SettingsNotificationsScreen
 import com.profpay.wallet.presentation.ui.screens.settings.SettingsScreen
 import com.profpay.wallet.presentation.ui.screens.settings.SettingsSecurityScreen
+import com.profpay.wallet.presentation.viewmodel.settings.SettingsViewModel
 
 fun NavGraphBuilder.settingsTabNavGraph(navController: NavController) {
-    // Используем SettingsGraph как route для navigation графа
-    // и SettingsMain как startDestination
     navigation<Route.SettingsGraph>(
         startDestination = Route.Settings,
     ) {
-        composable<Route.Settings> {
+        composable<Route.Settings> { entry ->
             SettingsScreen(
+                viewModel = navController.settingsViewModel(entry),
                 goToSettingsNotifications = {
                     navController.navigate(Route.SettingsNotifications)
                 },
@@ -42,8 +46,9 @@ fun NavGraphBuilder.settingsTabNavGraph(navController: NavController) {
             )
         }
 
-        composable<Route.SettingsNotifications> {
+        composable<Route.SettingsNotifications> { entry ->
             SettingsNotificationsScreen(
+                viewModel = navController.settingsViewModel(entry),
                 goToBack = { navController.navigateUp() },
             )
         }
@@ -64,31 +69,28 @@ fun NavGraphBuilder.settingsTabNavGraph(navController: NavController) {
         composable<Route.SettingsPinChange> {
             LockScreen(
                 toNavigate = {
-                    navController.navigate(Route.SettingsPinCreate)
-                },
-                goingBack = true,
-                goToBack = {
-                    navController.navigate(Route.Settings) {
-                        popUpTo<Route.Settings> { inclusive = false }
+                    navController.navigate(Route.SettingsPinCreate) {
+                        // После проверки не возвращаемся на экран с уже подтверждённым PIN.
+                        popUpTo<Route.SettingsPinChange> { inclusive = true }
                     }
                 },
+                goingBack = true,
+                goToBack = { navController.navigateUp() },
             )
         }
 
         composable<Route.SettingsPinCreate> {
             CreateLockScreen(
-                toNavigate = {
-                    navController.navigate(Route.Settings) {
-                        popUpTo<Route.Wallet> { inclusive = false }
-                    }
-                },
+                toNavigate = { navController.navigateUp() },
                 goingBack = true,
-                goToBack = {
-                    navController.navigate(Route.Settings) {
-                        popUpTo<Route.Settings> { inclusive = false }
-                    }
-                },
+                goToBack = { navController.navigateUp() },
             )
         }
     }
+}
+
+@Composable
+private fun NavController.settingsViewModel(entry: NavBackStackEntry): SettingsViewModel {
+    val graph = remember(entry) { getBackStackEntry<Route.SettingsGraph>() }
+    return hiltViewModel(graph)
 }

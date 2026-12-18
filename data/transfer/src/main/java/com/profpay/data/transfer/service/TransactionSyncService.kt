@@ -1,6 +1,5 @@
 package com.profpay.data.transfer.service
 
-import android.database.sqlite.SQLiteConstraintException
 import com.profpay.core.tron.Tron
 import com.profpay.core.tron.model.Trc20TransactionData
 import com.profpay.core.tron.model.TrxTransactionData
@@ -14,6 +13,7 @@ import com.profpay.domain.wallet.repository.local.AddressLocalRepository
 import com.profpay.domain.wallet.repository.local.CentralAddressLocalRepository
 import com.profpay.domain.wallet.repository.local.TokenLocalRepository
 import com.profpay.domain.wallet.repository.local.TransactionLocalRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -60,12 +60,8 @@ class TransactionSyncService @Inject constructor(
 
             syncTrxTransactions(address.address.address)
             delay(SYNC_DELAY_MS.milliseconds)
-
-            centralAddress?.let {
-                syncCentralAddressTransactions(it.address)
-            }
-            delay(SYNC_DELAY_MS.milliseconds)
         }
+        centralAddress?.let { syncCentralAddressTransactions(it.address) }
     }
 
     // ══════════════════════════════════════════════════════════════════════
@@ -74,14 +70,16 @@ class TransactionSyncService @Inject constructor(
 
     private suspend fun syncTrc20Transactions(address: String) {
         try {
-            tron.http.getTrc20Transactions(address, contractAddress = null, limit = TRANSACTION_LIMIT)
-                .onSuccess { transactions ->
+            tron.http.getTrc20Transactions(address, contractAddress = USDT_CONTRACT_ADDRESS, limit = TRANSACTION_LIMIT)
+                .getOrThrow().let { transactions ->
                     transactions
-                        .filter { it.type == TRANSFER_TYPE }
+                        .filter { it.isUsdtTransfer() }
                         .forEach { processUsdtTransfer(it, TOKEN_USDT, address) }
                 }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-//            Sentry.captureException(e) TODO: Реализовать
+            android.util.Log.w("TransactionSync", "Не удалось сверить историю (${e.javaClass.simpleName})")
         }
     }
 
@@ -90,7 +88,7 @@ class TransactionSyncService @Inject constructor(
         tokenName: String,
         address: String,
     ) = coroutineScope {
-        if (transaction.type != TRANSFER_TYPE) return@coroutineScope
+        if (!transaction.isUsdtTransfer()) return@coroutineScope
 
         val senderAddressEntity = addressLocalRepository.getByAddress(transaction.from)
         val receiverAddressEntity = addressLocalRepository.getByAddress(transaction.to)
@@ -111,7 +109,7 @@ class TransactionSyncService @Inject constructor(
                 txId = transaction.transactionId,
             )
         } else {
-            insertTransactionSafely(
+            val inserted = transactionLocalRepository.insertIfMissing(
                 Transaction(
                     id = 0L,
                     txId = transaction.transactionId,
@@ -129,7 +127,8 @@ class TransactionSyncService @Inject constructor(
                     statusCode = TransactionStatusCode.SUCCESS,
                     commission = BigInteger.ZERO,
                 ),
-            ) ?: return@coroutineScope
+            )
+            if (!inserted) return@coroutineScope
         }
 
         // Обновляем балансы
@@ -163,16 +162,18 @@ class TransactionSyncService @Inject constructor(
     private suspend fun syncTrxTransactions(address: String) {
         try {
             tron.http.getTrxTransactions(address, limit = TRANSACTION_LIMIT)
-                .onSuccess { transactions ->
+                .getOrThrow().let { transactions ->
                     transactions.forEach { transaction ->
                         val contract = transaction.rawData?.contract?.getOrNull(0)
-                        if (contract?.type == CONTRACT_TYPE_TRANSFER) {
+                        if (contract?.type == CONTRACT_TYPE_TRANSFER && transaction.ret.firstOrNull()?.contractRet == "SUCCESS") {
                             processTrxTransfer(transaction, TOKEN_TRX, address)
                         }
                     }
                 }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-//            Sentry.captureException(e) TODO: Реализовать
+            android.util.Log.w("TransactionSync", "Не удалось сверить историю (${e.javaClass.simpleName})")
         }
     }
 
@@ -181,12 +182,10 @@ class TransactionSyncService @Inject constructor(
         tokenName: String,
         address: String,
     ) = coroutineScope {
-        if (transactionLocalRepository.countByTxId(transaction.txId) > 2) return@coroutineScope
-
         val contract = transaction.rawData?.contract?.getOrNull(0) ?: return@coroutineScope
         val parameterValue = contract.parameter?.value ?: return@coroutineScope
 
-        if (parameterValue.toAddress == null) return@coroutineScope
+        if (parameterValue.toAddress.isBlank() || parameterValue.amount <= 0) return@coroutineScope
 
         val ownerAddress = tron.addressUtilities.hexToBase58CheckAddress(parameterValue.ownerAddress)
         val toAddress = tron.addressUtilities.hexToBase58CheckAddress(parameterValue.toAddress)
@@ -215,7 +214,7 @@ class TransactionSyncService @Inject constructor(
                 txId = transaction.txId,
             )
         } else {
-            insertTransactionSafely(
+            val inserted = transactionLocalRepository.insertIfMissing(
                 Transaction(
                     id = 0L,
                     txId = transaction.txId,
@@ -233,7 +232,8 @@ class TransactionSyncService @Inject constructor(
                     statusCode = TransactionStatusCode.SUCCESS,
                     commission = BigInteger.ZERO,
                 ),
-            ) ?: return@coroutineScope
+            )
+            if (!inserted) return@coroutineScope
         }
 
         // Обновляем балансы
@@ -270,16 +270,18 @@ class TransactionSyncService @Inject constructor(
     private suspend fun syncCentralAddressTransactions(centralAddress: String) {
         try {
             tron.http.getTrxTransactions(centralAddress, limit = TRANSACTION_LIMIT)
-                .onSuccess { transactions ->
+                .getOrThrow().let { transactions ->
                     transactions.forEach { transaction ->
                         val contract = transaction.rawData?.contract?.getOrNull(0)
-                        if (contract?.type == CONTRACT_TYPE_TRANSFER) {
+                        if (contract?.type == CONTRACT_TYPE_TRANSFER && transaction.ret.firstOrNull()?.contractRet == "SUCCESS") {
                             processCentralTrxTransfer(centralAddress, transaction, TOKEN_TRX)
                         }
                     }
                 }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-//            Sentry.captureException(e) TODO: Реализовать
+            android.util.Log.w("TransactionSync", "Не удалось сверить историю (${e.javaClass.simpleName})")
         }
     }
 
@@ -293,7 +295,7 @@ class TransactionSyncService @Inject constructor(
         val contract = transaction.rawData?.contract?.getOrNull(0) ?: return@coroutineScope
         val parameterValue = contract.parameter?.value ?: return@coroutineScope
 
-        if (parameterValue.toAddress == null) return@coroutineScope
+        if (parameterValue.toAddress.isBlank() || parameterValue.amount <= 0) return@coroutineScope
 
         val ownerAddress = tron.addressUtilities.hexToBase58CheckAddress(parameterValue.ownerAddress)
         val toAddress = tron.addressUtilities.hexToBase58CheckAddress(parameterValue.toAddress)
@@ -309,7 +311,7 @@ class TransactionSyncService @Inject constructor(
             isCentralAddress = true,
         )
 
-        insertTransactionSafely(
+        val inserted = transactionLocalRepository.insertIfMissing(
             Transaction(
                 id = 0L,
                 txId = transaction.txId,
@@ -327,7 +329,8 @@ class TransactionSyncService @Inject constructor(
                 statusCode = TransactionStatusCode.SUCCESS,
                 commission = BigInteger.ZERO,
             ),
-        ) ?: return@coroutineScope
+        )
+        if (!inserted) return@coroutineScope
 
         // Автоактивация неактивированных адресов
         activateInactiveAddressesIfNeeded(centralAddress)
@@ -336,14 +339,6 @@ class TransactionSyncService @Inject constructor(
     // ══════════════════════════════════════════════════════════════════════
     // Helper methods
     // ══════════════════════════════════════════════════════════════════════
-
-    private suspend fun insertTransactionSafely(transaction: Transaction): Unit? {
-        return try {
-            transactionLocalRepository.insert(transaction)
-        } catch (_: SQLiteConstraintException) {
-            null // Транзакция уже существует
-        }
-    }
 
     private suspend fun requestAmlReportIfRecent(
         blockTimestamp: Long,
@@ -410,7 +405,6 @@ class TransactionSyncService @Inject constructor(
         private const val BLOCKCHAIN_TRON = "Tron"
         private const val TOKEN_USDT = "USDT"
         private const val TOKEN_TRX = "TRX"
-        private const val TRANSFER_TYPE = "Transfer"
         private const val CONTRACT_TYPE_TRANSFER = "TransferContract"
         private const val CONTRACT_TYPE_TRIGGER_SMART = "TriggerSmartContract"
         private const val STATUS_SUCCESS = "Success"

@@ -1,143 +1,64 @@
 package com.profpay.wallet.presentation.ui.components.custom
 
-import StackedSnackbarHost
-import StackedSnakbarHostState
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Scaffold
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.paint
 import androidx.compose.ui.focus.FocusManager
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.SoftwareKeyboardController
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.profpay.wallet.R
-import com.profpay.wallet.presentation.ui.shared.sharedPref
+import com.profpay.wallet.presentation.ui.theme.walletBackdrop
+
+// У прокручиваемых экранов этот отступ идёт после контента, чтобы список проходил под панелью.
+internal val LocalBottomPadding = compositionLocalOf { 0f }
 
 @Composable
-fun getBottomPadding(): Float {
-    val sharedPref = sharedPref()
-    val bottomPadding by remember {
-        mutableFloatStateOf(sharedPref.getFloat("bottomPadding", 54f))
-    }
-    return bottomPadding
-}
+fun getBottomPadding(): Float = LocalBottomPadding.current
+
+// Общие экраны создания кошелька открываются и при первом запуске, и поверх вкладок.
+@Composable
+internal fun Modifier.walletNavigationPadding(): Modifier =
+    windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets(bottom = getBottomPadding().dp)))
 
 @Composable
 fun CustomScaffoldWallet(
     modifier: Modifier = Modifier,
+    messages: WalletMessages? = null,
+    keyboardController: SoftwareKeyboardController? = null,
+    focusManager: FocusManager? = null,
+    headerHeight: Dp = 144.dp,
     content: @Composable ColumnScope.(bottomPadding: Float) -> Unit,
 ) {
     val bottomPadding = getBottomPadding()
-
-    Scaffold(
-        modifier = Modifier,
-    ) { padding ->
-        padding
-        Column(
-            modifier =
-                Modifier
-                    .fillMaxSize()
-                    .paint(
-                        painterResource(id = R.drawable.wallet_background),
-                        contentScale = ContentScale.FillBounds,
-                    ),
-            verticalArrangement = Arrangement.Bottom,
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            content(bottomPadding)
+    val dismissKeyboard = if (focusManager == null) {
+        Modifier
+    } else {
+        Modifier.pointerInput(focusManager, keyboardController) {
+            detectTapGestures {
+                keyboardController?.hide()
+                focusManager.clearFocus()
+            }
         }
     }
-}
 
-@Composable
-fun CustomScaffoldWallet(
-    modifier: Modifier = Modifier,
-    stackedSnackbarHostState: StackedSnakbarHostState,
-    keyboardController: SoftwareKeyboardController?,
-    focusManager: FocusManager,
-    content: @Composable ColumnScope.(bottomPadding: Float) -> Unit,
-) {
-    val bottomPadding = getBottomPadding()
-    Scaffold(
-        modifier = Modifier,
-        snackbarHost = {
-            StackedSnackbarHost(
-                hostState = stackedSnackbarHostState,
-                modifier =
-                    Modifier
-                        .padding(8.dp, (bottomPadding + 50).dp),
-            )
-        },
-    ) { padding ->
-        padding
-        Column(
-            modifier =
-                Modifier
-                    .fillMaxSize()
-                    .clickable {
-                        keyboardController?.hide()
-                        focusManager.clearFocus()
-                    },
-        ) {}
-        Column(
-            modifier =
-                Modifier
-                    .fillMaxSize()
-                    .paint(
-                        painterResource(id = R.drawable.wallet_background),
-                        contentScale = ContentScale.FillBounds,
-                    ).clickable {
-                        keyboardController?.hide()
-                        focusManager.clearFocus()
-                    },
-            verticalArrangement = Arrangement.Bottom,
-        ) {
+    Box(modifier.fillMaxSize().walletBackdrop(headerHeight).then(dismissKeyboard)) {
+        Column(Modifier.fillMaxSize()) {
             content(bottomPadding)
         }
-    }
-}
 
-@Composable
-fun CustomScaffoldWallet(
-    modifier: Modifier = Modifier,
-    stackedSnackbarHostState: StackedSnakbarHostState,
-    content: @Composable ColumnScope.(bottomPadding: Float) -> Unit,
-) {
-    val bottomPadding = getBottomPadding()
-    Scaffold(
-        modifier = Modifier,
-        snackbarHost = {
-            StackedSnackbarHost(
-                hostState = stackedSnackbarHostState,
-                modifier =
-                    Modifier
-                        .padding(8.dp, (bottomPadding + 50).dp),
-            )
-        },
-    ) { padding ->
-        padding
-        Column(
-            modifier =
-                Modifier
-                    .fillMaxSize()
-                    .paint(
-                        painterResource(id = R.drawable.wallet_background),
-                        contentScale = ContentScale.FillBounds,
-                    ),
-            verticalArrangement = Arrangement.Bottom,
-        ) {
-            content(bottomPadding)
+        if (messages != null) {
+            WalletMessageHost(messages, Modifier.align(Alignment.BottomCenter))
         }
     }
 }

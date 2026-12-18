@@ -5,8 +5,8 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import com.profpay.core.database.entities.wallet.CentralAddressEntity
-import kotlinx.coroutines.flow.Flow
 import java.math.BigInteger
+import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface CentralAddressDao {
@@ -15,6 +15,12 @@ interface CentralAddressDao {
 
     @Query("SELECT * FROM central_address LIMIT 1")
     suspend fun getCentralAddress(): CentralAddressEntity?
+
+    @Query("SELECT * FROM central_address")
+    suspend fun all(): List<CentralAddressEntity>
+
+    @Query("UPDATE central_address SET private_key = :encrypted WHERE central_id = :id AND private_key = :original")
+    suspend fun encryptIfUnchanged(id: Long, original: String, encrypted: String): Int
 
     @Query("SELECT EXISTS(SELECT 1 FROM central_address)")
     suspend fun isCentralAddressExists(): Boolean

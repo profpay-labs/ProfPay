@@ -10,8 +10,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import com.google.zxing.BarcodeFormat
+import com.google.zxing.EncodeHintType
 import com.google.zxing.WriterException
 import com.google.zxing.qrcode.QRCodeWriter
+import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -48,38 +50,46 @@ fun rememberQrCodeBitmap(
     return bitmapState
 }
 
-/**
- * Генерирует QR-код синхронно (вызывать из background thread).
- */
 suspend fun generateQrCodeBitmap(
     text: String,
     size: Int,
     foregroundArgb: Int,
     backgroundArgb: Int,
+    correction: ErrorCorrectionLevel = ErrorCorrectionLevel.L,
 ): Bitmap? = withContext(Dispatchers.Default) {
-    if (text.isBlank()) {
-        return@withContext null
-    }
+    val pixels = qrCodePixels(text, size, foregroundArgb, backgroundArgb, correction) ?: return@withContext null
+    Bitmap.createBitmap(pixels, size, size, Bitmap.Config.ARGB_8888)
+}
 
-    try {
-        val bitMatrix = QRCodeWriter().encode(
+internal fun qrCodePixels(
+    text: String,
+    size: Int,
+    foregroundArgb: Int,
+    backgroundArgb: Int,
+    correction: ErrorCorrectionLevel,
+): IntArray? {
+    if (text.isBlank() || size <= 0) return null
+
+    val matrix = try {
+        QRCodeWriter().encode(
             text,
             BarcodeFormat.QR_CODE,
             size,
             size,
+            mapOf(EncodeHintType.ERROR_CORRECTION to correction, EncodeHintType.MARGIN to 4),
         )
-
-        val pixels = IntArray(size * size)
-        for (y in 0 until size) {
-            for (x in 0 until size) {
-                pixels[y * size + x] = if (bitMatrix[x, y]) foregroundArgb else backgroundArgb
-            }
-        }
-
-        Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888).apply {
-            setPixels(pixels, 0, size, 0, 0, size, size)
-        }
-    } catch (e: WriterException) {
-        null
+    } catch (_: WriterException) {
+        return null
     }
+
+    // ZXing увеличивает слишком маленькую матрицу. Обрезать её до запрошенного размера нельзя.
+    if (matrix.width != size || matrix.height != size) return null
+
+    val pixels = IntArray(size * size)
+    for (y in 0 until size) {
+        for (x in 0 until size) {
+            pixels[y * size + x] = if (matrix[x, y]) foregroundArgb else backgroundArgb
+        }
+    }
+    return pixels
 }

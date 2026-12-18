@@ -26,6 +26,7 @@ class TronHttpApiImpl @Inject constructor(
     ): Result<List<TrxTransactionData>> = runCatching {
         val response = client.get<TrxTransactionResponse> {
             addPathSegments("v1/accounts/$address/transactions")
+            addQueryParameter("only_confirmed", "true")
             addQueryParameter("limit", limit.coerceIn(1, 200).toString())
         }
 
@@ -43,6 +44,7 @@ class TronHttpApiImpl @Inject constructor(
     ): Result<List<Trc20TransactionData>> = runCatching {
         val response = client.get<Trc20TransactionResponse> {
             addPathSegments("v1/accounts/$address/transactions/trc20")
+            addQueryParameter("only_confirmed", "true")
             addQueryParameter("limit", limit.coerceIn(1, 200).toString())
             contractAddress?.let { addQueryParameter("contract_address", it) }
         }

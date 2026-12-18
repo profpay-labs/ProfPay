@@ -25,9 +25,6 @@ sealed interface Route {
     data object BlockedApp : Route
 
     @Serializable
-    data object NoNetwork : Route
-
-    @Serializable
     data object OnboardingGraph : Route
 
     @Serializable
@@ -86,7 +83,8 @@ sealed interface Route {
 
     @Serializable
     data class WalletReceive(
-        val address: String,
+        val addressId: Long,
+        val tokenName: String,
     ) : Route
 
     @Serializable

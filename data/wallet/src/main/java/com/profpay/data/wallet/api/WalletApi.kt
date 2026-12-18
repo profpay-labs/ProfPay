@@ -36,6 +36,7 @@ interface WalletApi {
     /**
      * Получить данные кошелька по адресу
      */
+    @retrofit2.http.Headers("No-Authentication: true")
     @GET("wallet/wallet-data")
     suspend fun getWalletData(
         @Query("address") address: String,

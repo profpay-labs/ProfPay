@@ -9,28 +9,38 @@ import androidx.annotation.RequiresApi
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.fragment.app.FragmentActivity
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.navigation.compose.rememberNavController
-import com.profpay.core.network.auth.WalletAuthProvider
 import com.profpay.core.network.monitor.NetworkMonitor
+import com.profpay.core.security.lock.AppLockManager
+import com.profpay.data.transfer.service.HistorySync
+import com.profpay.domain.wallet.ActiveWalletManager
+import com.profpay.wallet.initializer.AppInitializer
+import com.profpay.wallet.initializer.AppLifecycleObserver
+import com.profpay.wallet.initializer.MarketSync
+import com.profpay.wallet.presentation.ui.navigation.AppNavHost
+import com.profpay.wallet.presentation.ui.screens.rememberSplashScreen
+import com.profpay.wallet.presentation.ui.theme.WalletNavigationBottomBarTheme
 import com.profpay.wallet.presentation.viewmodel.pinlock.PinLockViewModel
 import com.profpay.wallet.presentation.viewmodel.settings.ThemeState
 import com.profpay.wallet.presentation.viewmodel.settings.ThemeViewModel
-import com.profpay.core.security.lock.AppLockManager
-import com.profpay.wallet.initializer.AppInitializer
-import com.profpay.wallet.initializer.AppLifecycleObserver
-import com.profpay.wallet.presentation.ui.theme.WalletNavigationBottomBarTheme
-import com.profpay.wallet.presentation.ui.navigation.AppNavHost
-import com.profpay.wallet.presentation.ui.screens.NotNetworkScreen
 import dagger.hilt.android.AndroidEntryPoint
-import io.sentry.Sentry
-import kotlinx.coroutines.launch
-import me.pushy.sdk.util.exceptions.PushyNetworkException
 import javax.inject.Inject
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Main Activity приложения.
@@ -38,7 +48,7 @@ import javax.inject.Inject
  * - Инициализацию приложения
  * - Управление темой
  * - Lifecycle наблюдение (блокировка приложения)
- * - Отображение основного или error контента
+ * - Запуск локального интерфейса и сетевой синхронизации
  */
 @AndroidEntryPoint
 class MainActivity : FragmentActivity() {
@@ -50,12 +60,14 @@ class MainActivity : FragmentActivity() {
     lateinit var networkMonitor: NetworkMonitor
 
     @Inject
-    lateinit var walletAuthProvider: WalletAuthProvider
-
-    @Inject
     lateinit var appLockManager: AppLockManager
 
+    @Inject lateinit var history: HistorySync
+    @Inject lateinit var wallets: ActiveWalletManager
+
     private val pinLockViewModel: PinLockViewModel by viewModels()
+    @Inject lateinit var market: MarketSync
+    private var ready by mutableStateOf(false)
 
     @RequiresApi(Build.VERSION_CODES.S)
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -63,6 +75,7 @@ class MainActivity : FragmentActivity() {
 
         setupLifecycleObserver()
         enableEdgeToEdge()
+        setContent { MainContent() }
 
         lifecycleScope.launch {
             launchApp()
@@ -75,20 +88,37 @@ class MainActivity : FragmentActivity() {
                 onAppForegrounded = { pinLockViewModel.checkPinState() },
                 onAppBackgrounded = {
                     appLockManager.lock()
-                    walletAuthProvider.clearPrivateKeyCache()
                 },
             ),
         )
     }
 
-    @RequiresApi(Build.VERSION_CODES.S)
     private suspend fun launchApp() {
-        try {
-            appInitializer.initialize()
-            setContent { MainContent() }
-        } catch (e: PushyNetworkException) {
-            Sentry.captureException(e)
-            setContent { NetworkErrorContent() }
+        wallets.restoreSelection()
+        appInitializer.initialize()
+        ready = true
+
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch {
+                    networkMonitor.isConnected.collectLatest { online ->
+                        if (online) coroutineScope {
+                            launch { appInitializer.registerDevice() }
+                            market.refresh()
+                        }
+                    }
+                }
+
+                combine(
+                    wallets.activeWalletIdFlow,
+                    appLockManager.isLocked,
+                    networkMonitor.isConnected,
+                ) { id, locked, online ->
+                    id.takeIf { online && it > 0 && (!locked || !appLockManager.shouldLock()) }
+                }.distinctUntilChanged().collectLatest { id ->
+                    if (id != null) withContext(Dispatchers.IO) { history.observe(id) }
+                }
+            }
         }
     }
 
@@ -97,17 +127,13 @@ class MainActivity : FragmentActivity() {
     private fun MainContent() {
         ThemedContent { isDarkTheme ->
             WalletNavigationBottomBarTheme(activity = this, isDarkTheme = isDarkTheme) {
-                val navController = rememberNavController()
-                AppNavHost(navController, networkMonitor)
-            }
-        }
-    }
+                val splash = rememberSplashScreen()
 
-    @Composable
-    private fun NetworkErrorContent() {
-        ThemedContent { isDarkTheme ->
-            WalletNavigationBottomBarTheme(activity = this, isDarkTheme = isDarkTheme) {
-                NotNetworkScreen()
+                if (ready) {
+                    AppNavHost(rememberNavController(), networkMonitor, splash)
+                } else {
+                    splash()
+                }
             }
         }
     }

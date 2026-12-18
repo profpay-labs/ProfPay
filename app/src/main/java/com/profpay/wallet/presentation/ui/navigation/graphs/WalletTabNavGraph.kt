@@ -2,6 +2,7 @@ package com.profpay.wallet.presentation.ui.navigation.graphs
 
 import android.os.Build
 import androidx.annotation.RequiresApi
+import androidx.compose.foundation.pager.PagerState
 import androidx.navigation.NavController
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.compose.composable
@@ -20,13 +21,14 @@ import com.profpay.wallet.presentation.ui.screens.wallet.WalletSystemScreen
 import com.profpay.wallet.presentation.ui.screens.wallet.WalletSystemTRXScreen
 
 @RequiresApi(Build.VERSION_CODES.S)
-fun NavGraphBuilder.walletTabNavGraph(navController: NavController) {
+fun NavGraphBuilder.walletTabNavGraph(navController: NavController, walletPager: PagerState) {
     navigation<Route.Wallet>(
         startDestination = Route.WalletDetails,
     ) {
         // Main Wallet screen
         composable<Route.WalletDetails> {
             WalletInfoScreen(
+                pagerState = walletPager,
                 goToSendWalletInfo = { addressId, tokenName ->
                     navController.navigate(Route.WalletSend(addressId, tokenName))
                 },
@@ -56,9 +58,7 @@ fun NavGraphBuilder.walletTabNavGraph(navController: NavController) {
                     navController.navigate(Route.WalletArchivalSots)
                 },
                 goToBack = { navController.navigateUp() },
-                goToReceive = {
-                    navController.navigate(Route.WalletReceive(""))
-                },
+                goToReceive = { id, token -> navController.navigate(Route.WalletReceive(id, token)) },
             )
         }
 
@@ -73,8 +73,7 @@ fun NavGraphBuilder.walletTabNavGraph(navController: NavController) {
         }
 
         // Wallet Address screen
-        composable<Route.WalletAddress> { backStackEntry ->
-            val route = backStackEntry.toRoute<Route.WalletAddress>()
+        composable<Route.WalletAddress> {
             WalletAddressScreen(
                 goToSendWalletAddress = { addressId, tokenName ->
                     navController.navigate(Route.WalletSend(addressId, tokenName))
@@ -82,7 +81,7 @@ fun NavGraphBuilder.walletTabNavGraph(navController: NavController) {
                 goToBack = { navController.navigateUp() },
                 goToSystemTRX = { navController.navigate(Route.SystemTrx) },
                 goToTXDetailsScreen = { navController.navigate(Route.TransactionDetails) },
-                goToReceive = { navController.navigate(Route.WalletReceive(route.address)) },
+                goToReceive = { id, token -> navController.navigate(Route.WalletReceive(id, token)) },
             )
         }
 
@@ -113,9 +112,8 @@ fun NavGraphBuilder.walletTabNavGraph(navController: NavController) {
                         popUpTo<Route.Wallet> { inclusive = false }
                     }
                 },
-                goToCoRA = {
-                    navController.navigate(Route.WalletSystemOnboardingGraph)
-                },
+                onCreate = { navController.navigate(Route.CreateWalletFromWalletSystem) },
+                onRecover = { navController.navigate(Route.RecoverWalletFromWalletSystem) },
             )
         }
 

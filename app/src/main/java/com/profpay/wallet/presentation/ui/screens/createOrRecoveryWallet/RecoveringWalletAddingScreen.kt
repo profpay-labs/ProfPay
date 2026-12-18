@@ -1,198 +1,303 @@
 package com.profpay.wallet.presentation.ui.screens.createOrRecoveryWallet
 
-import android.util.Log
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.paint
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.vectorResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.profpay.domain.wallet.model.RecoveredAddressData
+import androidx.lifecycle.withResumed
 import com.profpay.domain.wallet.model.RecoveryResult
 import com.profpay.wallet.R
-import com.profpay.wallet.presentation.ui.shared.sharedPref
-import com.profpay.wallet.presentation.ui.theme.BackgroundDark
-import com.profpay.wallet.presentation.ui.theme.BackgroundLight
-import com.profpay.wallet.presentation.viewmodel.createorrecovery.RecoverWalletState
+import com.profpay.wallet.presentation.ui.components.custom.PrismError
+import com.profpay.wallet.presentation.ui.components.custom.SwipeStyle
+import com.profpay.wallet.presentation.ui.components.custom.SwipeToConfirm
+import com.profpay.wallet.presentation.ui.components.custom.walletNavigationPadding
+import com.profpay.wallet.presentation.ui.connection.ConnectionSignal
+import com.profpay.wallet.presentation.ui.connection.LocalConnection
+import com.profpay.wallet.presentation.ui.feature.createOrRecoveryWallet.RecoveryAddressesSheet
+import com.profpay.wallet.presentation.ui.feature.createOrRecoveryWallet.RecoveryPrism
+import com.profpay.wallet.presentation.ui.feature.createOrRecoveryWallet.activeCellAddresses
+import com.profpay.wallet.presentation.ui.feature.splash.prismBackdrop
+import com.profpay.wallet.presentation.ui.feature.wallet.walletInfo.WalletRefreshIndicator
+import com.profpay.wallet.presentation.ui.theme.applyWalletBars
+import com.profpay.wallet.presentation.ui.theme.isGraphite
+import com.profpay.wallet.presentation.ui.widgets.SeedTopBar
 import com.profpay.wallet.presentation.viewmodel.createorrecovery.RecoverWalletViewModel
 import com.profpay.wallet.presentation.viewmodel.createorrecovery.WalletAddedViewModel
+import com.profpay.wallet.presentation.viewmodel.createorrecovery.WalletCreationState
+import kotlinx.coroutines.delay
 
-@OptIn(ExperimentalMaterial3Api::class)
+private class RecoveryPreview(
+    recovery: RecoveryResult.Success?
+) {
+    val local = recovery is RecoveryResult.Success.Local
+    val addresses = recovery?.activeCellAddresses().orEmpty()
+}
+
 @Composable
 fun RecoveringWalletAddingScreen(
-    viewModel: RecoverWalletViewModel = hiltViewModel(),
     goToHome: () -> Unit,
+    goToBack: () -> Unit,
+    viewModel: RecoverWalletViewModel = hiltViewModel(),
+    added: WalletAddedViewModel = hiltViewModel(),
 ) {
-    val state by viewModel.state.collectAsStateWithLifecycle()
-    Scaffold { padding ->
-        Column(
-            modifier =
-                Modifier
-                    .padding(padding)
-                    .fillMaxSize(),
-        ) {}
-        when (state) {
-            is RecoverWalletState.Loading ->
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .paint(
-                            painterResource(id = R.drawable.create_recovery_bg_end),
-                            contentScale = ContentScale.FillBounds,
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    CircularProgressIndicator()
-                }
+    val result by viewModel.recoveryResult.collectAsStateWithLifecycle()
+    val state by added.creation.collectAsStateWithLifecycle()
 
-            is RecoverWalletState.Success -> {
-                val successState = state as RecoverWalletState.Success
-                when (val result = successState.recoveryResult) {
-                    is RecoveryResult.Success -> {
-                        RecoveringWalletAddingWidget(
-                            addressData = result.addressData,  // ← Изменено с address на addressData
-                            goToHome = goToHome,
-                            accountWasFound = result.accountWasFound,
-                            userId = result.userId,
-                            clearState = { viewModel.clearRecoveryResult() },
-                        )
-                    }
-                    is RecoveryResult.AddressNotFound -> { /* handle */ }
-                    is RecoveryResult.Error -> { /* handle */ }
-                    is RecoveryResult.InvalidMnemonic -> { /* handle */ }
-                    is RecoveryResult.RepeatingMnemonic -> { /* handle */ }
-                    is RecoveryResult.Empty -> { /* handle */ }
-                }
+    val recovery = result as? RecoveryResult.Success
+    val preview = remember(recovery) { RecoveryPreview(recovery) }
+
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val openHome by rememberUpdatedState(goToHome)
+    val activity = LocalActivity.current as? ComponentActivity
+
+    val dark = MaterialTheme.colorScheme.isGraphite
+
+    // На время выхода оставляем в кадре только публичные данные, без материала ключей.
+    var outgoing by remember { mutableStateOf<RecoveryPreview?>(null) }
+
+    LifecycleResumeEffect(activity, dark) {
+        activity?.applyWalletBars(dark, immersive = true)
+        onPauseOrDispose { activity?.applyWalletBars(dark) }
+    }
+
+    fun back() {
+        val current = added.creation.value
+        if (outgoing != null || current == WalletCreationState.Saving || current is WalletCreationState.Saved) return
+
+        outgoing = preview
+        viewModel.clearRecoveryResult()
+        goToBack()
+    }
+
+    BackHandler { back() }
+
+    val saved = state as? WalletCreationState.Saved
+    LaunchedEffect(saved, lifecycle) {
+        if (saved != null) {
+            delay(if (saved.needsSelection) 2600L else 900L)
+            lifecycle.withResumed {
+                outgoing = preview
+                viewModel.clearRecoveryResult()
+                openHome()
             }
         }
+    }
+
+    val visible = outgoing ?: preview
+    RecoveryConfirmation(
+        local = visible.local,
+        addresses = visible.addresses,
+        state = state,
+        onBack = ::back,
+        onConfirm = {
+            if (outgoing == null && recovery != null && recovery === viewModel.recoveryResult.value) {
+                added.onWalletRecoveryClicked(recovery)
+            }
+        },
+    )
+}
+
+@Composable
+internal fun RecoveryConfirmation(
+    local: Boolean,
+    addresses: Map<Int, String>,
+    state: WalletCreationState,
+    onBack: () -> Unit,
+    onConfirm: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val dark = MaterialTheme.colorScheme.isGraphite
+    val connection = LocalConnection.current
+
+    val main = addresses[0]
+    val ready = state == WalletCreationState.Ready && main != null
+
+    var showAddresses by rememberSaveable { mutableStateOf(false) }
+    var blocked by remember(connection.issue, ready) { mutableStateOf(false) }
+
+    BackHandler(enabled = blocked) { blocked = false }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .prismBackdrop(dark)
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+            .walletNavigationPadding(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        SeedTopBar(step = 2, compact = true, onBack = onBack, backEnabled = ready) {
+            BasicText(
+                text = "Восстановление",
+                style = MaterialTheme.typography.bodyLarge.copy(color = Color.White),
+                maxLines = 1,
+                autoSize = TextAutoSize.StepBased(10.sp, 16.sp),
+            )
+        }
+
+        // Подсказка занимает место между адресом и свайпом. Иллюстрация подстраивается по высоте.
+        Column(Modifier.weight(1f).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+            RecoveryPrism(
+                local = local,
+                state = state,
+                addresses = addresses,
+                onShowAddresses = { showAddresses = true },
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+            )
+
+            ConnectionSignal(
+                issue = connection.issue?.takeIf { blocked },
+                reason = "Для проверки адресов нужна сеть.",
+                modifier = Modifier.padding(horizontal = 16.dp).animateContentSize(tween(220)),
+                onDismiss = { blocked = false },
+                onRetry = connection.retry,
+            )
+        }
+
+        RecoveryFooter(
+            local = local,
+            state = state,
+            enabled = ready,
+            onConfirm = {
+                when {
+                    local || connection.issue == null -> onConfirm()
+                    connection.profile != null -> connection.details()
+                    else -> blocked = true
+                }
+            },
+            modifier = Modifier
+                .widthIn(max = 500.dp)
+                .fillMaxWidth()
+                .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 16.dp),
+        )
+    }
+
+    if (state is WalletCreationState.Failed || main == null && state == WalletCreationState.Ready) {
+        val failure = state as? WalletCreationState.Failed
+        PrismError(
+            title = failure?.title ?: "Не удалось восстановить кошелёк",
+            message = failure?.message ?: "Для восстановления введите seed-фразу заново.",
+            actionLabel = if (failure?.retryable == true) "Повторить" else "Вернуться к вводу",
+            actionIcon = R.drawable.pp_forward,
+            onAction = if (failure?.retryable == true) onConfirm else onBack,
+            onDismiss = onBack,
+        )
+    } else if (showAddresses && ready) {
+        RecoveryAddressesSheet(addresses, onDismiss = { showAddresses = false })
     }
 }
 
 @Composable
-fun RecoveringWalletAddingWidget(
-    viewModel: WalletAddedViewModel = hiltViewModel(),  // ← Добавить ViewModel
-    addressData: RecoveredAddressData,
-    goToHome: () -> Unit,
-    accountWasFound: Boolean,
-    userId: Long?,
-    clearState: () -> Unit,
+private fun RecoveryFooter(
+    local: Boolean,
+    state: WalletCreationState,
+    enabled: Boolean,
+    onConfirm: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    val sharedPref = sharedPref()
-
-    LaunchedEffect(Unit) {
-        viewModel.uiEvent.collect { event ->
-            when (event) {
-                is WalletAddedViewModel.WalletUiEvent.NavigateToHome -> {
-                    clearState()
-                    goToHome()
-                }
-                is WalletAddedViewModel.WalletUiEvent.ShowError -> {
-                    clearState()
-                    Log.e("WalletAdded", "Error: ${event.message}")
-                }
-                null -> Unit
-            }
-        }
-    }
+    val dark = MaterialTheme.colorScheme.isGraphite
 
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .paint(
-                painterResource(id = R.drawable.create_recovery_bg_end),
-                contentScale = ContentScale.FillBounds,
-            ),
+        modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 70.dp, horizontal = 16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-        ) {
-            Icon(
-                modifier = Modifier.size(170.dp),
-                imageVector = ImageVector.vectorResource(id = R.drawable.icon_smart),
-                contentDescription = "",
-                tint = BackgroundLight,
-            )
-            Text(
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(vertical = 18.dp),
-                text = "Всё готово!",
-                style = MaterialTheme.typography.displayMedium,
-                color = BackgroundLight,
-            )
-            Button(
-                onClick = {
-                    if (accountWasFound && userId == null) {
-                        throw Exception("User ID not found.")
-                    }
-
-                    viewModel.onWalletRecoveryClicked(
-                        sharedPref = sharedPref,
-                        addressData = addressData,
-                        accountWasFound = accountWasFound,
-                        userId = userId,
-                    )
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = BackgroundLight),
-                modifier = Modifier.padding(vertical = 16.dp),
-                shape = RoundedCornerShape(10.dp),
-            ) {
-                Text(
-                    text = "Приступить к работе",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = BackgroundDark,
+        AnimatedContent(
+            targetState = state,
+            transitionSpec = { fadeIn(tween(180, 90)) togetherWith fadeOut(tween(120)) },
+            contentAlignment = Alignment.Center,
+            label = "RecoveryAction",
+        ) { phase ->
+            if (phase == WalletCreationState.Ready || phase is WalletCreationState.Failed) {
+                SwipeToConfirm(
+                    enabled = enabled,
+                    label = if (local) "Сдвиньте для восстановления" else "Сдвиньте для импорта",
+                    actionDescription = if (local) "Восстановить кошелёк" else "Добавить кошелёк",
+                    onConfirm = onConfirm,
+                    onAccessibleConfirm = onConfirm,
+                    style = SwipeStyle.Frosted,
                 )
+            } else {
+                val saving = phase == WalletCreationState.Saving
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 68.dp)
+                        .background(if (dark) Color(0xFFDFFFF5) else Color.White, CircleShape),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (saving) {
+                        WalletRefreshIndicator(true, 0f, Modifier.size(28.dp))
+                    }
+                    Text(
+                        text = when {
+                            !saving -> "Готово"
+                            local -> "Восстанавливаем…"
+                            else -> "Добавляем…"
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (dark) Color(0xFF086454) else MaterialTheme.colorScheme.primary,
+                    )
+                }
             }
         }
-    }
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .fillMaxHeight(0.97f),
-        verticalArrangement = Arrangement.Bottom,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text(
-            text = "ProfPay",
-            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.ExtraBold),
-            color = BackgroundDark,
-        )
-        Text(
-            text = "ProfPay IO, 2024",
-            style = MaterialTheme.typography.titleSmall,
-            color = BackgroundDark,
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+        ) {
+            Icon(painterResource(R.drawable.pp_settings_verified), null, Modifier.size(17.dp), Color.White)
+            Text(
+                text = "Никому не сообщайте seed-фразу",
+                style = MaterialTheme.typography.bodyMedium,
+                textAlign = TextAlign.Center,
+                color = Color.White.copy(alpha = 0.9f),
+            )
+        }
     }
 }

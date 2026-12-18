@@ -3,16 +3,17 @@ package com.profpay.wallet.presentation.ui.components.custom
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -27,43 +28,33 @@ fun CustomQRCodeAddressBlock(
     if (address.isEmpty() || address == "empty") return
 
     Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(20.dp))
-            .background(MaterialTheme.colorScheme.onPrimary)
-            .padding(vertical = 16.dp, horizontal = 8.dp),
+        modifier = modifier.clip(MaterialTheme.shapes.large)
+            .background(MaterialTheme.colorScheme.surface)
+            .padding(16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // --- QR-код ---
-        qrBitmap?.asImageBitmap()?.let {
+        qrBitmap?.let {
+            // Белое поле вокруг кода сохраняет контраст и в тёмной теме.
             Image(
-                bitmap = it,
-                contentDescription = "qr",
-                modifier = Modifier.size(300.dp)
+                bitmap = it.asImageBitmap(),
+                contentDescription = "QR-код адреса",
+                modifier = Modifier.size(260.dp).background(Color.White, MaterialTheme.shapes.small).padding(10.dp),
             )
         }
-        // --- Адрес (в 2 строки) ---
-        if (address.isNotEmpty()) {
-            Text(
-                text = buildString {
-                    append(address.dropLast(10))
-                    append("\n")
-                    append(address.takeLast(10))
-                },
-                color = MaterialTheme.colorScheme.primary,
-                style = MaterialTheme.typography.bodyLarge,
-                modifier = Modifier.padding(top = 8.dp, bottom = 8.dp),
-                textAlign = TextAlign.Center
-            )
-        }
-        // --- Баланс (если есть) ---
+
+        Text(
+            text = address,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurface,
+            textAlign = TextAlign.Center,
+        )
         if (balanceText != null) {
             Text(
-                text = "Balance $balanceText",
+                text = "Баланс  $balanceText",
                 color = MaterialTheme.colorScheme.primary,
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(bottom = 8.dp),
+                style = MaterialTheme.typography.bodyLarge,
             )
         }
     }
 }
-

@@ -1,0 +1,64 @@
+package com.profpay.core.database.dao.wallet
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Transaction
+import androidx.room.Upsert
+import com.profpay.core.database.entities.wallet.BalanceRefresh
+import com.profpay.core.database.entities.wallet.ShownNotification
+import com.profpay.core.database.entities.wallet.WalletSync
+import java.math.BigInteger
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface WalletSyncDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun enqueue(targets: List<BalanceRefresh>)
+
+    @Query("SELECT * FROM balance_refresh WHERE owner = :owner ORDER BY id")
+    suspend fun pending(owner: String): List<BalanceRefresh>
+
+    @Query("""SELECT s.* FROM wallet_sync s JOIN addresses a ON a.address = s.owner
+              WHERE a.wallet_id = :walletId AND a.is_general_address = 1 LIMIT 1""")
+    fun observe(walletId: Long): Flow<WalletSync?>
+
+    @Query("SELECT lastSuccessAt FROM wallet_sync WHERE owner = :owner")
+    suspend fun lastSuccess(owner: String): Long?
+
+    @Upsert
+    suspend fun save(sync: WalletSync)
+
+    @Query("DELETE FROM balance_refresh WHERE id = :id AND owner = :owner")
+    suspend fun remove(id: Long, owner: String): Int
+
+    @Query("""UPDATE tokens SET balance = :amount WHERE token_name = :token
+              AND address_id = (SELECT address_id FROM addresses WHERE address = :address)""")
+    suspend fun updateToken(address: String, token: String, amount: BigInteger)
+
+    @Query("UPDATE central_address SET balance = :amount WHERE address = :address")
+    suspend fun updateCentral(address: String, amount: BigInteger)
+
+    @Transaction
+    suspend fun complete(target: BalanceRefresh, amount: BigInteger): Boolean {
+        // Если пришло новое событие, старый RPC-ответ уже не имеет права менять баланс.
+        require(amount.signum() >= 0)
+        if (remove(target.id, target.owner) != 1) return false
+        updateToken(target.address, target.token, amount)
+        if (target.token == "TRX") updateCentral(target.address, amount)
+        return true
+    }
+
+    @Query("""SELECT a.address FROM addresses a WHERE a.wallet_id = :walletId AND a.blockchain_name = 'Tron'""")
+    suspend fun addresses(walletId: Long): List<String>
+
+    @Query("SELECT address FROM central_address LIMIT 1")
+    suspend fun central(): String?
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun claim(notification: ShownNotification): Long
+
+    @Query("DELETE FROM shown_notifications WHERE eventId = :key")
+    suspend fun release(key: String)
+}

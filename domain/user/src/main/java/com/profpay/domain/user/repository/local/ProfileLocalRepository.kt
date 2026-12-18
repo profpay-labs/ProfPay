@@ -24,6 +24,8 @@ interface ProfileLocalRepository {
      */
     suspend fun getAppId(): String
 
+    suspend fun savedAppId(): String?
+
     // ══════════════════════════════════════════════════════════════════════
     // CRUD операции
     // ══════════════════════════════════════════════════════════════════════

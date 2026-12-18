@@ -2,8 +2,8 @@ package com.profpay.core.database
 
 import androidx.room.Database
 import androidx.room.RoomDatabase
-import androidx.room.Transaction
 import androidx.room.TypeConverters
+import androidx.room.withTransaction
 import com.profpay.core.database.converters.BigIntegerConverter
 import com.profpay.core.database.converters.DateConverter
 import com.profpay.core.database.dao.*
@@ -14,7 +14,7 @@ import java.math.BigInteger
 
 // Создание Базы Данных
 @Database(
-    version = 1,
+    version = 4,
     entities = [
         AddressEntity::class,
         TokenEntity::class,
@@ -22,6 +22,11 @@ import java.math.BigInteger
 
         ProfileEntity::class,
         TransactionEntity::class,
+        HistoryCursor::class,
+        TransferAttempt::class,
+        BalanceRefresh::class,
+        WalletSync::class,
+        ShownNotification::class,
         SettingsEntity::class,
         CentralAddressEntity::class,
         SmartContractEntity::class,
@@ -54,16 +59,19 @@ abstract class AppDatabase : RoomDatabase() {
 
     abstract fun getTradingInsightsDao(): TradingInsightsDao
 
+    abstract fun getWalletSyncDao(): WalletSyncDao
+
+    abstract fun getTransferAttemptDao(): TransferAttemptDao
+
     abstract fun getPendingTransactionDao(): PendingTransactionDao
 
     abstract fun getPendingAmlTransactionDao(): PendingAmlTransactionDao
 
-    @Transaction
-    open suspend fun insertWalletWithAddressesAndTokens(
+    suspend fun insertWalletWithAddressesAndTokens(
         walletProfile: WalletProfileEntity,
         addresses: List<AddressEntity>,
         defaultTokenNames: List<String>,
-    ): Long {
+    ): Long = withTransaction {
         val number = getWalletProfileDao().getCountRecords() + 1
         val entityWithName = walletProfile.copy(name = "Wallet $number")
 
@@ -71,12 +79,14 @@ abstract class AppDatabase : RoomDatabase() {
 
         addresses.forEach { address ->
             val addressId = getAddressDao().insert(address.copy(walletId = walletId))
+
             val tokenEntities = defaultTokenNames.map { tokenName ->
                 TokenEntity(addressId = addressId, tokenName = tokenName, balance = BigInteger.ZERO)
             }
             getTokenDao().insertAll(tokenEntities)
         }
-        return walletId
+
+        walletId
     }
 
     companion object {

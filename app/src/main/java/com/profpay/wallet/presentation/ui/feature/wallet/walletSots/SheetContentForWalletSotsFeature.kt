@@ -1,95 +1,119 @@
 package com.profpay.wallet.presentation.ui.feature.wallet.walletSots
 
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.core.content.edit
-import com.profpay.domain.wallet.model.local.AddressWithTokensLocal
-import com.profpay.wallet.PrefKeys
+import com.profpay.wallet.R
 import com.profpay.wallet.presentation.ui.components.custom.getBottomPadding
-import com.profpay.wallet.presentation.ui.shared.sharedPref
-import com.profpay.wallet.presentation.ui.theme.HexagonColor1
-import com.profpay.wallet.presentation.ui.theme.HexagonColor2
-import com.profpay.wallet.presentation.ui.theme.HexagonColor3
-import com.profpay.wallet.presentation.ui.theme.HexagonColor4
-import com.profpay.wallet.presentation.ui.theme.HexagonColor5
-import com.profpay.wallet.presentation.ui.theme.HexagonColor6
-import com.profpay.wallet.presentation.ui.theme.HexagonColor7
 import com.profpay.wallet.presentation.viewmodel.dto.TokenName
-import com.profpay.wallet.presentation.viewmodel.wallet.walletSot.WalletSotViewModel
 
-
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun SheetContentForWalletSotsFeature(
-    addressList: List<AddressWithTokensLocal>,
-    goToWalletAddress: () -> Unit,
-    viewModel: WalletSotViewModel,
-    goToWalletArchivalSots: () -> Unit,
+internal fun SheetContentForWalletSotsFeature(
+    cells: List<SotBalance>,
+    selectedIndex: Int,
+    token: TokenName,
+    expanded: Boolean,
+    peekHeight: Dp,
+    onToggle: () -> Unit,
+    onAddress: (SotBalance) -> Unit,
+    onReceive: (SotBalance) -> Unit,
+    onReplace: (SotBalance) -> Unit,
+    onArchive: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    val sharedPref = sharedPref()
-    val bottomPadding = getBottomPadding()
-    val tokenName = sharedPref.getString("token_name", TokenName.USDT.tokenName)
+    val list = rememberLazyListState()
+    val previewCount = ((peekHeight - 60.dp) / 56.dp).toInt().coerceIn(1, 3)
+    val rows = if (expanded) cells else cells.sortedByDescending { it.index == selectedIndex }.take(previewCount)
+    val rowHeight = if (expanded) 64.dp else ((peekHeight - 62.dp) / previewCount).coerceIn(56.dp, 82.dp)
 
-    val listColors = listOf(
-        HexagonColor1,
-        HexagonColor2,
-        HexagonColor3,
-        HexagonColor4,
-        HexagonColor5,
-        HexagonColor6,
-        HexagonColor7
-    )
-
-    val sortedAddresses = remember(addressList) {
-        addressList
-            .filter { it.address.sotIndex >= 0 }
-            .sortedBy { it.address.sotIndex }
+    LaunchedEffect(selectedIndex, expanded) {
+        list.scrollToItem(0)
     }
 
-    val onAddressClick = { address: AddressWithTokensLocal ->
-        sharedPref.edit {
-            putString(PrefKeys.ADDRESS_FOR_WALLET_ADDRESS, address.address.address)
-        }
-        goToWalletAddress()
-    }
-
-    val onReplaceAddressClick = { address: AddressWithTokensLocal ->
-        viewModel.creationOfANewCell(address.address)
-    }
-
-    LazyColumn(
-        modifier = Modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 2.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        itemsIndexed(sortedAddresses) { index, address ->
-            AddressCardForWalletSotsFeature(
-                index = index,
-                color = listColors[index % listColors.size],
-                addressWithTokens = address,
-                tokenName = tokenName ?: TokenName.USDT.tokenName,
-                onAddressClick = {
-                    onAddressClick(address)
-                },
-                onReplaceAddressClick = {
-                    onReplaceAddressClick(address)
+    Column(modifier.fillMaxHeight().padding(horizontal = 15.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = if (expanded) "Все адреса" else "Мои адреса",
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.weight(1f),
+            )
+            if (expanded) {
+                IconButton(onClick = onToggle) {
+                    Icon(painterResource(R.drawable.pp_close), "Вернуться к сотам")
                 }
-            )
+            } else {
+                TextButton(onClick = onToggle) {
+                    Text("Все ${cells.size}", style = MaterialTheme.typography.bodySmall)
+                    Icon(painterResource(R.drawable.pp_down), null, Modifier.size(16.dp).rotate(180f))
+                }
+            }
         }
-        item {
-            ArchivalSotsCardFeature(
-                text = "Архивные соты",
-                onClick = goToWalletArchivalSots,
-                bottomPadding = bottomPadding
-            )
+
+        LazyColumn(
+            state = list,
+            contentPadding = PaddingValues(bottom = getBottomPadding().dp),
+            modifier = Modifier.weight(1f, fill = false).clip(RoundedCornerShape(21.dp)),
+        ) {
+            itemsIndexed(rows, key = { _, cell -> cell.address.id }) { index, cell ->
+                val last = index == rows.lastIndex
+                val corners = if (last) RoundedCornerShape(bottomStart = 21.dp, bottomEnd = 21.dp) else RoundedCornerShape(0.dp)
+                Column(
+                    Modifier.animateItem(placementSpec = tween(260))
+                        .background(MaterialTheme.colorScheme.surface, corners)
+                        .clip(corners),
+                ) {
+                    AddressCardForWalletSotsFeature(
+                        cell = cell,
+                        selected = cell.index == selectedIndex,
+                        token = token,
+                        onAddressClick = { onAddress(cell) },
+                        onReceive = { onReceive(cell) },
+                        onReplace = { onReplace(cell) },
+                        modifier = Modifier.heightIn(min = rowHeight),
+                    )
+
+                    if (!last) {
+                        HorizontalDivider(Modifier.padding(start = 62.dp, end = 15.dp), thickness = 0.5.dp)
+                    }
+                }
+            }
+
+            if (expanded) {
+                item(key = "archive") {
+                    ArchivalSotsCardFeature(onClick = onArchive)
+                }
+            }
         }
     }
 }

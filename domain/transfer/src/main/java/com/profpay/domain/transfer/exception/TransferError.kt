@@ -1,6 +1,10 @@
 package com.profpay.domain.transfer.exception
 
 sealed class TransferError : Exception() {
+    data object WalletUnavailable : TransferError() {
+        override val message: String = "The sending wallet is not active"
+    }
+
 
     data object TokenNotFound : TransferError() {
         override val message: String = "Token not found"
@@ -82,6 +86,18 @@ sealed class TransferError : Exception() {
         override val cause: Throwable? = null,
     ) : TransferError() {
         override val message: String = "Internal server error"
+    }
+
+    data class TransferRejected(val requestId: String) : TransferError() {
+        override val message: String = "Transfer request $requestId failed"
+    }
+
+    data object PreparationFailed : TransferError() {
+        override val message: String = "Failed to prepare the transfer"
+    }
+
+    data object PreparationTimedOut : TransferError() {
+        override val message: String = "Transfer preparation timed out"
     }
 
     data class NetworkError(

@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.profpay.core.common.di.IoDispatcher
 import com.profpay.core.tron.Tron
+import com.profpay.core.tron.network.TronUnavailableException
 import com.profpay.data.transfer.service.TransactionProcessor
 import com.profpay.domain.security.PrivateKeyProvider
 import com.profpay.domain.transfer.model.EstimateCommissionParams
@@ -24,6 +25,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.ensureActive
 import java.math.BigInteger
 import javax.inject.Inject
 
@@ -38,36 +41,29 @@ class GeneralTransactionViewModel @Inject constructor(
     @param:IoDispatcher private val ioDispatcher: CoroutineDispatcher,
 ) : ViewModel() {
 
-    private val _commissionState = MutableStateFlow<CommissionUiState>(CommissionUiState.Idle)
-    val commissionState: StateFlow<CommissionUiState> = _commissionState.asStateFlow()
-
-    private val _isGeneralAddressNotActivatedVisible = MutableStateFlow(false)
-    val isGeneralAddressNotActivatedVisible: StateFlow<Boolean> = _isGeneralAddressNotActivatedVisible
-
     private val _generalAddressActivatedCommission = MutableStateFlow<BigInteger?>(null)
     val generalAddressActivatedCommission: StateFlow<BigInteger?> = _generalAddressActivatedCommission
 
     private val _uiEventTransfer = MutableStateFlow<TransferUiEvent>(TransferUiEvent.Idle)
     val uiEventTransfer: StateFlow<TransferUiEvent> = _uiEventTransfer.asStateFlow()
 
-    fun prepareTransaction(
-        walletId: Long,
-        addressWithTokens: AddressWithTokensLocal,
-        tokenEntity: TokenBalanceLocal?,
-        balance: BigInteger?,
-    ) = viewModelScope.launch(ioDispatcher) {
-        _commissionState.value = CommissionUiState.Loading
+    fun consumeTransferEvent() {
+        val consumed = _uiEventTransfer.value
+        consumed.acknowledgementId?.let { requestId ->
+            viewModelScope.launch { transactionProcessor.acknowledgeConfirmation(requestId) }
+        }
+        _uiEventTransfer.value = TransferUiEvent.Idle
+    }
 
-        val generalAddress = addressLocalRepository.getGeneralAddressByWalletId(walletId)
+    suspend fun prepareTransaction(
+        addressWithTokens: AddressWithTokensLocal,
+        amount: BigInteger,
+    ): CommissionUiState = withContext(ioDispatcher) {
+        _generalAddressActivatedCommission.value = null
+        val generalAddress = addressLocalRepository.getGeneralAddressByWalletId(addressWithTokens.address.walletId)
         val privKeyBytes = privateKeyProvider.resolve(addressWithTokens.address)
 
         try {
-            val amount = balance ?: tokenEntity?.availableBalance
-            ?: run {
-                _commissionState.value = CommissionUiState.Error("Баланс не определён")
-                return@launch
-            }
-
             val requiredEnergy = tron.transactions.estimateEnergy(
                 fromAddress = addressWithTokens.address.address,
                 toAddress = generalAddress,
@@ -85,7 +81,7 @@ class GeneralTransactionViewModel @Inject constructor(
             // Проверяем активацию general address
             if (!tron.addressUtilities.isAddressActivated(generalAddress)) {
                 val activationFee = tron.addressUtilities.getCreateNewAccountFeeInSystemContract()
-                _isGeneralAddressNotActivatedVisible.value = true
+                ensureActive()
                 _generalAddressActivatedCommission.value = activationFee
             }
 
@@ -98,15 +94,17 @@ class GeneralTransactionViewModel @Inject constructor(
 
             commissionResult.fold(
                 onSuccess = { result ->
-                    _commissionState.value = CommissionUiState.Success(result)
+                    CommissionUiState.Success(result)
                 },
                 onFailure = { error ->
                     Sentry.captureException(error)
-                    _commissionState.value = CommissionUiState.Error(
+                    CommissionUiState.Error(
                         error.message ?: "Ошибка расчёта комиссии"
                     )
                 },
             )
+        } catch (_: TronUnavailableException) {
+            CommissionUiState.Error("Сеть TRON недоступна. Повторите попытку позже.")
         } finally {
             privKeyBytes.fill(0)
         }
@@ -139,6 +137,7 @@ class GeneralTransactionViewModel @Inject constructor(
         amount: BigInteger,
         commissionResult: EstimateCommissionResult,
     ) = viewModelScope.launch(ioDispatcher) {
+        if (!_uiEventTransfer.compareAndSet(TransferUiEvent.Idle, TransferUiEvent.Loading)) return@launch
         val generalAddress = addressLocalRepository.getGeneralAddressByWalletId(walletId)
 
         when (val result = transactionProcessor.sendTransaction(
@@ -149,9 +148,14 @@ class GeneralTransactionViewModel @Inject constructor(
             tokenEntity = tokenEntity,
             commissionResult = commissionResult,
         )) {
-            is TransferUiResult.Success -> {
-                _uiEventTransfer.emit(TransferUiEvent.Success)
+            is TransferUiResult.Previous -> {
+                _uiEventTransfer.emit(TransferErrorMapper.previous(result.state, result.requestId))
             }
+            is TransferUiResult.Success -> {
+                _uiEventTransfer.emit(TransferUiEvent.Success(result.requestId))
+            }
+            is TransferUiResult.Pending -> _uiEventTransfer.emit(TransferErrorMapper.toPendingEvent(result))
+            is TransferUiResult.Partial -> _uiEventTransfer.emit(TransferErrorMapper.toPendingEvent(result))
             is TransferUiResult.Failure -> {
                 val userMessage = TransferErrorMapper.toUserMessage(result.error)
                 _uiEventTransfer.emit(

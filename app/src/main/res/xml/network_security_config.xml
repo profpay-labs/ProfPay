@@ -13,6 +13,9 @@
         <pin-set expiration="2027-07-01">
             <pin digest="SHA-256">CK1Mp5hVBN7kGViots8TwMypArWsCLW6qknKdov0Mlo=</pin>
             <pin digest="SHA-256">LoMHBotttiDko50Gi13uXW71eIy7LAttI+rYT8wXF4w=</pin>
+            <!-- Current Let's Encrypt YE1 intermediate and ISRG Root X2 key. -->
+            <pin digest="SHA-256">brzvtCELCIZUo4sD/qPX0ccRtPsd3DY6RfmxpOU9oB4=</pin>
+            <pin digest="SHA-256">diGVwiVYbubAI3RW4hB9xU8e/CH2GnkuvVFZE8zmgzI=</pin>
         </pin-set>
     </domain-config>
 

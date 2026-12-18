@@ -1,13 +1,19 @@
 package com.profpay.domain.wallet.repository.local
 
 import com.profpay.domain.wallet.model.local.CentralAddressLocal
-import kotlinx.coroutines.flow.Flow
 import java.math.BigInteger
+import kotlinx.coroutines.flow.Flow
 
 /**
  * Локальный репозиторий центрального адреса.
  */
 interface CentralAddressLocalRepository {
+
+    suspend fun migrateLegacyKey()
+
+    suspend fun exportBackup(walletId: Long): ByteArray
+
+    suspend fun restoreBackup(walletId: Long, backup: ByteArray)
 
     /**
      * Вставить новый центральный адрес.

@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -14,7 +15,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.profpay.wallet.presentation.ui.theme.ProgressIndicator
 
 @Composable
 fun ProgressIndicatorSmartModalFeature(text: String) {
@@ -25,7 +25,7 @@ fun ProgressIndicatorSmartModalFeature(text: String) {
         Spacer(modifier = Modifier.weight(0.05f))
         CircularProgressIndicator(
             modifier = Modifier.weight(0.1f),
-            color = ProgressIndicator,
+            color = MaterialTheme.colorScheme.primary,
         )
         Spacer(modifier = Modifier.weight(0.05f))
         Text(

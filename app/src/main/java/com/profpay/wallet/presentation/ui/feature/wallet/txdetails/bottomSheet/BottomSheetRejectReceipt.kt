@@ -1,6 +1,5 @@
 package com.profpay.wallet.presentation.ui.feature.wallet.txdetails.bottomSheet
 
-import StackedSnakbarHostState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,25 +42,23 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.profpay.core.common.converter.toSunAmount
 import com.profpay.core.common.converter.toTokenAmount
-import com.profpay.domain.transfer.model.EstimateCommissionResult
 import com.profpay.domain.wallet.model.local.AddressWithTokensLocal
+import com.profpay.wallet.presentation.ui.components.custom.WalletMessages
+import com.profpay.wallet.presentation.ui.connection.LocalConnection
+import com.profpay.wallet.presentation.ui.connection.title
 import com.profpay.wallet.presentation.ui.extensions.protectFromTapjacking
 import com.profpay.wallet.presentation.ui.feature.wallet.send.bottomsheet.ContentBottomSheetTransferProcessing
-import com.profpay.wallet.presentation.ui.theme.BackgroundContainerButtonLight
-import com.profpay.wallet.presentation.ui.theme.GreenColor
-import com.profpay.wallet.presentation.ui.theme.PubAddressDark
 import com.profpay.wallet.presentation.viewmodel.dto.transfer.CommissionUiState
 import com.profpay.wallet.presentation.viewmodel.dto.transfer.TransferUiEvent
 import com.profpay.wallet.presentation.viewmodel.wallet.walletSot.WalletAddressViewModel
 import kotlinx.coroutines.launch
-import java.math.BigDecimal
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun bottomSheetRejectReceipt(
     viewModel: WalletAddressViewModel,
     addressWithTokens: AddressWithTokensLocal?,
-    snackbar: StackedSnakbarHostState,
+    messages: WalletMessages,
     tokenName: String,
 ): Pair<Boolean, (Boolean) -> Unit> {
     val sheetState =
@@ -78,87 +75,67 @@ fun bottomSheetRejectReceipt(
     val (isOpenSheet, setIsOpenSheet) = remember { mutableStateOf(false) }
     val (isConfirmTransaction, setIsConfirmTransaction) = remember { mutableStateOf(false) }
 
-    var valueAmount by remember { mutableStateOf("0.0") }
-    val (commissionOnTransaction, setCommissionOnTransaction) = remember { mutableStateOf(BigDecimal.ZERO) }
-    val commissionState by viewModel.commissionState.collectAsStateWithLifecycle()
-
-    val uiEvent by viewModel.uiEventTransfer.collectAsStateWithLifecycle(null)
-
-    var commissionResult by remember { mutableStateOf<EstimateCommissionResult?>(null) }
-
-    var isButtonEnabled by remember { mutableStateOf(false) }
+    var valueAmount by remember { mutableStateOf("") }
+    val uiEvent by viewModel.uiEventTransfer.collectAsStateWithLifecycle()
 
     fun resetUI() {
+        viewModel.consumeTransferEvent()
         setIsOpenSheet(false)
-        isButtonEnabled = true
         setIsConfirmTransaction(false)
     }
 
-    if (isOpenSheet) {
-        var addressSending by remember { mutableStateOf(addressWithTokens!!.address.address) }
-        val tokenEntity =
-            addressWithTokens!!
-                .tokens
-                .stream()
-                .filter { it.tokenName == tokenName }
-                ?.findFirst()
-                ?.orElse(null)
-
-        LaunchedEffect(Unit, valueAmount, addressSending) {
-            viewModel.requestCommission(addressWithTokens, tokenName, valueAmount, addressSending)
-        }
-
-        LaunchedEffect(commissionState) {
-            when (commissionState) {
-                is CommissionUiState.Success -> {
-                    val result = (commissionState as CommissionUiState.Success).result
-                    isButtonEnabled = true
-
-                    if (valueAmount == "0.0") {
-                        valueAmount = tokenEntity?.availableBalance?.toTokenAmount().toString()
-                    }
-                    setCommissionOnTransaction(result.commission.toBigInteger().toTokenAmount())
-                    commissionResult = result
-                }
-                is CommissionUiState.Error -> {
-                    val message = (commissionState as CommissionUiState.Error).message
-                    // показываем ошибку
-                }
-                is CommissionUiState.Loading -> {
-                    // показываем индикатор загрузки
-                }
-                is CommissionUiState.Idle -> {
-                    // начальное состояние
-                }
+    if (isOpenSheet && addressWithTokens != null) {
+        val issue = LocalConnection.current.issue
+        val source = addressWithTokens
+        var addressSending by remember { mutableStateOf(source.address.address) }
+        val tokenEntity = source.tokens.firstOrNull { it.tokenName == tokenName }
+        LaunchedEffect(tokenEntity?.tokenId) {
+            if (valueAmount.isEmpty() && tokenEntity != null) {
+                valueAmount = tokenEntity.availableBalance.toTokenAmount().toPlainString()
             }
         }
+
+        val amount = valueAmount.toBigDecimalOrNull()
+        var quote by remember(issue, valueAmount, addressSending) {
+            mutableStateOf<CommissionUiState>(CommissionUiState.Idle)
+        }
+
+        // Изменение сети, адреса или суммы сразу делает старую комиссию недействительной.
+        LaunchedEffect(issue, valueAmount, addressSending) {
+            if (issue != null || isConfirmTransaction) return@LaunchedEffect
+            if (amount == null || amount.signum() <= 0) return@LaunchedEffect
+            quote = CommissionUiState.Loading
+            quote = viewModel.requestCommission(source, tokenName, valueAmount, addressSending)
+        }
+
+        val result = quote.resultOrNull
+        val fee = result?.commission?.toBigIntegerOrNull()?.takeIf { it.signum() >= 0 }
 
         LaunchedEffect(uiEvent) {
             when (uiEvent) {
                 is TransferUiEvent.Success -> {
-                    snackbar.showSuccessSnackbar(
-                        "Успешное действие",
-                        "Успешно отправлено ${valueAmount.toBigInteger()} $tokenName",
-                        "Закрыть",
-                    )
+                    messages.success("Отправлено $valueAmount $tokenName")
+                    resetUI()
+                }
+                is TransferUiEvent.Pending -> {
+                    val pending = uiEvent as TransferUiEvent.Pending
+                    messages.notices.showInfoSnackbar("Статус перевода", pending.message, "Закрыть")
                     resetUI()
                 }
                 is TransferUiEvent.Error -> {
                     val e = uiEvent as TransferUiEvent.Error
-                    snackbar.showErrorSnackbar(
+                    messages.critical(
                         "Перевод валюты невозможен",
                         e.message,
-                        "Закрыть",
                     )
                     resetUI()
                 }
-                TransferUiEvent.Idle, null -> Unit
-                else -> {}
+                TransferUiEvent.Idle, TransferUiEvent.Loading -> Unit
             }
         }
 
         ModalBottomSheet(
-            shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+            shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
             dragHandle = { Box(modifier = Modifier) },
             modifier = Modifier.height(IntrinsicSize.Min),
             onDismissRequest = {
@@ -192,12 +169,11 @@ fun bottomSheetRejectReceipt(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Card(
-                            shape = RoundedCornerShape(10.dp),
+                            shape = RoundedCornerShape(16.dp),
                             modifier = Modifier,
-                            elevation = CardDefaults.cardElevation(10.dp),
                             colors =
                                 CardDefaults.cardColors(
-                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    containerColor = MaterialTheme.colorScheme.surface,
                                 ),
                         ) {
                             TextField(
@@ -214,7 +190,6 @@ fun bottomSheetRejectReceipt(
                                     Card(
                                         shape = RoundedCornerShape(5.dp),
                                         modifier = Modifier.padding(end = 8.dp),
-                                        elevation = CardDefaults.cardElevation(7.dp),
                                         onClick = {
                                             scope.launch {
                                                 val clipEntry = clipboard.getClipEntry()
@@ -245,7 +220,7 @@ fun bottomSheetRejectReceipt(
                                 colors =
                                     TextFieldDefaults.colors(
                                         focusedTextColor = MaterialTheme.colorScheme.onBackground,
-                                        unfocusedTextColor = PubAddressDark,
+                                        unfocusedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                         focusedIndicatorColor = Color.Transparent,
                                         unfocusedIndicatorColor = Color.Transparent,
                                         disabledIndicatorColor = Color.Transparent,
@@ -271,12 +246,11 @@ fun bottomSheetRejectReceipt(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Card(
-                            shape = RoundedCornerShape(10.dp),
+                            shape = RoundedCornerShape(16.dp),
                             modifier = Modifier,
-                            elevation = CardDefaults.cardElevation(10.dp),
                             colors =
                                 CardDefaults.cardColors(
-                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    containerColor = MaterialTheme.colorScheme.surface,
                                 ),
                         ) {
                             TextField(
@@ -294,7 +268,7 @@ fun bottomSheetRejectReceipt(
                                 colors =
                                     TextFieldDefaults.colors(
                                         focusedTextColor = MaterialTheme.colorScheme.onBackground,
-                                        unfocusedTextColor = PubAddressDark,
+                                        unfocusedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                         focusedIndicatorColor = Color.Transparent,
                                         unfocusedIndicatorColor = Color.Transparent,
                                         disabledIndicatorColor = Color.Transparent,
@@ -312,14 +286,13 @@ fun bottomSheetRejectReceipt(
                     }
 
                     Card(
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(16.dp),
                         modifier =
                             Modifier
                                 .padding(vertical = 8.dp, horizontal = 16.dp),
-                        elevation = CardDefaults.cardElevation(10.dp),
                         colors =
                             CardDefaults.cardColors(
-                                containerColor = MaterialTheme.colorScheme.primary,
+                                containerColor = MaterialTheme.colorScheme.surface,
                             ),
                     ) {
                         Row(
@@ -331,22 +304,25 @@ fun bottomSheetRejectReceipt(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(text = "Комиссия:", fontWeight = FontWeight.SemiBold)
-                            Row {
-                                Text(text = "$commissionOnTransaction ")
-                                Text(text = "TRX", fontWeight = FontWeight.SemiBold)
+                            val label = when {
+                                issue != null -> issue.title
+                                fee != null -> "${fee.toTokenAmount().toPlainString()} TRX"
+                                quote is CommissionUiState.Error -> "Ошибка расчёта"
+                                quote == CommissionUiState.Loading -> "Расчёт…"
+                                else -> "—"
                             }
+                            Text(label, fontWeight = FontWeight.SemiBold)
                         }
                     }
 
                     Card(
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(16.dp),
                         modifier =
                             Modifier
                                 .padding(horizontal = 16.dp),
-                        elevation = CardDefaults.cardElevation(10.dp),
                         colors =
                             CardDefaults.cardColors(
-                                containerColor = MaterialTheme.colorScheme.primary,
+                                containerColor = MaterialTheme.colorScheme.surface,
                             ),
                     ) {
                         Row(
@@ -367,19 +343,17 @@ fun bottomSheetRejectReceipt(
                     }
 
                     Button(
-                        enabled = isButtonEnabled,
+                        enabled = issue == null && fee != null && amount != null && !isConfirmTransaction,
                         onClick = {
-                            if (viewModel.isValidTronAddress(addressSending)) {
-                                isButtonEnabled = false // Отключаем кнопку
+                            if (result != null && fee != null && amount != null && viewModel.isValidTronAddress(addressSending)) {
                                 setIsConfirmTransaction(true)
-
                                 viewModel.onClickedReject(
                                     toAddress = addressSending,
-                                    addressWithTokens = addressWithTokens,
-                                    amount = valueAmount.toBigDecimal().toSunAmount(),
-                                    commission = commissionOnTransaction.toSunAmount(),
+                                    addressWithTokens = source,
+                                    amount = amount.toSunAmount(),
+                                    commission = fee,
                                     tokenEntity = tokenEntity,
-                                    commissionResult = commissionResult!!,
+                                    commissionResult = result,
                                 )
                             }
                         },
@@ -391,13 +365,13 @@ fun bottomSheetRejectReceipt(
                                 .height(50.dp),
                         colors =
                             ButtonDefaults.buttonColors(
-                                containerColor = GreenColor,
-                                contentColor = BackgroundContainerButtonLight,
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
                             ),
                         shape = RoundedCornerShape(12.dp),
                     ) {
                         Text(
-                            text = "Отправить",
+                            text = issue?.title ?: "Отправить",
                             fontSize = 20.sp,
                             fontWeight = FontWeight.SemiBold,
                         )

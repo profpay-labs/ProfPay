@@ -10,8 +10,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.profpay.wallet.presentation.ui.theme.BackgroundIcon
 import com.profpay.wallet.presentation.ui.theme.transparent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -27,12 +25,11 @@ fun CustomTabRow(
         selectedTabIndex = pagerState.currentPage,
         containerColor = MaterialTheme.colorScheme.transparent,
         divider = {},
-        indicator = {},
     ) {
         titles.forEachIndexed { index, title ->
             Tab(
-                selectedContentColor = MaterialTheme.colorScheme.onPrimary,
-                unselectedContentColor = BackgroundIcon,
+                selectedContentColor = MaterialTheme.colorScheme.primary,
+                unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                 selected = pagerState.currentPage == index,
                 onClick = {
                     coroutineScope.launch {
@@ -42,7 +39,7 @@ fun CustomTabRow(
                 text = {
                     Text(
                         text = title,
-                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 18.sp),
+                        style = MaterialTheme.typography.bodySmall,
                         maxLines = 2,
                     )
                 },

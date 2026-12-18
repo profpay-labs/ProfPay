@@ -1,196 +1,165 @@
 package com.profpay.wallet.presentation.ui.screens
 
-import StackedSnackbarHost
+import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import androidx.annotation.RequiresApi
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.livedata.observeAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.res.vectorResource
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.profpay.core.common.converter.toTokenAmount
-import com.profpay.wallet.R
-import com.profpay.wallet.presentation.ui.feature.smartList.AnimatedScrollToHideHeaderLazyColumn
-import com.profpay.wallet.presentation.ui.feature.smartList.IsEmptyListSmartContract
-import com.profpay.wallet.presentation.ui.feature.smartList.SmartHeaderCreateContractInListFeature
-import com.profpay.wallet.presentation.ui.feature.smartList.SmartHeaderInListFeature
+import com.profpay.wallet.AppConstants
+import com.profpay.wallet.presentation.ui.components.custom.SignalAction
+import com.profpay.wallet.presentation.ui.components.custom.rememberWalletMessages
+import com.profpay.wallet.presentation.ui.connection.LocalConnection
+import com.profpay.wallet.presentation.ui.feature.smartList.SmartOverviewContent
+import com.profpay.wallet.presentation.ui.feature.smartList.bottomSheets.CreateContractSheet
 import com.profpay.wallet.presentation.ui.feature.smartList.bottomSheets.ProgressIndicatorSmartModalFeature
+import com.profpay.wallet.presentation.ui.feature.smartList.bottomSheets.bottomSheetReissueContract
 import com.profpay.wallet.presentation.ui.feature.smartList.bottomSheets.confirmationSmartModalFeature
-import com.profpay.wallet.presentation.ui.feature.smartList.smartCard.SmartCardFeature
-import com.profpay.wallet.presentation.ui.shared.sharedPref
 import com.profpay.wallet.presentation.viewmodel.smartcontract.GetSmartContractViewModel
-import rememberStackedSnackbarHostState
+import kotlinx.coroutines.launch
 
 @RequiresApi(Build.VERSION_CODES.S)
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SmartListScreen(
     viewModel: GetSmartContractViewModel = hiltViewModel(),
     goToSystemTRX: () -> Unit,
 ) {
-    val smartContractsState by viewModel.state.collectAsStateWithLifecycle()
-    val smartModalState by viewModel.stateModal.collectAsStateWithLifecycle()
-    val contractBalance by viewModel.contractBalance.collectAsStateWithLifecycle()
+    val connection = LocalConnection.current
+    val overview by viewModel.overview.collectAsStateWithLifecycle()
+    val cards by viewModel.cards.collectAsStateWithLifecycle()
+    val appId by viewModel.appId.collectAsStateWithLifecycle()
+    val modal by viewModel.stateModal.collectAsStateWithLifecycle()
+    val quote by viewModel.stateEstimateResourcePrice.collectAsStateWithLifecycle()
 
+    val context = LocalContext.current
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
+    val messages = rememberWalletMessages()
+    var creating by remember(overview?.activated, overview?.address) { mutableStateOf(false) }
+    val (_, showReissue) = bottomSheetReissueContract(quote.commission.toBigInteger().toTokenAmount(), viewModel)
 
-    val keyboardController = LocalSoftwareKeyboardController.current
+    fun requestQuote() {
+        viewModel.getResourceQuote(
+            energy = AppConstants.SmartContract.PUBLISH_ENERGY_REQUIRED,
+            bandwidth = AppConstants.SmartContract.PUBLISH_BANDWIDTH_REQUIRED,
+        )
+    }
 
-    val sheetState =
-        rememberModalBottomSheetState(
-            skipPartiallyExpanded = true,
-            confirmValueChange = {
-                !smartModalState.isActive
+    LaunchedEffect(viewModel, overview?.address, connection.issue) {
+        if (connection.issue != null) {
+            creating = false
+            showReissue(false)
+            viewModel.setSmartContractModalActive(false, null, null)
+        } else if (overview?.address != null) {
+            requestQuote()
+        }
+    }
+
+    fun openLink(url: String) {
+        try {
+            context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
+        } catch (_: ActivityNotFoundException) {
+            messages.signal("Ссылка не открылась", "Установите приложение для открытия ссылки")
+        }
+    }
+
+    SmartOverviewContent(
+        overview = overview,
+        cards = cards,
+        messages = messages,
+        modifier = if (creating) Modifier.blur(2.5.dp) else Modifier,
+        onCreate = {
+            if (connection.issue != null) return@SmartOverviewContent connection.details()
+            when (overview?.activated) {
+                true -> {
+                    requestQuote()
+                    creating = true
+                }
+                false -> messages.signal(
+                    "Создание контракта невозможно",
+                    "У вас не активирован центральный адрес",
+                    action = SignalAction("Перейти", goToSystemTRX),
+                )
+                null -> messages.signal("Адрес пока не проверен", "Попробуйте ещё раз позже")
+            }
+        },
+        onReissue = { connection.whenOnline { showReissue(true) } },
+        onOpenBot = {
+            if (appId.isBlank()) {
+                messages.signal("Telegram", "Профиль пока не загружен")
+            } else {
+                openLink("https://t.me/bb_list_bot?start=wallet_${Uri.encode(appId)}")
+            }
+        },
+        onCopy = { value ->
+            scope.launch {
+                messages.copy(clipboard, ClipData.newPlainText("ProfPay", value), "Скопировано")
+            }
+        },
+        onExplorer = { address -> openLink("https://tronscan.org/#/address/${Uri.encode(address)}") },
+        onDealAction = { action, deal ->
+            connection.whenOnline { viewModel.setSmartContractModalActive(true, action, deal) }
+        },
+    )
+
+    if (creating) {
+        CreateContractSheet(
+            quote = quote,
+            onRetry = ::requestQuote,
+            onDismiss = { creating = false },
+            onConfirm = { commission ->
+                viewModel.deploySmartContract(
+                    commission = commission,
+                    energy = AppConstants.SmartContract.PUBLISH_ENERGY_REQUIRED,
+                    bandwidth = AppConstants.SmartContract.PUBLISH_BANDWIDTH_REQUIRED,
+                )
             },
         )
-
-    val smartContract by viewModel.smartContractLiveData.observeAsState()
-
-    LaunchedEffect(smartContract) {
-        smartContract?.let {
-            viewModel.loadContractBalance(it.contractAddress)
-        }
     }
 
-    val stackedSnackbarHostState = rememberStackedSnackbarHostState()
-
-    val bottomPadding = sharedPref().getFloat("bottomPadding", 54f)
-
-    Scaffold(
-//        modifier = Modifier.padding(bottom = bottomPadding.dp),
-        snackbarHost = {
-            StackedSnackbarHost(
-                hostState = stackedSnackbarHostState,
-                modifier =
-                    Modifier
-                        .padding(8.dp, 90.dp),
-            )
-        },
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = "Smart",
-                        style = MaterialTheme.typography.headlineLarge.copy(color = MaterialTheme.colorScheme.onPrimary),
-                    )
-                },
-                colors =
-                    TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                    ),
-                navigationIcon = {},
-                actions = {
-                    run {
-                        IconButton(onClick = { /*goToBack()*/ }) {
-                            Icon(
-                                modifier = Modifier.size(35.dp),
-                                imageVector = ImageVector.vectorResource(id = R.drawable.icon_help_quation),
-                                contentDescription = "Back",
-                                tint = MaterialTheme.colorScheme.onPrimary,
-                            )
-                        }
-                    }
-                },
-            )
-        },
-    ) { padding ->
-        Column(
-            modifier =
-                Modifier
-                    .fillMaxSize()
-                    .clickable { keyboardController?.hide() },
-        ) {}
-        Column(
-            modifier =
-                Modifier
-                    .padding(top = padding.calculateTopPadding(), bottom = bottomPadding.dp)
-                    .background(MaterialTheme.colorScheme.primary)
-                    .fillMaxSize(),
-        ) {
-            AnimatedScrollToHideHeaderLazyColumn(
-                contentToHide = {
-                    Column(
-                        modifier =
-                            Modifier
-                                .background(MaterialTheme.colorScheme.primary),
-                    ) {
-                        if (smartContract != null) {
-                            SmartHeaderInListFeature(
-                                balance = contractBalance.toTokenAmount(),
-                                address = smartContract!!.contractAddress,
-                                viewModel = viewModel,
-                            )
-                        } else {
-                            SmartHeaderCreateContractInListFeature(
-                                viewModel = viewModel,
-                                snackbar = stackedSnackbarHostState,
-                                goToSystemTRX = goToSystemTRX,
-                            )
-                        }
-                        HorizontalDivider()
-                    }
-                },
-            ) {
-                itemsIndexed(smartContractsState) { index, item ->
-                    SmartCardFeature(index + 1, item, viewModel)
-                }
-                if (smartContractsState.isEmpty()) {
-                    item { IsEmptyListSmartContract() }
-                }
-                item { Spacer(modifier = Modifier.size(10.dp)) }
-            }
-        }
-    }
-    if (smartModalState.isActive) {
+    if (modal.isActive) {
         ModalBottomSheet(
-            shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+            shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
             dragHandle = { Box(modifier = Modifier) },
             modifier = Modifier.height(IntrinsicSize.Min),
             onDismissRequest = {},
-            sheetState = sheetState,
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = { false }),
         ) {
-            val (confirm, setConfirm) = remember { mutableStateOf(false) }
-            if (confirm) {
-                ProgressIndicatorSmartModalFeature(smartModalState.text)
+            var confirmed by remember { mutableStateOf(false) }
+            if (confirmed || modal.deal == null) {
+                ProgressIndicatorSmartModalFeature(modal.text)
             } else {
-                setConfirm(
-                    confirmationSmartModalFeature(
-                        smartModalState = smartModalState,
-                        snackbar = stackedSnackbarHostState,
-                    ),
-                )
+                val submitted = confirmationSmartModalFeature(modal, messages, viewModel)
+                LaunchedEffect(submitted) {
+                    if (submitted) confirmed = true
+                }
             }
+
             Spacer(Modifier.height(10.dp))
         }
     }

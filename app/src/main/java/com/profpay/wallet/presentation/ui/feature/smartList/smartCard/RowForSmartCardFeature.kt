@@ -1,72 +1,71 @@
 package com.profpay.wallet.presentation.ui.feature.smartList.smartCard
 
-import android.content.ClipData
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.Clipboard
-import androidx.compose.ui.platform.toClipEntry
-import androidx.compose.ui.res.vectorResource
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import com.profpay.wallet.R
-import com.profpay.wallet.presentation.ui.theme.LocalFontSize
-import kotlinx.coroutines.launch
 
 @Composable
-internal fun RowForSmartCardFeature(
+internal fun DealField(
     label: String,
-    address: String,
-    clipboard: Clipboard,
-    content: @Composable RowScope.() -> Unit = {},
+    value: String,
+    onCopy: ((String) -> Unit)? = null,
+    display: String = value,
 ) {
-    val scope = rememberCoroutineScope()
+    val colors = MaterialTheme.colorScheme
+    val copyable = value.isNotBlank() && onCopy != null
+    val copy = if (copyable) {
+        Modifier.clip(MaterialTheme.shapes.small)
+            .clickable(onClickLabel = "Скопировать $label") { onCopy(value) }
+    } else {
+        Modifier
+    }
 
-    Row(
-        modifier =
-            Modifier
-                .padding(horizontal = 8.dp)
-                .padding(top = 4.dp)
-                .fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
+    FlowRow(
+        modifier = Modifier.fillMaxWidth()
+            .then(copy)
+            .heightIn(min = if (copyable) 48.dp else 32.dp)
+            .padding(vertical = 4.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalArrangement = Arrangement.Center,
+        itemVerticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            modifier = Modifier.weight(0.5f),
             text = label,
-            fontSize = LocalFontSize.Small.fS,
+            style = MaterialTheme.typography.bodyMedium,
+            color = colors.onSurfaceVariant,
+            modifier = Modifier.padding(end = 8.dp),
         )
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier =
-                Modifier.clickable {
-                    scope.launch {
-                        clipboard.setClipEntry(
-                            ClipData.newPlainText("Wallet address", address).toClipEntry(),
-                        )
-                    }
-                },
-        ) {
+
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
             Text(
-                text = "${address.take(5)}...${address.takeLast(5)}",
-                fontSize = LocalFontSize.Small.fS,
-                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                text = display.ifBlank { "—" },
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.weight(1f, fill = false),
             )
-            Icon(
-                modifier = Modifier.padding(4.dp),
-                imageVector = ImageVector.vectorResource(id = R.drawable.icon_copy),
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSecondaryContainer,
-            )
-            content()
+            if (copyable) {
+                Icon(painterResource(R.drawable.pp_copy), null, Modifier.size(17.dp), tint = colors.primary)
+            }
         }
     }
+}
+
+@Composable
+internal fun DealAddress(label: String, address: String, onCopy: (String) -> Unit) {
+    val display = if (address.length > 12) "${address.take(5)}…${address.takeLast(5)}" else address
+    DealField(label, address, onCopy, display)
 }

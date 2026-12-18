@@ -12,6 +12,9 @@ sealed class AppState {
      */
     data object NotRegistered : AppState()
 
+    /** Wallet data exists, but the local profile has no complete server identity. */
+    data object NeedsProfileRestore : AppState()
+
     /**
      * Пользователь зарегистрирован.
      * Есть профиль и минимум один кошелёк.

@@ -1,146 +1,63 @@
 package com.profpay.wallet.presentation.ui.feature.wallet.walletSystem
 
-import androidx.compose.foundation.layout.IntrinsicSize
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.selection.TextSelectionColors
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Clear
-import androidx.compose.material.icons.filled.Done
-import androidx.compose.material3.Card
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
-import com.profpay.wallet.presentation.ui.theme.PubAddressDark
-import com.profpay.wallet.presentation.ui.theme.transparent
+import com.profpay.wallet.R
+
+private const val MaxNameLength = 20
+private val Disallowed = Regex("[\"'\\\\<>;{}()\\r\\n]")
 
 @Composable
-fun RenamingWalletFeature(
-    walletName: String,
-    onClick: (newName: String) -> Unit,
-) {
-    val maxNameLength = 20
-    val disallowedChars = Regex("[\"'\\\\<>;{}()]")
+internal fun RenameWallet(walletName: String, onRename: (String) -> Unit) {
+    var name by remember(walletName) { mutableStateOf(walletName) }
+    val trimmed = name.trim()
+    val canSave = trimmed.isNotEmpty() && trimmed != walletName
 
-    var newName by remember { mutableStateOf(walletName) }
-
-    Card(
-        modifier =
-            Modifier
-                .padding(vertical = 4.dp)
-                .fillMaxWidth()
-                .shadow(7.dp, RoundedCornerShape(10.dp)),
-    ) {
-        Row(
-            modifier =
-                Modifier
-                    .fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            TextField(
-                value = newName,
-                onValueChange = { input ->
-                    // Убираем запрещённые символы и ограничиваем длину
-                    val cleaned =
-                        input
-                            .replace(disallowedChars, "")
-                            .take(maxNameLength)
-                    newName = cleaned
-                },
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .height(IntrinsicSize.Min),
-                placeholder = {
-                    Text(
-                        text = "Введите новое имя",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = PubAddressDark,
-                    )
-                },
-                textStyle = MaterialTheme.typography.bodyLarge,
-                trailingIcon = {
-                    Row(
-                        modifier =
-                            Modifier
-                                .padding(end = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        IconButton(
-                            modifier = Modifier.size(25.dp),
-                            colors =
-                                IconButtonDefaults.iconButtonColors(
-                                    containerColor = MaterialTheme.colorScheme.onPrimary,
-                                    contentColor = MaterialTheme.colorScheme.primary,
-                                ),
-                            onClick = {
-                                newName = ""
-                            },
-                        ) {
-                            Icon(
-                                modifier = Modifier.fillMaxSize(0.6f),
-                                imageVector = Icons.Filled.Clear,
-                                contentDescription = "",
-                            )
-                        }
-                        if (newName != walletName && newName != "") {
-                            Spacer(modifier = Modifier.size(6.dp))
-                            IconButton(
-                                modifier = Modifier.size(25.dp),
-                                colors =
-                                    IconButtonDefaults.iconButtonColors(
-                                        containerColor = MaterialTheme.colorScheme.onPrimary,
-                                        contentColor = MaterialTheme.colorScheme.primary,
-                                    ),
-                                onClick = {
-                                    onClick(newName)
-                                },
-                            ) {
-                                Icon(
-                                    modifier = Modifier.fillMaxSize(0.6f),
-                                    imageVector = Icons.Filled.Done,
-                                    contentDescription = "",
-                                )
-                            }
-                        }
+    Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        OutlinedTextField(
+            value = name,
+            onValueChange = { name = it.replace(Disallowed, "").take(MaxNameLength) },
+            label = { Text("Название") },
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { if (canSave) onRename(trimmed) }),
+            trailingIcon = {
+                if (name.isNotEmpty()) {
+                    IconButton(onClick = { name = "" }) {
+                        Icon(painterResource(R.drawable.pp_close), contentDescription = "Очистить название")
                     }
-                },
-                colors =
-                    TextFieldDefaults.colors(
-                        focusedTextColor = MaterialTheme.colorScheme.onBackground,
-                        unfocusedTextColor = PubAddressDark,
-                        focusedIndicatorColor = MaterialTheme.colorScheme.transparent,
-                        unfocusedIndicatorColor = MaterialTheme.colorScheme.transparent,
-                        disabledIndicatorColor = MaterialTheme.colorScheme.transparent,
-                        focusedContainerColor = MaterialTheme.colorScheme.transparent,
-                        unfocusedContainerColor = MaterialTheme.colorScheme.transparent,
-                        cursorColor = MaterialTheme.colorScheme.onBackground,
-                        selectionColors =
-                            TextSelectionColors(
-                                handleColor = MaterialTheme.colorScheme.onBackground,
-                                backgroundColor = MaterialTheme.colorScheme.transparent,
-                            ),
-                    ),
-            )
+                }
+            },
+        )
+
+        Button(
+            enabled = canSave,
+            onClick = { onRename(trimmed) },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
+        ) {
+            Text("Сохранить")
         }
     }
 }

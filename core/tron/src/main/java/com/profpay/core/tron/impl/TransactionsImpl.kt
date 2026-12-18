@@ -42,11 +42,7 @@ class TransactionsImpl @Inject constructor() : TronTransactionsApi {
         amount: Long,
     ): String {
         return TronNodeManager.executeWithFailover { node ->
-            val wrapper = ApiWrapper(
-                node.grpc,
-                node.solidityGrpc,
-                ByteUtils.formatHex(privateKey)
-            )
+            val wrapper = node.client(ByteUtils.formatHex(privateKey))
 
             try {
                 val contract: Contract = wrapper.getContract(USDT_CONTRACT_ADDRESS)
@@ -65,7 +61,7 @@ class TransactionsImpl @Inject constructor() : TronTransactionsApi {
         amount: Long,
     ): String {
         return TronNodeManager.executeWithFailover { node ->
-            val wrapper = ApiWrapper(node.grpc, node.solidityGrpc, privateKey)
+            val wrapper = node.client(privateKey)
 
             try {
                 val txnExt = wrapper.transfer(fromAddress, toAddress, amount)
@@ -92,11 +88,7 @@ class TransactionsImpl @Inject constructor() : TronTransactionsApi {
         amount: BigInteger,
     ): SignedTransactionData {
         return TronNodeManager.executeWithFailover { node ->
-            val wrapper = ApiWrapper(
-                node.grpc,
-                node.solidityGrpc,
-                ByteUtils.formatHex(privateKey)
-            )
+            val wrapper = node.client(ByteUtils.formatHex(privateKey))
 
             try {
                 // Получаем текущий блок и формируем корректный BlockId для TAPOS
@@ -119,6 +111,7 @@ class TransactionsImpl @Inject constructor() : TronTransactionsApi {
                 SignedTransactionData(
                     txid = txidHex,
                     signedTxn = signedTransaction.toByteString(),
+                    expiresAtMillis = signedTransaction.rawData.expiration,
                 )
             } finally {
                 safeClose(wrapper)
@@ -133,11 +126,7 @@ class TransactionsImpl @Inject constructor() : TronTransactionsApi {
         amount: BigInteger,
     ): SignedTransactionData {
         return TronNodeManager.executeWithFailover { node ->
-            val wrapper = ApiWrapper(
-                node.grpc,
-                node.solidityGrpc,
-                ByteUtils.formatHex(privateKey)
-            )
+            val wrapper = node.client(ByteUtils.formatHex(privateKey))
 
             try {
                 // Получаем текущий блок и формируем корректный BlockId для TAPOS
@@ -157,12 +146,15 @@ class TransactionsImpl @Inject constructor() : TronTransactionsApi {
                 builder.setFeeLimit(TRC20_FEE_LIMIT)
                 builder.setMemo("")
 
-                val signedTxn: Chain.Transaction = wrapper.signTransaction(builder.build())
+                // triggerCall возвращает ret из симуляции.
+                val unsignedTxn = builder.build().toBuilder().clearRet().build()
+                val signedTxn: Chain.Transaction = wrapper.signTransaction(unsignedTxn)
                 val txidHex = calculateTxId(signedTxn)
 
                 SignedTransactionData(
                     txid = txidHex,
                     signedTxn = signedTxn.toByteString(),
+                    expiresAtMillis = signedTxn.rawData.expiration,
                 )
             } finally {
                 safeClose(wrapper)
@@ -181,11 +173,7 @@ class TransactionsImpl @Inject constructor() : TronTransactionsApi {
         amount: BigInteger,
     ): EnergyEstimate {
         return TronNodeManager.executeWithFailover { node ->
-            val wrapper = ApiWrapper(
-                node.grpc,
-                node.solidityGrpc,
-                ByteUtils.formatHex(privateKey)
-            )
+            val wrapper = node.client(ByteUtils.formatHex(privateKey))
 
             try {
                 val transfer = createTransferFunction(toAddress, amount)
@@ -216,11 +204,7 @@ class TransactionsImpl @Inject constructor() : TronTransactionsApi {
         privateKey: ByteArray,
     ): EnergyEstimate {
         return TronNodeManager.executeWithFailover { node ->
-            val wrapper = ApiWrapper(
-                node.grpc,
-                node.solidityGrpc,
-                ByteUtils.formatHex(privateKey)
-            )
+            val wrapper = node.client(ByteUtils.formatHex(privateKey))
 
             try {
                 val func = FunctionEncoder.encode(function)
@@ -250,11 +234,7 @@ class TransactionsImpl @Inject constructor() : TronTransactionsApi {
         amount: BigInteger,
     ): BandwidthEstimate {
         return TronNodeManager.executeWithFailover { node ->
-            val wrapper = ApiWrapper(
-                node.grpc,
-                node.solidityGrpc,
-                ByteUtils.formatHex(privateKey)
-            )
+            val wrapper = node.client(ByteUtils.formatHex(privateKey))
 
             try {
                 val transfer = createTransferFunction(toAddress, amount)
@@ -283,11 +263,7 @@ class TransactionsImpl @Inject constructor() : TronTransactionsApi {
         amount: BigInteger,
     ): BandwidthEstimate {
         return TronNodeManager.executeWithFailover { node ->
-            val wrapper = ApiWrapper(
-                node.grpc,
-                node.solidityGrpc,
-                ByteUtils.formatHex(privateKey)
-            )
+            val wrapper = node.client(ByteUtils.formatHex(privateKey))
 
             try {
                 val txnExt = wrapper.transfer(fromAddress, toAddress, amount.toLong())
@@ -307,11 +283,7 @@ class TransactionsImpl @Inject constructor() : TronTransactionsApi {
         privateKey: ByteArray,
     ): BandwidthEstimate {
         return TronNodeManager.executeWithFailover { node ->
-            val wrapper = ApiWrapper(
-                node.grpc,
-                node.solidityGrpc,
-                ByteUtils.formatHex(privateKey)
-            )
+            val wrapper = node.client(ByteUtils.formatHex(privateKey))
 
             try {
                 val func = FunctionEncoder.encode(function)

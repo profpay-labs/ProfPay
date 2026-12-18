@@ -10,6 +10,11 @@ import com.profpay.core.tron.api.TronSmartContractApi
 import com.profpay.core.tron.model.CreateDealParams
 import com.profpay.core.tron.network.TronNodeManager
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.math.BigInteger
+import javax.inject.Inject
+import javax.inject.Singleton
 import org.tron.trident.abi.FunctionReturnDecoder
 import org.tron.trident.abi.TypeReference
 import org.tron.trident.abi.datatypes.Address
@@ -21,14 +26,10 @@ import org.tron.trident.abi.datatypes.Utf8String
 import org.tron.trident.abi.datatypes.generated.Uint256
 import org.tron.trident.core.ApiWrapper
 import org.tron.trident.core.contract.Contract
+import org.tron.trident.core.key.KeyPair
 import org.tron.trident.core.transaction.TransactionBuilder
 import org.tron.trident.proto.Chain
 import org.tron.trident.utils.Numeric
-import java.io.BufferedReader
-import java.io.InputStreamReader
-import java.math.BigInteger
-import javax.inject.Inject
-import javax.inject.Singleton
 
 @Singleton
 class SmartContractImpl @Inject constructor(
@@ -43,7 +44,7 @@ class SmartContractImpl @Inject constructor(
         privateKey: String,
     ): String? {
         return TronNodeManager.executeWithFailover { node ->
-            val wrapper = ApiWrapper(node.grpc, node.solidityGrpc, privateKey)
+            val wrapper = node.client(privateKey)
 
             try {
                 val byteCode = readAssetFile("bytecode.txt")
@@ -75,7 +76,7 @@ class SmartContractImpl @Inject constructor(
         privateKey: String,
     ): ByteString? {
         return TronNodeManager.executeWithFailover { node ->
-            val wrapper = ApiWrapper(node.grpc, node.solidityGrpc, privateKey)
+            val wrapper = node.client(privateKey)
 
             try {
                 val byteCode = readAssetFile("bytecode.txt")
@@ -104,7 +105,7 @@ class SmartContractImpl @Inject constructor(
 
     override suspend fun estimateDeployingContract(privateKey: String): Pair<Long, Long> {
         return TronNodeManager.executeWithFailoverSuspend { node ->
-            val wrapper = ApiWrapper(node.grpc, node.solidityGrpc, privateKey)
+            val wrapper = node.client(privateKey)
 
             try {
                 val entriesEnergy = wrapper.getEnergyPrices().prices.split(",")
@@ -153,7 +154,7 @@ class SmartContractImpl @Inject constructor(
             contractAddress: String,
         ): String {
             return TronNodeManager.executeWithFailover { node ->
-                val wrapper = ApiWrapper(node.grpc, node.solidityGrpc, privateKey)
+                val wrapper = node.client(privateKey)
 
                 try {
                     val usdtFunc = Function(
@@ -178,7 +179,8 @@ class SmartContractImpl @Inject constructor(
             contractAddress: String,
         ): Pair<String, String> {
             return TronNodeManager.executeWithFailover { node ->
-                val wrapper = ApiWrapper(node.grpc, node.solidityGrpc, privateKey)
+                // Для чтения статистики Trident требует ключ клиента, но подпись владельца не нужна.
+                val wrapper = node.client(privateKey.ifBlank { KeyPair.generate().toPrivateKey() })
 
                 try {
                     val function = Function(
@@ -248,7 +250,7 @@ class SmartContractImpl @Inject constructor(
             contractAddress: String,
         ): ByteString {
             return TronNodeManager.executeWithFailover { node ->
-                val wrapper = ApiWrapper(node.grpc, node.solidityGrpc, privateKey)
+                val wrapper = node.client(privateKey)
 
                 try {
                     val maxAmount = BigInteger.valueOf(Long.MAX_VALUE)
@@ -407,7 +409,7 @@ class SmartContractImpl @Inject constructor(
             feeLimit: Long = DEFAULT_FEE_LIMIT,
         ): ByteString {
             return TronNodeManager.executeWithFailover { node ->
-                val wrapper = ApiWrapper(node.grpc, node.solidityGrpc, privateKey)
+                val wrapper = node.client(privateKey)
 
                 try {
                     val function = Function(functionName, params, outputParams)

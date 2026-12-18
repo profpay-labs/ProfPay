@@ -21,7 +21,16 @@ interface WalletProfileDao {
     @Query("SELECT name FROM wallet_profile WHERE id = :walletId")
     suspend fun getWalletNameById(walletId: Long): String?
 
-    @Query("SELECT id, name FROM wallet_profile")
+    @Query(
+        """
+        SELECT w.id, w.name,
+               (SELECT a.address FROM addresses AS a
+                WHERE a.wallet_id = w.id AND a.is_general_address = 1
+                ORDER BY a.address_id LIMIT 1) AS general_address
+        FROM wallet_profile AS w
+        ORDER BY w.id
+        """,
+    )
     fun getListAllWalletsFlow(): Flow<List<WalletProfileModel>>
 
     @Query("SELECT COUNT(*) FROM wallet_profile")
@@ -44,8 +53,9 @@ interface WalletProfileDao {
 }
 
 data class WalletProfileModel(
-    @ColumnInfo(name = "id") val id: Long? = null,
+    @ColumnInfo(name = "id") val id: Long,
     @ColumnInfo(name = "name") val name: String,
+    @ColumnInfo(name = "general_address") val generalAddress: String?,
 )
 
 data class WalletProfileCipher(

@@ -25,8 +25,8 @@ import java.math.BigInteger
     ],
     indices = [
         Index(
-            name = "index_transactions_tx_id_wallet_id",
-            value = ["tx_id", "wallet_id"],
+            name = "index_transactions_event",
+            value = ["tx_id", "wallet_id", "event_key"],
             unique = true,
         ),
         Index(value = ["sender_address_id"]),
@@ -51,6 +51,8 @@ data class TransactionEntity(
     @ColumnInfo(name = "type", defaultValue = "0") val type: Int,
     @ColumnInfo(name = "status_code", defaultValue = "1") val statusCode: Int,
     @ColumnInfo(name = "commission", defaultValue = "0") val commission: BigInteger = BigInteger.ZERO,
+    @ColumnInfo(name = "event_key", defaultValue = "''") val eventKey: String = "",
+    @ColumnInfo(name = "incoming_claimed", defaultValue = "0") val incomingClaimed: Boolean = false,
 )
 
 enum class TransactionType(

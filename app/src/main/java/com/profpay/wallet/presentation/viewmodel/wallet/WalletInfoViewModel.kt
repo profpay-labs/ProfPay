@@ -1,44 +1,43 @@
 package com.profpay.wallet.presentation.viewmodel.wallet
-
 import android.util.Log
-import androidx.lifecycle.LiveData
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.asLiveData
-import androidx.lifecycle.liveData
 import androidx.lifecycle.viewModelScope
 import com.profpay.core.common.converter.toSunAmount
 import com.profpay.core.common.converter.toTokenAmount
 import com.profpay.core.common.di.IoDispatcher
-import com.profpay.core.tron.Tron
+import com.profpay.data.transfer.service.HistorySync
 import com.profpay.data.transfer.service.TransactionSyncService
-import com.profpay.domain.aml.repository.AmlRepository
+import com.profpay.data.transfer.service.WalletHistoryStatus
 import com.profpay.domain.market.model.BinanceSymbol
 import com.profpay.domain.market.model.CoinSymbol
 import com.profpay.domain.market.repository.ExchangeRatesLocalRepository
 import com.profpay.domain.market.repository.TradingInsightsLocalRepository
-import com.profpay.domain.transfer.repository.PendingTransactionLocalRepository
-import com.profpay.domain.user.repository.local.ProfileLocalRepository
 import com.profpay.domain.wallet.ActiveWalletManager
-import com.profpay.domain.wallet.model.TransactionSummary
 import com.profpay.domain.wallet.model.local.AddressWithTokensLocal
 import com.profpay.domain.wallet.model.local.TokenLocal
 import com.profpay.domain.wallet.repository.local.AddressLocalRepository
-import com.profpay.domain.wallet.repository.local.CentralAddressLocalRepository
-import com.profpay.domain.wallet.repository.local.TokenLocalRepository
 import com.profpay.domain.wallet.repository.local.TransactionLocalRepository
 import com.profpay.domain.wallet.repository.local.WalletProfileLocalRepository
+import com.profpay.wallet.initializer.MarketSync
 import com.profpay.wallet.presentation.viewmodel.dto.TokenName
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.math.BigDecimal
 import java.math.BigInteger
 import java.math.RoundingMode
+import java.time.Instant
+import java.time.ZoneId
 import javax.inject.Inject
 
 @HiltViewModel
@@ -46,17 +45,27 @@ class WalletInfoViewModel @Inject constructor(
     private val walletProfileLocalRepository: WalletProfileLocalRepository,
     private val transactionLocalRepository: TransactionLocalRepository,
     private val addressLocalRepository: AddressLocalRepository,
-    private val tokenLocalRepository: TokenLocalRepository,
-    val exchangeRatesLocalRepository: ExchangeRatesLocalRepository,
-    val tradingInsightsLocalRepository: TradingInsightsLocalRepository,
-    private val tron: Tron,
-    var profileLocalRepository: ProfileLocalRepository,
-    var centralAddressLocalRepository: CentralAddressLocalRepository,
-    var pendingTransactionLocalRepository: PendingTransactionLocalRepository,
-    private val amlRepository: AmlRepository,
+    private val exchangeRatesLocalRepository: ExchangeRatesLocalRepository,
+    private val tradingInsightsLocalRepository: TradingInsightsLocalRepository,
+    private val history: HistorySync,
+    market: MarketSync,
+    private val transactionSync: TransactionSyncService,
     private val activeWalletManager: ActiveWalletManager,
     @param:IoDispatcher private val ioDispatcher: CoroutineDispatcher
 ) : ViewModel() {
+    val marketRevision = market.revision
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val syncStatus = activeWalletManager.activeWalletIdFlow
+        .flatMapLatest { history.status(it) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), WalletHistoryStatus())
+
+    fun dismissPartial(requestId: String) {
+        viewModelScope.launch { history.dismissPartial(requestId) }
+    }
+
+    fun refreshBalances(): Boolean = history.requestBalanceRefresh(activeWalletManager.activeWalletId)
+
     private val _walletName = MutableStateFlow<String?>(null)
     val walletName: StateFlow<String?> = _walletName.asStateFlow()
 
@@ -69,30 +78,15 @@ class WalletInfoViewModel @Inject constructor(
     private val _totalPercentage24h = MutableStateFlow(0.0)
     val totalPercentage24h: StateFlow<Double> = _totalPercentage24h.asStateFlow()
 
-    private val _transactionsByDate = MutableStateFlow<List<List<TransactionSummary>>>(emptyList())
-    val transactionsByDate: StateFlow<List<List<TransactionSummary>>> = _transactionsByDate.asStateFlow()
-
     private val _trxUsdtRate = MutableStateFlow(BigDecimal.ZERO)
     val trxUsdtRate: StateFlow<BigDecimal> = _trxUsdtRate.asStateFlow()
 
-    fun loadTrxUsdtRate() = viewModelScope.launch(ioDispatcher) {
-        val rate = exchangeRatesLocalRepository.getRate(BinanceSymbol.TRX_USDT.symbol)
-        _trxUsdtRate.value = rate.toBigDecimal()
-    }
+    private val _changes24h = MutableStateFlow<Map<String, Double>>(emptyMap())
+    val changes24h = _changes24h.asStateFlow()
 
     fun syncTransactions() = viewModelScope.launch(ioDispatcher) {
         val walletId = activeWalletManager.activeWalletId
-        val trsService = TransactionSyncService(
-            addressLocalRepository = addressLocalRepository,
-            profileLocalRepository = profileLocalRepository,
-            transactionLocalRepository = transactionLocalRepository,
-            tokenLocalRepository = tokenLocalRepository,
-            centralAddressLocalRepository = centralAddressLocalRepository,
-            tron = tron,
-            pendingTransactionLocalRepository = pendingTransactionLocalRepository,
-            amlRepository = amlRepository
-        )
-        trsService.startSync(walletId)
+        transactionSync.startSync(walletId)
     }
 
     fun getWalletNameById() =
@@ -102,62 +96,30 @@ class WalletInfoViewModel @Inject constructor(
             _walletName.emit(name)
         }
 
-    fun getAddressesSotsWithTokens(): LiveData<List<AddressWithTokensLocal>> {
-        val walletId = activeWalletManager.activeWalletId
-        return liveData(ioDispatcher) {
-            emitSource(addressLocalRepository.observeAllSotsWithTokens(walletId).asLiveData())
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val addresses = activeWalletManager.activeWalletIdFlow
+        .flatMapLatest(addressLocalRepository::observeAllSotsWithTokens)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val transactionsByDate = activeWalletManager.activeWalletIdFlow
+        .flatMapLatest(transactionLocalRepository::observeAllByWalletId)
+        .map { transactions ->
+            // Дата заголовка и время в строке должны относиться к одному часовому поясу.
+            val zone = ZoneId.systemDefault()
+            transactions.sortedByDescending { it.timestamp }
+                .groupBy { Instant.ofEpochMilli(it.timestamp).atZone(zone).toLocalDate() }
+                .values.toList()
         }
-    }
-
-    fun groupTransactionsByDate(listTransactions: List<TransactionSummary>) =
-        viewModelScope.launch(ioDispatcher) {
-            if (listTransactions.isEmpty()) {
-                _transactionsByDate.value = emptyList()
-                return@launch
-            }
-
-            val grouped =
-                listTransactions
-                    .sortedByDescending { it.timestamp }
-                    .groupBy { it.transactionDate }
-                    .values
-                    .toList()
-
-            _transactionsByDate.value = grouped
-        }
-
-    fun getAllRelatedTransactions(): LiveData<List<TransactionSummary>> {
-        val walletId = activeWalletManager.activeWalletId
-        return liveData(ioDispatcher) {
-            emitSource(transactionLocalRepository.observeAllByWalletId(walletId).asLiveData())
-        }
-    }
-
-    fun updateTokenBalances(listAddressWithTokens: List<AddressWithTokensLocal>) =
-        viewModelScope.launch(ioDispatcher) {
-            if (listAddressWithTokens.isEmpty()) return@launch
-
-            TokenName.entries
-                .flatMap { token ->
-                    listAddressWithTokens.map { addressWithTokens ->
-                        async {
-                            val addressId = addressLocalRepository.getByAddress(addressWithTokens.address.address)?.id
-
-                            val balance =
-                                if (token == TokenName.USDT) {
-                                    tron.addressUtilities.getUsdtBalance(addressWithTokens.address.address)
-                                } else {
-                                    tron.addressUtilities.getTrxBalance(addressWithTokens.address.address)
-                                }
-                            tokenLocalRepository.updateBalance(addressId!!, token.shortName, balance)
-                        }
-                    }
-                }.awaitAll()
-        }
+        .flowOn(ioDispatcher)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     fun loadTokensWithTotalBalance(listAddressWithTokens: List<AddressWithTokensLocal>) =
         viewModelScope.launch(ioDispatcher) {
-            if (listAddressWithTokens.isEmpty()) return@launch
+            if (listAddressWithTokens.isEmpty()) {
+                _tokensWithTotalBalance.value = emptyList()
+                return@launch
+            }
 
             val tokensWithBalance =
                 TokenName.entries.map { token ->
@@ -166,7 +128,7 @@ class WalletInfoViewModel @Inject constructor(
                             .firstOrNull { address ->
                                 address.address.isGeneralAddress &&
                                     address.tokens.any { it.tokenName == token.tokenName }
-                            } ?: listAddressWithTokens.firstOrNull() // безопаснее, чем [1]
+                            } ?: listAddressWithTokens.first()
 
                     val totalBalance =
                         listAddressWithTokens
@@ -175,7 +137,7 @@ class WalletInfoViewModel @Inject constructor(
                             .sumOf { it.availableBalance }
 
                     TokenLocal(
-                        addressId = generalAddress?.address?.id ?: 0,
+                        addressId = generalAddress.address.id,
                         tokenName = token.tokenName,
                         balance = totalBalance,
                     )
@@ -184,17 +146,18 @@ class WalletInfoViewModel @Inject constructor(
             _tokensWithTotalBalance.emit(tokensWithBalance)
         }
 
-    fun calculateTotalBalance(listTokensWithTotalBalance: List<TokenLocal>) =
-        viewModelScope.launch(ioDispatcher) {
+    suspend fun calculateTotalBalance(listTokensWithTotalBalance: List<TokenLocal>) =
+        withContext(ioDispatcher) {
             if (listTokensWithTotalBalance.isEmpty()) {
                 _totalBalance.value = BigInteger.ZERO
-                return@launch
+                return@withContext
             }
 
             try {
                 val trxToUsdtRate =
                     exchangeRatesLocalRepository.getRate(BinanceSymbol.TRX_USDT.symbol)
 
+                _trxUsdtRate.value = trxToUsdtRate.toBigDecimal()
                 val total =
                     listTokensWithTotalBalance.sumOf { token ->
                         if (token.tokenName == "TRX") {
@@ -207,17 +170,19 @@ class WalletInfoViewModel @Inject constructor(
                     }
 
                 _totalBalance.value = total
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
-                _totalBalance.value = BigInteger.ZERO
+                _trxUsdtRate.value = BigDecimal.ZERO
                 Log.e("WalletViewModel", "Failed to calculate total balance", e)
             }
         }
 
-    fun calculateTotalPercentage24h(listTokensWithTotalBalance: List<TokenLocal>) =
-        viewModelScope.launch(ioDispatcher) {
+    suspend fun calculateTotalPercentage24h(listTokensWithTotalBalance: List<TokenLocal>) =
+        withContext(ioDispatcher) {
             if (listTokensWithTotalBalance.isEmpty()) {
                 _totalPercentage24h.value = 0.0
-                return@launch
+                return@withContext
             }
 
             try {
@@ -226,10 +191,20 @@ class WalletInfoViewModel @Inject constructor(
                         .getRate(BinanceSymbol.TRX_USDT.symbol)
                         .toBigDecimal()
 
-                val priceChangeUsdt =
-                    tradingInsightsLocalRepository.getPriceChange24h(CoinSymbol.USDT_TRC20.id)
-                val priceChangeTrx =
-                    tradingInsightsLocalRepository.getPriceChange24h(CoinSymbol.TRON.id)
+                suspend fun change(symbol: CoinSymbol): Double? {
+                    if (!tradingInsightsLocalRepository.exists(symbol.id)) return null
+                    return tradingInsightsLocalRepository.getPriceChange24h(symbol.id)
+                }
+
+                val usdt = change(CoinSymbol.USDT_TRC20)
+                val trx = change(CoinSymbol.TRON)
+                _changes24h.value = buildMap {
+                    if (usdt != null) put("USDT", usdt)
+                    if (trx != null) put("TRX", trx)
+                }
+
+                val priceChangeUsdt = usdt ?: 0.0
+                val priceChangeTrx = trx ?: 0.0
 
                 val totalValue =
                     listTokensWithTotalBalance.sumOf { token ->
@@ -264,7 +239,10 @@ class WalletInfoViewModel @Inject constructor(
                     }
 
                 _totalPercentage24h.value = result.toDouble().coerceIn(-100.0, 100.0)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
+                _changes24h.value = emptyMap()
                 Log.e("WalletViewModel", "Failed to calculate 24h percentage", e)
                 _totalPercentage24h.value = 0.0
             }

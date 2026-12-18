@@ -1,5 +1,7 @@
 package com.profpay.wallet.presentation.ui.navigation.graphs
 
+import androidx.compose.runtime.remember
+import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavController
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.compose.composable
@@ -47,7 +49,9 @@ fun NavGraphBuilder.walletSetupNavGraph(navController: NavController) {
         }
 
         composable<Route.SeedPhraseConfirmationFromWalletSystem> {
+            val origin = remember(it) { navController.getBackStackEntry<Route.CreateWalletFromWalletSystem>() }
             SeedPhraseConfirmationScreen(
+                viewModel = hiltViewModel(origin),
                 goToWalletAdded = {
                     navController.navigate(Route.WalletAddedFromWalletSystem)
                 },
@@ -56,7 +60,10 @@ fun NavGraphBuilder.walletSetupNavGraph(navController: NavController) {
         }
 
         composable<Route.WalletAddedFromWalletSystem> {
+            val origin = remember(it) { navController.getBackStackEntry<Route.CreateWalletFromWalletSystem>() }
             CreatedWalletAddingScreen(
+                onExpired = { navController.popBackStack<Route.CreateWalletFromWalletSystem>(inclusive = false) },
+                viewModel = hiltViewModel(origin),
                 goToHome = {
                     navController.navigate(Route.Wallet) {
                         popUpTo<Route.Wallet> { inclusive = false }
@@ -67,6 +74,7 @@ fun NavGraphBuilder.walletSetupNavGraph(navController: NavController) {
 
         composable<Route.RecoveringWalletAddingFromWalletSystem> {
             RecoveringWalletAddingScreen(
+                goToBack = { navController.navigateUp() },
                 goToHome = {
                     navController.navigate(Route.Wallet) {
                         popUpTo<Route.Wallet> { inclusive = false }

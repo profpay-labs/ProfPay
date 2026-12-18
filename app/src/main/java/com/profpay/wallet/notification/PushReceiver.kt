@@ -9,6 +9,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+import io.sentry.Sentry
 import kotlin.coroutines.CoroutineContext
 
 @AndroidEntryPoint
@@ -22,19 +23,32 @@ class PushReceiver : BroadcastReceiver(), CoroutineScope {
         get() = Dispatchers.IO + job
 
     override fun onReceive(context: Context, intent: Intent) {
-        val event = mapper.map(intent)
+        val event = runCatching { mapper.map(intent) }.getOrElse { error ->
+            Sentry.captureException(error)
+            null
+        }
 
-        // Если push - это наш кастомный EVENT, то обрабатываем его
-        if (event != null) {
-            launch {
-                handler.handle(context, event, intent)
+        if (event == null) {
+            if (intent.hasExtra("newTransactionMessage")) return
+            val title = intent.getStringExtra("title")
+            val message = intent.getStringExtra("message")
+            if (!title.isNullOrBlank() && !message.isNullOrBlank()) {
+                NotificationUtils.showNotification(context, title, message)
             }
             return
         }
 
-//        // Иначе показываем локальное уведомление
-//        val notificationTitle = intent.getStringExtra("title") ?: "Уведомление"
-//        val notificationText = intent.getStringExtra("message") ?: "Сообщение"
-//        showNotification(context, notificationTitle, notificationText)
+        // Pushy can invoke onReceive directly via reflection; there is no active
+        // Android broadcast (and no PendingResult) in that case.
+        val pendingResult = goAsync()
+        launch {
+            try {
+                handler.handle(context, event, intent)
+            } catch (error: Exception) {
+                Sentry.captureException(error)
+            } finally {
+                pendingResult?.finish()
+            }
+        }
     }
 }

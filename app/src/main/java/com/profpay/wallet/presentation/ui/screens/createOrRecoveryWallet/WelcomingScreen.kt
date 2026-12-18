@@ -1,377 +1,357 @@
 package com.profpay.wallet.presentation.ui.screens.createOrRecoveryWallet
 
-import android.annotation.SuppressLint
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedContentTransitionScope.SlideDirection
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.paint
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import androidx.core.content.edit
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
-import com.profpay.wallet.PrefKeys
 import com.profpay.wallet.R
-import com.profpay.wallet.presentation.ui.shared.sharedPref
-import com.profpay.wallet.presentation.ui.theme.BackgroundDark
-import com.profpay.wallet.presentation.ui.theme.BackgroundLight
+import com.profpay.wallet.presentation.ui.components.custom.PrismError
+import com.profpay.wallet.presentation.ui.connection.ConnectionCapsule
+import com.profpay.wallet.presentation.ui.feature.createOrRecoveryWallet.AgreementSections
+import com.profpay.wallet.presentation.ui.feature.createOrRecoveryWallet.agreementSections
+import com.profpay.wallet.presentation.ui.feature.splash.prismBackdrop
+import com.profpay.wallet.presentation.ui.feature.wallet.walletSots.sotBackground
+import com.profpay.wallet.presentation.ui.theme.isGraphite
 import com.profpay.wallet.presentation.viewmodel.welcoming.WelcomingViewModel
+import kotlinx.coroutines.launch
 
-@SuppressLint("SuspiciousIndentation")
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WelcomingScreen(
-    goToCreateOrRecovery: () -> Unit,
-    goToHome: () -> Unit,
     viewModel: WelcomingViewModel = hiltViewModel(),
+    goToCreateOrRecovery: () -> Unit,
 ) {
-    val sharedPref = sharedPref() //
+    var failed by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    var saving by remember { mutableStateOf(false) }
 
-    val text =
-        "СОГЛАШЕНИЕ ДЛЯ ПОЛЬЗОВАТЕЛЕЙ " +
-            "КРИПТОКОШЕЛЬКА \n\n" +
-            "Настоящее соглашение (далее - «Соглашение») " +
-            "регулирует условия использования криптокошелька " +
-            "(далее - «Кошелёк»), предоставляемого пользователям " +
-            "далее - «Пользователи»). \n\n" +
-            "ОБЩИЕ ПОЛОЖЕНИЯ\n\n" +
-            "1.1. Используя Кошелёк, Пользователь соглашается " +
-            "соблюдать условия данного Соглашения. \n" +
-            "1.2. Настоящее Соглашение может быть изменено " +
-            "Администрацией в любое время. Пользователь " +
-            "обязуется регулярно просматривать Соглашение на " +
-            "наличие изменений и правок. Использование Кошелька " +
-            "после обновления Соглашения рассматривается как " +
-            "согласие с новыми условиями. \n" +
-            "1.3. Пользователь подтверждает, что является " +
-            "дееспособным и его намерения заключить сделку не " +
-            "ограничены судебными решениями или предписаниями " +
-            "государственных органов. \n\n" +
-            "ОГРАНИЧЕНИЯ НА ИСПОЛЬЗОВАНИЕ \n\n" +
-            "2.1. Использование Кошелька запрещено следующим " +
-            "лицам: \n" +
-            "Гражданам или резидентам Соединенных Штатов " +
-            "Америки и их территорий, включая Американское " +
-            "Самоа, Гуам, Северные Марианские острова, Пуэрто-" +
-            "Рико и Виргинские острова США." +
-            "Лицам, находящимся под санкциями или гражданам и резидентам стран, находящихся под " +
-            "санкциями, включая Бурунди, " +
-            "Центральноафриканскую республику, Кубу, Крым, " +
-            "Иран, Ирак, Ливан, Ливию, Северную Корею, " +
-            "Сомали, Южный Судан, Дарфур (Судан), Сирию, " +
-            "Венесуэлу, Йемен, Конго, Зимбабве. " +
-            "Лицам, проживающим на оккупированных " +
-            "территориях Украины. \n" +
-            "2.2. Пользователь подтверждает, что он не является " +
-            "гражданином или резидентом указанных стран и " +
-            "территорий и не действует в их интересах. \n" +
-            " 2.3. Пользователь несет персональную ответственность " +
-            "за любые последствия использования VРN или иных " +
-            "средств для обхода указанных ограничений. \n\n" +
-            "ОТВЕТСТВЕННОСТЬ ПОЛЬЗОВАТЕЛЯ \n\n" +
-            "3.1. Пользователь несет ответственность за " +
-            "сохранность личных данных, приватных ключей, " +
-            "паролей и иных средств доступа к Кошельку. \n" +
-            "3.2. Пользователь обязуется использовать Кошелёк " +
-            "только для законных целей и подтверждает, что " +
-            "использует средства, полученные законным путём. \n" +
-            "3.3. Пользователь принимает на себя риски, связанные " +
-            "с транзакциями с цифровыми активами, и осознает " +
-            "возможность полной или частичной потери своих " +
-            "средств. \n\n" +
-            "ОТКАЗ ОТ ОТВЕТСТВЕННОСТИ\n\n" +
-            "4.1. Кошелёк предоставляется «как есть». " +
-            "Администрация не несет ответственности за убытки, " +
-            "возникшие в результате технических сбоев, " +
-            "вредоносного программного обеспечения, проблем с " +
-            "интернетом или иных обстоятельств, не зависящих от " +
-            "Администрации. \n" +
-            "4.2. Пользователь осознает риски, связанные с " +
-            "законодательными изменениями, которые могут " +
-            "привести к запрету или ограничению операций с " +
-            "цифровыми активами. \n\n" +
-            "КОНФИДЕНЦИАЛЬНОСТЬ И КУС/АМL \n\n" +
-            "5.1. Администрация обязуется обеспечить " +
-            "конфиденциальность данных Пользователей согласно " +
-            "действующему законодательству. \n" +
-            "5.2. Пользователь обязуется соблюдать требования " +
-            "международных стандартов АМL/КУС/СТА В случае " +
-            "необходимости Администрация может запросить " +
-            "дополнительную информацию для идентификации " +
-            "Пользователя. \n" +
-            "5.3. Система автоматической проверки AML включается по умолчанию " +
-            "Пользователь всегда может отключить эту функцию в настройках. \n\n" +
-            "ПРЕКРАЩЕНИЕ ДОСТУПА \n\n" +
-            "6.1. Администрация имеет право приостановить или " +
-            "прекратить доступ Пользователю в случае нарушения " +
-            "условий данного Соглашения или при незаконности " +
-            "использования Кошелька в юрисдикции Пользователя. \n\n" +
-            "РАЗРЕШЕНИЕ СПОРОВ \n\n" +
-            "7.1. Все споры должны решаться путем переговоров." +
-            "При невозможности урегулирования спор подлежит рассмотрению в суде по месту регистрации Администрации. \n\n" +
-            "ЗАКЛЮЧИТЕЛЬНЫЕ ПОЛОЖЕНИЯ \n\n" +
-            "8.1. Соглашение регулируется законодательством страны регистрации Администрации. \n" +
-            "8.2. Соглашение составлено на русском языке. При переводе на другие языки преимущественную силу имеет русская версия. " +
-            "Используя Кошелёк, Пользователь подтверждает, что о ознакомился с настоящим Соглашением, понимает и " +
-            "принимает его условия в полном объёме."
+    WelcomeContent(saving = saving) {
+        if (saving) return@WelcomeContent
+        saving = true
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {},
-                colors =
-                    TopAppBarDefaults.topAppBarColors(
-                        containerColor = Color.Transparent,
-                    ),
-                navigationIcon = {
-                    run {
-                    }
-                },
-            )
-        },
-    ) { padding ->
-        padding
-        Column(
-            modifier =
-                Modifier
-                    .fillMaxSize()
-                    .paint(
-                        painterResource(id = R.drawable.create_recovery_bg),
-                        contentScale = ContentScale.FillBounds,
-                    ),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Column(
-                modifier =
-                    Modifier
+        scope.launch {
+            if (viewModel.acceptAgreement()) {
+                goToCreateOrRecovery()
+            } else {
+                saving = false
+                failed = true
+            }
+        }
+    }
+    if (failed) {
+        PrismError(
+            title = "Согласие не сохранено",
+            message = "Вернитесь к соглашению и попробуйте ещё раз.",
+            actionLabel = "К соглашению",
+            actionIcon = R.drawable.pp_forward,
+            onAction = { failed = false },
+            onDismiss = { failed = false },
+        )
+    }
+}
+
+@Composable
+internal fun WelcomeContent(saving: Boolean, onContinue: () -> Unit) {
+    var reading by rememberSaveable { mutableStateOf(false) }
+    var checked by rememberSaveable { mutableStateOf(false) }
+    var expanded by rememberSaveable { mutableIntStateOf(-1) }
+    val sections = rememberLazyListState()
+    val welcome = rememberScrollState()
+
+    BackHandler(enabled = reading) { reading = false }
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .navigationBarsPadding(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        AnimatedContent(
+            targetState = reading,
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            transitionSpec = {
+                val direction = if (targetState) SlideDirection.Left else SlideDirection.Right
+                slideIntoContainer(direction, tween(320)) togetherWith slideOutOfContainer(direction, tween(320))
+            },
+            label = "WelcomeAgreement",
+        ) { showAgreement ->
+            if (showAgreement) {
+                AgreementSections(
+                    listState = sections,
+                    expanded = expanded,
+                    onExpand = { expanded = if (expanded == it) -1 else it },
+                    onBack = { reading = false },
+                )
+            } else {
+                WelcomeIntro(welcome, onRead = { reading = true })
+            }
+        }
+
+        AgreementActions(
+            checked = checked,
+            saving = saving,
+            onCheck = { checked = it },
+            onContinue = onContinue,
+        )
+    }
+}
+
+@Composable
+private fun WelcomeIntro(scroll: ScrollState, onRead: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val dark = colors.isGraphite
+
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val statusBar = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+        val compact = maxHeight < 490.dp
+        val largeText = LocalDensity.current.fontScale > 1.3f
+        val heroHeight = if (compact) {
+            maxHeight * 0.32f
+        } else {
+            minOf(maxWidth * 0.94f, maxHeight * 0.53f, maxHeight - 286.dp, 410.dp)
+        }
+
+        val artHeight = (heroHeight - statusBar).coerceAtLeast(0.dp)
+        val artInset = maxWidth * 0.06f
+        val sheetHeight = maxHeight - heroHeight
+        val titleGap = if (compact) 16.dp else (sheetHeight * 0.125f).coerceIn(24.dp, 52.dp)
+        val linkGap = if (compact) 16.dp else (sheetHeight * 0.115f).coerceIn(20.dp, 44.dp)
+
+        Box(Modifier.fillMaxWidth().height(heroHeight + 32.dp).prismBackdrop(dark))
+
+        Column(Modifier.fillMaxSize().statusBarsPadding().verticalScroll(scroll)) {
+            Box(Modifier.fillMaxWidth()) {
+                Image(
+                    painterResource(if (dark) R.drawable.welcome_prism_mint else R.drawable.welcome_prism_blue),
+                    contentDescription = null,
+                    modifier = Modifier
                         .fillMaxWidth()
-                        .fillMaxHeight(0.35f),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.Start,
+                        .height(artHeight)
+                        .padding(horizontal = artInset, vertical = 5.dp),
+                )
+                ConnectionCapsule(Modifier.align(Alignment.TopEnd).padding(end = 16.dp), compact = true)
+            }
+
+            Surface(
+                modifier = Modifier.fillMaxWidth().heightIn(min = sheetHeight),
+                color = colors.background,
+                shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
             ) {
+                Column(
+                    Modifier.padding(start = 20.dp, end = 20.dp, top = titleGap, bottom = 16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    BasicText(
+                        text = buildAnnotatedString {
+                            append("Добро пожаловать\nв ")
+                            withStyle(SpanStyle(color = colors.primary)) { append("ProfPay") }
+                        },
+                        style = MaterialTheme.typography.displayMedium.copy(
+                            fontWeight = FontWeight(650),
+                            letterSpacing = (-0.034).em,
+                            lineHeight = 1.12.em,
+                            textAlign = TextAlign.Center,
+                            color = colors.onBackground,
+                        ),
+                        autoSize = TextAutoSize.StepBased(minFontSize = 16.sp, maxFontSize = 34.sp),
+                        maxLines = 2,
+                    )
+
+                    if (!compact || !largeText) {
+                        Text(
+                            text = if (compact) {
+                                "Прочитайте условия перед настройкой кошелька."
+                            } else {
+                                "Прочитайте и примите условия, чтобы перейти к настройке кошелька."
+                            },
+                            modifier = Modifier.widthIn(max = 332.dp).padding(top = 13.dp),
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Normal,
+                            lineHeight = 22.sp,
+                            textAlign = TextAlign.Center,
+                            color = colors.onSurfaceVariant,
+                        )
+                    }
+
+                    AgreementLink(onRead, Modifier.padding(top = linkGap))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AgreementLink(onRead: () -> Unit, modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+
+    Surface(
+        modifier = modifier.widthIn(max = 480.dp).fillMaxWidth(),
+        onClick = onRead,
+        color = colors.surface,
+        shape = RoundedCornerShape(21.dp),
+    ) {
+        Row(
+            Modifier.padding(horizontal = 14.dp, vertical = 18.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (LocalDensity.current.fontScale <= 1.3f) {
+                Box(
+                    Modifier.size(49.dp, 44.dp).sotBackground(colors.primaryContainer),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(painterResource(R.drawable.pp_settings_file), null, Modifier.size(24.dp), tint = colors.primary)
+                }
+            }
+
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                BasicText(
+                    "Пользовательское соглашение",
+                    style = MaterialTheme.typography.bodyLarge.copy(
+                        color = colors.onSurface,
+                        letterSpacing = (-0.35).sp,
+                    ),
+                    autoSize = TextAutoSize.StepBased(minFontSize = 12.sp, maxFontSize = 15.sp),
+                    maxLines = 2,
+                )
                 Text(
-                    text = "Добро пожаловать \n в ProfPay",
-                    modifier =
-                        Modifier
-                            .padding(start = 16.dp)
-                            .padding(vertical = 0.dp),
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = BackgroundLight,
+                    "${agreementSections.size} разделов",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.onSurfaceVariant,
                 )
             }
 
-            Column(
-                modifier =
-                    Modifier
-                        .fillMaxSize(),
-                verticalArrangement = Arrangement.Bottom,
-            ) {
-                Column(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .fillMaxHeight(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    var isChecked by remember { mutableStateOf(false) }
-                    AnimatedFadingTextList(splitTextIntoBlocks(text, 1)) {
-                        Column(
-                            modifier =
-                                Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 0.dp),
-                        ) {
-                            // Текст с галочкой
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier =
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .clickable(
-                                            indication = null,
-                                            interactionSource = remember { MutableInteractionSource() },
-                                        ) { isChecked = !isChecked }
-                                        .padding(top = 24.dp),
-                            ) {
-                                Checkbox(
-                                    checked = isChecked,
-                                    onCheckedChange = { isChecked = it },
-                                )
-                                Text(
-                                    text = "Я принимаю условия соглашения",
-                                    color = BackgroundDark,
-                                    modifier = Modifier.padding(start = 8.dp),
-                                )
-                            }
-                        }
-                        Row(
-                            modifier =
-                                Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = 32.dp, bottom = 32.dp),
-                            horizontalArrangement = Arrangement.End,
-                        ) {
-                            Button(
-                                onClick = {
-                                    sharedPref.edit(commit = true) {
-                                        putBoolean(PrefKeys.ACCEPTED_RULES, true)
-                                    }
-
-                                    goToCreateOrRecovery()
-                                },
-                                enabled = isChecked,
-                                colors =
-                                    ButtonDefaults.buttonColors(
-                                        containerColor = Color.White,
-                                        contentColor = BackgroundDark,
-                                        disabledContainerColor = Color.LightGray,
-                                        disabledContentColor = BackgroundDark.copy(alpha = 0.5f),
-                                    ),
-                                shape = RoundedCornerShape(10.dp),
-                                elevation =
-                                    ButtonDefaults.buttonElevation(
-                                        defaultElevation = 7.dp,
-                                    ),
-                                modifier =
-                                    Modifier
-                                        .padding(horizontal = 8.dp)
-                                        .fillMaxWidth(0.5f)
-                                        .height(IntrinsicSize.Min),
-                            ) {
-                                Text(text = "Продолжить", style = MaterialTheme.typography.bodyLarge)
-                            }
-                        }
-                    }
-                }
-            }
+            Icon(painterResource(R.drawable.pp_right), null, Modifier.size(19.dp), tint = colors.onSurfaceVariant)
         }
     }
 }
 
 @Composable
-fun AnimatedFadingTextList(
-    textBlocks: List<String>,
-    itemContent: @Composable () -> Unit = {},
+private fun AgreementActions(
+    checked: Boolean,
+    saving: Boolean,
+    onCheck: (Boolean) -> Unit,
+    onContinue: () -> Unit,
 ) {
-    val listState = rememberLazyListState()
-    val density = LocalDensity.current
+    val colors = MaterialTheme.colorScheme
+    val active = checked && !saving
+    val disabled = if (colors.isGraphite) colors.surfaceContainerHigh else colors.outlineVariant
+    val start = if (colors.isGraphite) Color(0xFF90F5D2) else Color(0xFF376FFF)
+    val end = if (colors.isGraphite) Color(0xFF67DBB6) else Color(0xFF194BD8)
 
-    LazyColumn(
-        state = listState,
-        modifier =
-            Modifier
-                .fillMaxSize()
-                .padding(horizontal = 16.dp),
+    val left by animateColorAsState(if (active) start else disabled, label = "AcceptStart")
+    val right by animateColorAsState(if (active) end else disabled, label = "AcceptEnd")
+
+    Column(
+        modifier = Modifier.widthIn(max = 520.dp).fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        itemsIndexed(textBlocks) { index, block ->
-            val itemInfo by remember {
-                derivedStateOf {
-                    listState.layoutInfo.visibleItemsInfo.find { it.index == index }
-                }
-            }
-
-            // Затухание начинается, когда элемент начинает уезжать вверх
-            val fadeDistancePx = with(density) { 10.dp.toPx() }
-
-            val alpha =
-                remember {
-                    mutableFloatStateOf(1f)
-                }
-
-            LaunchedEffect(itemInfo?.offset) {
-                alpha.floatValue = calculateAlpha(itemInfo?.offset?.toFloat(), fadeDistancePx)
-            }
-
-            val animatedAlpha by animateFloatAsState(
-                targetValue = alpha.floatValue,
-                animationSpec = tween(durationMillis = 400),
-                label = "fadeAlpha",
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .toggleable(checked, enabled = !saving, role = Role.Checkbox, onValueChange = onCheck)
+                .heightIn(min = 48.dp)
+                .padding(vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+        ) {
+            Checkbox(
+                checked = checked,
+                enabled = !saving,
+                onCheckedChange = null,
+                colors = CheckboxDefaults.colors(uncheckedColor = colors.outline),
             )
 
             Text(
-                text = block,
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .graphicsLayer { this.alpha = animatedAlpha }
-                        .padding(vertical = 0.dp),
-                //                style = MaterialTheme.typography.titleMedium,
+                text = "Я принимаю условия соглашения",
                 style = MaterialTheme.typography.bodyLarge,
-                color = BackgroundDark,
+                fontWeight = FontWeight.Medium,
+                fontSize = 15.sp,
+                color = colors.onBackground,
             )
         }
-        item {
-            itemContent()
+
+        val shape = RoundedCornerShape(18.dp)
+        Button(
+            enabled = active,
+            onClick = onContinue,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 56.dp)
+                .background(Brush.horizontalGradient(listOf(left, right)), shape),
+            shape = shape,
+            colors = ButtonDefaults.buttonColors(
+                containerColor = Color.Transparent,
+                disabledContainerColor = Color.Transparent,
+                disabledContentColor = colors.onSurfaceVariant,
+            ),
+        ) {
+            Text("Продолжить", style = MaterialTheme.typography.bodyLarge, fontSize = 17.sp)
+            Icon(painterResource(R.drawable.pp_forward), null, Modifier.padding(start = 10.dp).size(20.dp))
         }
     }
-}
-
-private fun calculateAlpha(
-    offset: Float?,
-    fadeDistancePx: Float,
-): Float {
-    if (offset == null) return 1f
-
-    return when {
-        offset >= 0 -> 1f
-        offset <= -fadeDistancePx -> 0f
-        else -> 1f + (offset / fadeDistancePx)
-    }.coerceIn(0f, 1f)
-}
-
-fun splitTextIntoBlocks(
-    text: String,
-    linesPerBlock: Int,
-): List<String> {
-    val words = text.split(" ")
-    val blocks = mutableListOf<String>()
-    var current = StringBuilder()
-
-    for (word in words) {
-        current.append(word).append(" ")
-        if (current.length >= 60 * linesPerBlock) { // эвристика для строк
-            blocks.add(current.toString().trim())
-            current = StringBuilder()
-        }
-    }
-    if (current.isNotBlank()) {
-        blocks.add(current.toString().trim())
-    }
-    return blocks
 }

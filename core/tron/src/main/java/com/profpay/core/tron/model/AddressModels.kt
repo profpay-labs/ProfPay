@@ -75,5 +75,6 @@ data class EnergyEstimate(
 data class SignedTransactionData(
     val txid: String,
     val signedTxn: ByteString?,
+    val expiresAtMillis: Long,
 )
 

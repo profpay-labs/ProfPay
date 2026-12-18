@@ -1,163 +1,191 @@
 package com.profpay.wallet.presentation.ui.components.custom
 
-import androidx.compose.animation.AnimatedVisibility
+import StackedSnackbarHost
+import StackedSnakbarHostState
+import android.content.ClipData
+import androidx.annotation.DrawableRes
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Snackbar
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.Clipboard
+import androidx.compose.ui.platform.LocalAccessibilityManager
+import androidx.compose.ui.platform.toClipEntry
 import androidx.compose.ui.unit.dp
+import com.profpay.wallet.R
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.launch
+import rememberStackedSnackbarHostState
 
-/**
- * Тип Snackbar уведомления
- */
-enum class SnackbarType {
-    ERROR,
-    SUCCESS,
-    WARNING,
-    INFO
-}
-
-/**
- * Данные для отображения Snackbar
- */
-data class SnackbarData(
+internal class WalletError(
+    val title: String,
     val message: String,
-    val type: SnackbarType = SnackbarType.ERROR,
-    val actionLabel: String? = null,
-    val durationMillis: Long = 4000L,
+    val critical: Boolean,
+    @param:DrawableRes val icon: Int,
+    val action: SignalAction? = null,
+    val transient: Boolean = false,
 )
 
-/**
- * Кастомный Snackbar с иконкой и стилизацией по типу
- */
-@Composable
-fun AppSnackbarHost(
-    snackbarData: SnackbarData?,
-    onDismiss: () -> Unit,
-    onAction: (() -> Unit)? = null,
-    modifier: Modifier = Modifier,
+class WalletMessages internal constructor(
+    internal val notices: StackedSnakbarHostState,
+    internal val successes: SuccessCapsules,
+    private val scope: CoroutineScope,
 ) {
-    var isVisible by remember { mutableStateOf(false) }
+    private val errors = mutableStateListOf<WalletError>()
+    private var copyNotice: Job? = null
 
-    LaunchedEffect(snackbarData) {
-        if (snackbarData != null) {
-            isVisible = true
-            delay(snackbarData.durationMillis.milliseconds)
-            isVisible = false
-            delay(300.milliseconds) // Ждём окончания анимации
-            onDismiss()
+    // Результат остаётся на экране после закрытия шторки, но не переживает уход с экрана.
+    internal fun success(text: String, onOpen: (() -> Unit)? = null) {
+        scope.launch { successes.state.showSuccess(text, onOpen) }
+    }
+
+    internal suspend fun copy(clipboard: Clipboard, clip: ClipData, confirmation: String) {
+        try {
+            clipboard.setClipEntry(clip.toClipEntry())
+            // Не накапливаем одинаковые подсказки за действием «Открыть» для PDF.
+            copyNotice?.cancel()
+            copyNotice = scope.launch { successes.state.showSuccess(confirmation) }
+        } catch (_: SecurityException) {
+            signal("Не удалось скопировать", "Нет доступа к буферу обмена.", transient = true)
         }
     }
 
-    Box(
-        modifier = modifier.fillMaxSize(),
-        contentAlignment = Alignment.BottomCenter,
+    // Новая подсказка не должна закрывать критическую ошибку.
+    internal val current get() = errors.lastOrNull { it.critical } ?: errors.lastOrNull()
+
+    internal fun critical(title: String, message: String) {
+        push(WalletError(title, message, critical = true, icon = R.drawable.pp_error_mark))
+    }
+
+    internal fun signal(
+        title: String,
+        message: String,
+        @DrawableRes icon: Int = R.drawable.pp_error_hex,
+        action: SignalAction? = null,
+        transient: Boolean = false,
     ) {
-        AnimatedVisibility(
-            visible = isVisible && snackbarData != null,
-            enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
-            exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
-        ) {
-            snackbarData?.let { data ->
-                StyledSnackbar(
-                    data = data,
-                    onAction = {
-                        onAction?.invoke()
-                        isVisible = false
-                    },
-                    modifier = Modifier.padding(16.dp),
-                )
-            }
-        }
+        push(WalletError(title, message, critical = false, icon, action, transient))
     }
+
+    private fun push(error: WalletError) {
+        errors.removeAll { it.title == error.title && it.message == error.message && it.critical == error.critical }
+        errors.add(error)
+    }
+
+    internal fun dismiss(error: WalletError): Boolean = errors.remove(error)
 }
 
 @Composable
-private fun StyledSnackbar(
-    data: SnackbarData,
-    onAction: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val (containerColor, contentColor, icon) = when (data.type) {
-        SnackbarType.ERROR -> Triple(
-            Color(0xFFD32F2F),
-            Color.White,
-            Icons.Filled.Warning
-        )
-        SnackbarType.SUCCESS -> Triple(
-            Color(0xFF388E3C),
-            Color.White,
-            Icons.Filled.Warning // Можно заменить на CheckCircle
-        )
-        SnackbarType.WARNING -> Triple(
-            Color(0xFFF57C00),
-            Color.White,
-            Icons.Filled.Warning
-        )
-        SnackbarType.INFO -> Triple(
-            MaterialTheme.colorScheme.inverseSurface,
-            MaterialTheme.colorScheme.inverseOnSurface,
-            Icons.Filled.Warning // Можно заменить на Info
-        )
+internal fun rememberWalletMessages(): WalletMessages {
+    val notices = rememberStackedSnackbarHostState()
+    val successes = LocalSuccessHost.current ?: remember { SuccessCapsules() }
+    val scope = rememberCoroutineScope()
+    return remember(notices, successes, scope) { WalletMessages(notices, successes, scope) }
+}
+
+@Composable
+internal fun WithWalletMessages(content: @Composable (WalletMessages) -> Unit) {
+    val messages = rememberWalletMessages()
+    Box(Modifier.fillMaxSize()) {
+        content(messages)
+        WalletMessageHost(messages, Modifier.align(Alignment.BottomCenter))
+    }
+}
+
+internal fun AnimatedContentTransitionScope<*>.signalTransition(): ContentTransform =
+    (slideInVertically(tween(240)) { it / 3 } + fadeIn(tween(190)))
+        .togetherWith(slideOutVertically(tween(160)) { it / 4 } + fadeOut(tween(150)))
+        .using(null)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun WalletMessageHost(messages: WalletMessages, modifier: Modifier = Modifier) {
+    val current = messages.current
+    val position = modifier.walletNavigationPadding().imePadding().padding(bottom = 16.dp)
+
+    if (LocalSuccessHost.current == null) {
+        Box(Modifier.fillMaxSize()) {
+            SuccessCapsuleHost(messages.successes, Modifier.align(Alignment.TopCenter))
+        }
     }
 
-    Snackbar(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        containerColor = containerColor,
-        contentColor = contentColor,
-        action = data.actionLabel?.let {
-            {
-                TextButton(onClick = onAction) {
-                    Text(
-                        text = it,
-                        color = contentColor,
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
-            }
-        },
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                modifier = Modifier.size(24.dp),
-                tint = contentColor,
+    if (current == null) {
+        StackedSnackbarHost(hostState = messages.notices, modifier = position.padding(horizontal = 8.dp))
+    }
+
+    if (current != null && current.critical) {
+        key(current) {
+            PrismError(
+                title = current.title,
+                message = current.message,
+                actionLabel = "Понятно",
+                onAction = { messages.dismiss(current) },
+                onDismiss = { messages.dismiss(current) },
             )
-            Spacer(modifier = Modifier.width(12.dp))
-            Text(
-                text = data.message,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Medium,
+        }
+        return
+    }
+
+    AnimatedContent(
+        targetState = current,
+        modifier = position.padding(horizontal = 16.dp).widthIn(max = 500.dp),
+        contentAlignment = Alignment.BottomCenter,
+        transitionSpec = { signalTransition() },
+        label = "Сообщение об ошибке",
+    ) { error ->
+        if (error == null) return@AnimatedContent
+
+        val swipe = rememberSwipeToDismissBoxState()
+        LaunchedEffect(swipe.currentValue) {
+            if (swipe.currentValue != SwipeToDismissBoxValue.Settled) messages.dismiss(error)
+        }
+
+        if (error.transient) {
+            val accessibility = LocalAccessibilityManager.current
+            LaunchedEffect(error) {
+                val duration = accessibility?.calculateRecommendedTimeoutMillis(
+                    4_000L, containsIcons = true, containsText = true, containsControls = true,
+                ) ?: 4_000L
+                delay(duration)
+                messages.dismiss(error)
+            }
+        }
+
+        SwipeToDismissBox(state = swipe, backgroundContent = {}) {
+            ErrorSignal(
+                title = error.title,
+                message = error.message,
+                icon = error.icon,
+                onDismiss = { messages.dismiss(error) },
+                action = error.action?.let { action ->
+                    SignalAction(action.label, onClick = {
+                        if (messages.current === error && messages.dismiss(error)) action.onClick()
+                    }, retry = action.retry)
+                },
             )
         }
     }

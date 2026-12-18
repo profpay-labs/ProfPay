@@ -4,9 +4,9 @@ import com.profpay.core.database.dao.ProfileDao
 import com.profpay.data.user.mapper.ProfileMapper.toEntity
 import com.profpay.domain.user.model.local.UserProfile
 import com.profpay.domain.user.repository.local.ProfileLocalRepository
-import kotlinx.coroutines.flow.Flow
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.flow.Flow
 
 @Singleton
 class ProfileRepositoryImpl @Inject constructor(
@@ -21,12 +21,14 @@ class ProfileRepositoryImpl @Inject constructor(
 
     override suspend fun getAppId(): String = profileDao.getProfileAppId()
 
+    override suspend fun savedAppId(): String? = profileDao.getSavedAppId()
+
     // ══════════════════════════════════════════════════════════════════════
     // CRUD операции
     // ══════════════════════════════════════════════════════════════════════
 
     override suspend fun create(profile: UserProfile) {
-        profileDao.insertNewProfile(profile.toEntity())
+        profileDao.bindVerifiedProfile(profile.toEntity())
     }
 
     override suspend fun exists(): Boolean = profileDao.isProfileExists()

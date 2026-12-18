@@ -12,55 +12,74 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 
-val ColorScheme.white: Color
-    @Composable
-    get() = Color.White
+private val graphite = Color(0xFF111417)
 
-val ColorScheme.transparent: Color
-    @Composable
-    get() = Color.Transparent
+val ColorScheme.isGraphite get() = background == graphite
+val ColorScheme.greenColor get() = if (isGraphite) Color(0xFF74E6BD) else Color(0xFF007957)
+val ColorScheme.redColor get() = error
+val ColorScheme.transparent get() = Color.Transparent
 
-val ColorScheme.redColor: Color
-    @Composable
-    get() = RedColor
+private val DarkColorPalette = darkColorScheme(
+    primary = Color(0xFF8BF0CB),
+    onPrimary = Color(0xFF08352D),
+    primaryContainer = Color(0xFF183B31),
+    onPrimaryContainer = Color(0xFF91F1CE),
+    secondary = Color(0xFF8BF0CB),
+    secondaryContainer = Color(0xFF282D33),
+    onSecondaryContainer = Color(0xFFBCC5D0),
+    background = graphite,
+    onBackground = Color(0xFFF6F7F8),
+    surface = Color(0xFF1E2227),
+    onSurface = Color(0xFFF6F7F8),
+    surfaceContainerLowest = Color(0xFF15191D),
+    surfaceContainerLow = Color(0xFF1E2227),
+    surfaceContainer = Color(0xFF282D33),
+    surfaceContainerHigh = Color(0xFF282D33),
+    surfaceContainerHighest = Color(0xFF282D33),
+    surfaceBright = Color(0xFF3B434C),
+    surfaceVariant = Color(0xFF282D33),
+    onSurfaceVariant = Color(0xFFA8B2BE),
+    outline = Color(0xFF8894A1),
+    outlineVariant = Color(0xFF2D343B),
+    error = Color(0xFFFF9999),
+    surfaceTint = Color.Transparent,
+)
 
-val ColorScheme.greenColor: Color
-    @Composable
-    get() = GreenColor
+private val LightColorPalette = lightColorScheme(
+    primary = Color(0xFF2258D7),
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFFE4EDFF),
+    onPrimaryContainer = Color(0xFF1749C5),
+    secondary = Color(0xFF2258D7),
+    secondaryContainer = Color(0xFFEAF0FF),
+    onSecondaryContainer = Color(0xFF53627D),
+    background = Color(0xFFF3F5FA),
+    onBackground = Color(0xFF101C35),
+    surface = Color.White,
+    onSurface = Color(0xFF101C35),
+    surfaceContainerLowest = Color.White,
+    surfaceContainerLow = Color.White,
+    surfaceContainer = Color(0xFFE9EFFA),
+    surfaceContainerHigh = Color(0xFFF3F5FA),
+    surfaceContainerHighest = Color.White,
+    surfaceBright = Color(0xFFDCE5F5),
+    surfaceVariant = Color(0xFFEEF2F9),
+    onSurfaceVariant = Color(0xFF596985),
+    outline = Color(0xFF73809A),
+    outlineVariant = Color(0xFFE1E7F1),
+    error = Color(0xFFB32C40),
+    surfaceTint = Color.Transparent,
+)
 
-val ColorScheme.backgroundContainerButtonLight: Color
-    @Composable
-    get() = BackgroundContainerButtonLight
-
-val ColorScheme.backgroundLight: Color
-    @Composable
-    get() = BackgroundLight
-
-private val DarkColorPalette =
-    darkColorScheme(
-        primary = BackgroundDark,
-        secondary = BackgroundLight,
-        onPrimary = BackgroundLight,
-        surface = BackgroundDark,
-        onSurface = BackgroundLight,
-        surfaceVariant = BackgroundDark,
-        surfaceContainer = BackgroundContainerButtonDark,
-        onSecondaryContainer = PubAddressDark,
-        surfaceBright = BackgroundContainerButtonDark,
+@Composable
+internal fun WalletTheme(isDarkTheme: Boolean, content: @Composable () -> Unit) {
+    MaterialTheme(
+        colorScheme = if (isDarkTheme) DarkColorPalette else LightColorPalette,
+        typography = WalletTypography,
+        shapes = Shapes,
+        content = content,
     )
-
-private val LightColorPalette =
-    lightColorScheme(
-        primary = BackgroundLight,
-        secondary = BackgroundDark,
-        onPrimary = BackgroundDark,
-        surface = BackgroundLight,
-        onSurface = BackgroundDark,
-        surfaceVariant = BackgroundLight,
-        surfaceContainer = BackgroundContainerButtonLight,
-        onSecondaryContainer = PubAddressLight,
-        surfaceBright = BackgroundIcon,
-    )
+}
 
 @Composable
 fun WalletNavigationBottomBarTheme(
@@ -68,28 +87,21 @@ fun WalletNavigationBottomBarTheme(
     isDarkTheme: Boolean,
     content: @Composable () -> Unit,
 ) {
-    DisposableEffect(isDarkTheme) {
-        activity.enableEdgeToEdge(
-            statusBarStyle =
-                if (isDarkTheme) {
-                    SystemBarStyle.dark(Color.Transparent.toArgb())
-                } else {
-                    SystemBarStyle.light(Color.Transparent.toArgb(), Color.Transparent.toArgb())
-                },
-            navigationBarStyle =
-                if (isDarkTheme) {
-                    SystemBarStyle.dark(BackgroundDark.toArgb())
-                } else {
-                    SystemBarStyle.light(BackgroundLight.toArgb(), BackgroundLight.toArgb())
-                },
-        )
+    DisposableEffect(activity, isDarkTheme) {
+        activity.applyWalletBars(isDarkTheme)
         onDispose { }
     }
 
-    MaterialTheme(
-        colorScheme = if (isDarkTheme) DarkColorPalette else LightColorPalette,
-        typography = rememberTypography("Manrope"),
-        shapes = Shapes,
-        content = content,
+    WalletTheme(isDarkTheme, content)
+}
+
+internal fun ComponentActivity.applyWalletBars(isDarkTheme: Boolean, immersive: Boolean = false) {
+    enableEdgeToEdge(
+        statusBarStyle = SystemBarStyle.dark(Color.Transparent.toArgb()),
+        navigationBarStyle = when {
+            immersive -> SystemBarStyle.dark(Color.Transparent.toArgb())
+            isDarkTheme -> SystemBarStyle.dark(graphite.toArgb())
+            else -> SystemBarStyle.light(Color.White.toArgb(), Color.White.toArgb())
+        },
     )
 }

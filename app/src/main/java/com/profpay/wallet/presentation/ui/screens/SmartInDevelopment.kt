@@ -2,29 +2,22 @@ package com.profpay.wallet.presentation.ui.screens
 
 import android.os.Build
 import androidx.annotation.RequiresApi
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.res.vectorResource
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.profpay.wallet.R
+import com.profpay.wallet.presentation.ui.components.custom.CustomBottomCard
+import com.profpay.wallet.presentation.ui.components.custom.CustomScaffoldWallet
+import com.profpay.wallet.presentation.ui.components.custom.CustomTopAppBar
 
 @RequiresApi(Build.VERSION_CODES.S)
 @OptIn(ExperimentalMaterial3Api::class)
@@ -38,51 +31,16 @@ fun FAQScreen(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SmartInDevelopment() {
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = "Smart",
-                        fontSize = 28.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        style = TextStyle(color = MaterialTheme.colorScheme.onPrimary),
-                    )
-                },
-                colors =
-                    TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                    ),
-                navigationIcon = {},
-                actions = {
-                    run {
-                        IconButton(onClick = { /*goToBack()*/ }) {
-                            Icon(
-                                modifier = Modifier.size(35.dp),
-                                imageVector = ImageVector.vectorResource(id = R.drawable.icon_help_quation),
-                                contentDescription = "",
-                                tint = MaterialTheme.colorScheme.onPrimary,
-                            )
-                        }
-                    }
-                },
-            )
-        },
-    ) { padding ->
-        padding
-        Column(
-            modifier =
-                Modifier
-                    .background(MaterialTheme.colorScheme.primary)
-                    .fillMaxSize(),
+    CustomScaffoldWallet { bottomPadding ->
+        CustomTopAppBar("Смарт-контракты")
+
+        CustomBottomCard(
+            bottomPadding = bottomPadding,
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text(
-                text = "Страница в разработке...",
-                fontSize = 20.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
+            Icon(painterResource(R.drawable.pp_smart), null, Modifier.size(56.dp), tint = MaterialTheme.colorScheme.primary)
+            Text("Раздел в разработке", Modifier.padding(top = 16.dp), style = MaterialTheme.typography.titleMedium)
         }
     }
 }

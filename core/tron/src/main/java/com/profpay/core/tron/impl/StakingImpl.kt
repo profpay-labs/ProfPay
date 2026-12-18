@@ -4,12 +4,12 @@ package com.profpay.core.tron.impl
 import android.util.Log
 import com.profpay.core.tron.api.TronStakingApi
 import com.profpay.core.tron.network.TronNodeManager
+import javax.inject.Inject
+import javax.inject.Singleton
 import org.tron.trident.core.ApiWrapper
 import org.tron.trident.core.exceptions.IllegalException
 import org.tron.trident.proto.Chain
 import org.tron.trident.proto.Response
-import javax.inject.Inject
-import javax.inject.Singleton
 
 @Singleton
 class StakingImpl @Inject constructor() : TronStakingApi {
@@ -20,7 +20,7 @@ class StakingImpl @Inject constructor() : TronStakingApi {
         privateKey: String,
     ): String? {
         return TronNodeManager.executeWithFailover { node ->
-            val wrapper = ApiWrapper(node.grpc, node.solidityGrpc, privateKey)
+            val wrapper = node.client(privateKey)
 
             try {
                 val txnExt: Response.TransactionExtention = wrapper.freezeBalanceV2(
@@ -47,7 +47,7 @@ class StakingImpl @Inject constructor() : TronStakingApi {
         privateKey: String,
     ): String? {
         return TronNodeManager.executeWithFailover { node ->
-            val wrapper = ApiWrapper(node.grpc, node.solidityGrpc, privateKey)
+            val wrapper = node.client(privateKey)
 
             try {
                 val txnExt: Response.TransactionExtention = wrapper.unfreezeBalanceV2(
@@ -73,7 +73,7 @@ class StakingImpl @Inject constructor() : TronStakingApi {
         privateKey: String,
     ): String? {
         return TronNodeManager.executeWithFailover { node ->
-            val wrapper = ApiWrapper(node.grpc, node.solidityGrpc, privateKey)
+            val wrapper = node.client(privateKey)
 
             try {
                 val txnExt: Response.TransactionExtention = wrapper.withdrawExpireUnfreeze(ownerAddress)

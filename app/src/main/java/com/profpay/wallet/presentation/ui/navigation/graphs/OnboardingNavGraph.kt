@@ -1,6 +1,8 @@
 package com.profpay.wallet.presentation.ui.navigation.graphs
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.remember
+import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavController
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.compose.composable
@@ -13,7 +15,7 @@ import com.profpay.wallet.presentation.ui.screens.createOrRecoveryWallet.Recover
 import com.profpay.wallet.presentation.ui.screens.createOrRecoveryWallet.RecoveringWalletAddingScreen
 import com.profpay.wallet.presentation.ui.screens.createOrRecoveryWallet.SeedPhraseConfirmationScreen
 
-fun NavGraphBuilder.onboardingNavGraph(navController: NavController) {
+fun NavGraphBuilder.onboardingNavGraph(navController: NavController, onWalletAdded: () -> Unit) {
     navigation<Route.OnboardingGraph>(
         startDestination = Route.OnboardingChoice,
     ) {
@@ -49,7 +51,9 @@ fun NavGraphBuilder.onboardingNavGraph(navController: NavController) {
         }
 
         composable<Route.SeedPhraseConfirmation> {
+            val origin = remember(it) { navController.getBackStackEntry<Route.CreateWallet>() }
             SeedPhraseConfirmationScreen(
+                viewModel = hiltViewModel(origin),
                 goToWalletAdded = {
                     navController.navigate(Route.WalletCreated)
                 },
@@ -58,8 +62,12 @@ fun NavGraphBuilder.onboardingNavGraph(navController: NavController) {
         }
 
         composable<Route.WalletCreated> {
+            val origin = remember(it) { navController.getBackStackEntry<Route.CreateWallet>() }
             CreatedWalletAddingScreen(
+                onExpired = { navController.popBackStack<Route.CreateWallet>(inclusive = false) },
+                viewModel = hiltViewModel(origin),
                 goToHome = {
+                    onWalletAdded()
                     navController.navigate(Route.MainGraph) {
                         popUpTo<Route.OnboardingGraph> { inclusive = true }
                     }
@@ -69,7 +77,9 @@ fun NavGraphBuilder.onboardingNavGraph(navController: NavController) {
 
         composable<Route.WalletRecoveryProgress> {
             RecoveringWalletAddingScreen(
+                goToBack = { navController.navigateUp() },
                 goToHome = {
+                    onWalletAdded()
                     navController.navigate(Route.MainGraph) {
                         popUpTo<Route.OnboardingGraph> { inclusive = true }
                     }

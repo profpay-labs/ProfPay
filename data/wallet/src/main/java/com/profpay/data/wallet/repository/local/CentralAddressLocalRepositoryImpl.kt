@@ -1,50 +1,117 @@
 package com.profpay.data.wallet.repository.local
 
+import android.util.Log
 import com.profpay.core.database.dao.wallet.CentralAddressDao
+import com.profpay.core.database.entities.wallet.CentralAddressEntity
 import com.profpay.data.wallet.mapper.CentralAddressMapper.toEntity
 import com.profpay.data.wallet.mapper.CentralAddressMapper.toLocal
+import com.profpay.domain.security.PrivateKeyProvider
 import com.profpay.domain.wallet.model.local.CentralAddressLocal
+import com.profpay.domain.wallet.repository.local.AddressLocalRepository
 import com.profpay.domain.wallet.repository.local.CentralAddressLocalRepository
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.map
 import java.math.BigInteger
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 @Singleton
 class CentralAddressLocalRepositoryImpl @Inject constructor(
-    private val centralAddressDao: CentralAddressDao,
+    private val dao: CentralAddressDao,
+    private val keys: ReserveKeyStorage,
+    private val addresses: AddressLocalRepository,
+    private val privateKeys: PrivateKeyProvider,
 ) : CentralAddressLocalRepository {
+    private val writes = Mutex()
 
-    override suspend fun insert(centralAddress: CentralAddressLocal): Long {
-        return centralAddressDao.insertNewCentralAddress(centralAddress.toEntity())
+    override suspend fun migrateLegacyKey() = writes.withLock {
+        for (row in dao.all()) {
+            if (keys.isEncrypted(row.privateKey)) continue
+
+            val encrypted = keys.encrypt(row.address, row.privateKey)
+            check(dao.encryptIfUnchanged(row.centralId, row.privateKey, encrypted) == 1)
+        }
     }
 
-    override suspend fun get(): CentralAddressLocal? {
-        return centralAddressDao.getCentralAddress()?.toLocal()
+    override suspend fun insert(centralAddress: CentralAddressLocal): Long = writes.withLock {
+        insertIfEmpty(centralAddress)
     }
 
-    override fun observe(): Flow<CentralAddressLocal?> {
-        return centralAddressDao.getCentralAddressFlow().map { it?.toLocal() }
+    private suspend fun insertIfEmpty(central: CentralAddressLocal): Long {
+        check(!dao.isCentralAddressExists())
+
+        val encrypted = keys.encrypt(central.address, central.privateKey)
+        val id = dao.insertNewCentralAddress(central.toEntity(encrypted))
+        check(id > 0)
+
+        return id
     }
 
-    override suspend fun updateTrxBalance(balance: BigInteger) {
-        centralAddressDao.updateTrxBalance(balance)
+    override suspend fun get(): CentralAddressLocal? = withContext(Dispatchers.IO) { dao.getCentralAddress()?.open() }
+
+    override fun observe(): Flow<CentralAddressLocal?> =
+        dao.getCentralAddressFlow().map { it?.open() }.flowOn(Dispatchers.IO)
+
+    private fun CentralAddressEntity.open(): CentralAddressLocal? = try {
+        toLocal(keys.decrypt(address, privateKey))
+    } catch (error: Exception) {
+        // Прочие кошельки и история остаются доступны. Наличие строки запрещает создание замены.
+        Log.e("SystemTRX", "Системный ключ недоступен (${error.javaClass.simpleName})")
+        null
     }
 
-    override suspend fun change(
-        address: String,
-        publicKey: String,
-        privateKey: String,
-    ) {
-        centralAddressDao.changeCentralAddress(
-            address = address,
-            publicKey = publicKey,
-            privateKey = privateKey,
-        )
+    override suspend fun exportBackup(walletId: Long): ByteArray = writes.withLock {
+        val central = checkNotNull(get())
+        val root = addresses.getGeneralAddressEntityByWalletId(walletId)
+        val secret = privateKeys.resolve(root)
+
+        try {
+            keys.seal(root.address, secret, central)
+        } finally {
+            secret.fill(0)
+        }
     }
 
-    override suspend fun exists(): Boolean {
-        return centralAddressDao.isCentralAddressExists()
+    override suspend fun restoreBackup(walletId: Long, backup: ByteArray): Unit = writes.withLock {
+        val root = addresses.getGeneralAddressEntityByWalletId(walletId)
+        val secret = privateKeys.resolve(root)
+
+        val recovered = try {
+            keys.open(root.address, secret, backup)
+        } finally {
+            secret.fill(0)
+        }
+
+        val existing = dao.getCentralAddress()
+        if (existing == null) {
+            insertIfEmpty(recovered)
+        } else {
+            check(existing.address == recovered.address)
+            val readable = existing.open()
+
+            if (readable == null) {
+                // Возвращаем доступ к тому же адресу, не меняя его ID, публичный ключ или баланс.
+                val encrypted = keys.encrypt(existing.address, recovered.privateKey)
+                check(dao.encryptIfUnchanged(existing.centralId, existing.privateKey, encrypted) == 1)
+            } else {
+                check(readable.privateKey.equals(recovered.privateKey, ignoreCase = true))
+            }
+        }
     }
+
+    override suspend fun updateTrxBalance(balance: BigInteger) = dao.updateTrxBalance(balance)
+
+    override suspend fun change(address: String, publicKey: String, privateKey: String) = writes.withLock {
+        check(dao.all().size == 1)
+
+        val encrypted = keys.encrypt(address, privateKey)
+        dao.changeCentralAddress(address, publicKey, encrypted)
+    }
+
+    override suspend fun exists(): Boolean = dao.isCentralAddressExists()
 }

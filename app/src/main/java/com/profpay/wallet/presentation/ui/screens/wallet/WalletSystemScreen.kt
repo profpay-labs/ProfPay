@@ -1,60 +1,123 @@
 package com.profpay.wallet.presentation.ui.screens.wallet
 
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
+import android.database.sqlite.SQLiteException
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.profpay.domain.wallet.model.local.WalletProfileSummary
 import com.profpay.wallet.presentation.ui.components.custom.CustomBottomCard
 import com.profpay.wallet.presentation.ui.components.custom.CustomScaffoldWallet
 import com.profpay.wallet.presentation.ui.components.custom.CustomTopAppBar
-import com.profpay.wallet.presentation.ui.feature.wallet.walletSystem.ButtonAddWalletSystemFeature
-import com.profpay.wallet.presentation.ui.feature.wallet.walletSystem.LazyListWalletSystemFeature
+import com.profpay.wallet.presentation.ui.components.custom.rememberWalletMessages
+import com.profpay.wallet.presentation.ui.feature.wallet.walletSystem.AddWalletSheet
+import com.profpay.wallet.presentation.ui.feature.wallet.walletSystem.WalletCards
+import com.profpay.wallet.presentation.ui.feature.wallet.walletSystem.WalletControlSheet
 import com.profpay.wallet.presentation.viewmodel.wallet.WalletSystemViewModel
+import kotlinx.coroutines.launch
+import java.io.IOException
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WalletSystemScreen(
     goToBack: () -> Unit,
     goToWalletInfo: () -> Unit,
-    goToCoRA: () -> Unit,
+    onCreate: () -> Unit,
+    onRecover: () -> Unit,
     viewModel: WalletSystemViewModel = hiltViewModel(),
 ) {
-    val walletList by viewModel.walletList.collectAsStateWithLifecycle()
-    val currentWalletId by viewModel.currentWalletId.collectAsStateWithLifecycle()
+    val wallets by viewModel.walletList.collectAsStateWithLifecycle()
+    val currentId by viewModel.currentWalletId.collectAsStateWithLifecycle()
 
-    CustomScaffoldWallet { bottomPadding ->
-        CustomTopAppBar(title = "Wallet System", goToBack = { goToBack() })
-        CustomBottomCard(
-            modifier = Modifier.weight(0.8f),
-            modifierColumn = Modifier.padding(vertical = 8.dp, horizontal = 16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            bottomPadding = bottomPadding,
-        ) {
-            Text(
-                text = "Выберите кошелёк:",
-                modifier =
-                    Modifier
-                        .padding(top = 16.dp, bottom = 8.dp)
-                        .fillMaxWidth(),
-                style = MaterialTheme.typography.titleMedium,
-            )
-            LazyListWalletSystemFeature(
-                walletList = walletList,
-                currentWalletId = currentWalletId,
-                onWalletSelected = { walletId ->
-                    viewModel.selectWallet(walletId)
-                    goToWalletInfo()
-                },
-            )
-            ButtonAddWalletSystemFeature(goToCoRA = { goToCoRA() })
+    WalletSystemContent(
+        wallets = wallets,
+        currentId = currentId,
+        onBack = goToBack,
+        onCreate = onCreate,
+        onRecover = onRecover,
+        onSelected = goToWalletInfo,
+        select = viewModel::selectWallet,
+        rename = viewModel::renameWallet,
+        delete = viewModel::deleteWallet,
+        loadSeed = viewModel::getSeedPhrase,
+    )
+}
+
+@Composable
+internal fun WalletSystemContent(
+    wallets: List<WalletProfileSummary>,
+    currentId: Long,
+    onBack: () -> Unit,
+    onCreate: () -> Unit,
+    onRecover: () -> Unit,
+    onSelected: () -> Unit,
+    select: suspend (Long) -> Unit,
+    rename: suspend (Long, String) -> Unit,
+    delete: suspend (Long) -> Unit,
+    loadSeed: suspend (Long) -> String,
+) {
+    val messages = rememberWalletMessages()
+    val scope = rememberCoroutineScope()
+    var menuId by remember { mutableStateOf<Long?>(null) }
+    var adding by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+
+    fun perform(action: suspend () -> Unit) {
+        if (busy) return
+
+        busy = true
+        menuId = null
+        scope.launch {
+            try {
+                action()
+            } catch (_: SQLiteException) {
+                messages.critical("Ошибка базы данных", "Не удалось изменить кошелёк.")
+            } catch (_: IOException) {
+                messages.critical("Ошибка записи", "Не удалось сохранить выбор кошелька.")
+            } finally {
+                busy = false
+            }
         }
     }
+
+    fun open(id: Long) = perform {
+        select(id)
+        onSelected()
+    }
+
+    CustomScaffoldWallet(messages = messages) {
+        CustomTopAppBar(title = "Кошельки", goToBack = onBack)
+
+        CustomBottomCard {
+            WalletCards(
+                wallets = wallets,
+                currentId = currentId,
+                enabled = !busy,
+                onSelect = ::open,
+                onMenu = { menuId = it },
+                onAdd = { adding = true },
+            )
+        }
+    }
+
+    if (adding) {
+        AddWalletSheet(
+            onDismiss = { adding = false },
+            onCreate = onCreate,
+            onRecover = onRecover,
+        )
+    }
+
+    val wallet = wallets.firstOrNull { it.id == menuId } ?: return
+    WalletControlSheet(
+        wallet = wallet,
+        onDismiss = { menuId = null },
+        onSelect = { open(wallet.id) },
+        onRename = { name -> perform { rename(wallet.id, name) } },
+        onDelete = { perform { delete(wallet.id) } },
+        loadSeed = { loadSeed(wallet.id) },
+    )
 }

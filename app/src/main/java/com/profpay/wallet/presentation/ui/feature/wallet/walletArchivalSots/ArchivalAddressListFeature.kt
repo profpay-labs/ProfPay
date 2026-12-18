@@ -9,6 +9,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.profpay.domain.wallet.model.local.AddressWithTokensLocal
+import com.profpay.wallet.presentation.ui.components.custom.getBottomPadding
 
 @Composable
 fun ArchivalAddressListFeature(
@@ -20,7 +21,7 @@ fun ArchivalAddressListFeature(
             Modifier
                 .fillMaxSize()
                 .padding(horizontal = 16.dp),
-        contentPadding = PaddingValues(bottom = 80.dp),
+        contentPadding = PaddingValues(bottom = 12.dp + getBottomPadding().dp),
     ) {
         items(addresses) { addressWithTokens ->
             CardArchivalAddressFeature(

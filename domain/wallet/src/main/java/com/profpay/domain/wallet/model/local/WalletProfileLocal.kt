@@ -38,6 +38,7 @@ data class WalletProfileLocal(
 data class WalletProfileSummary(
     val id: Long,
     val name: String,
+    val generalAddress: String? = null,
 )
 
 /**

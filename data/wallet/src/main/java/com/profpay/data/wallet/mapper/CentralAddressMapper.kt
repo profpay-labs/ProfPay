@@ -5,19 +5,19 @@ import com.profpay.domain.wallet.model.local.CentralAddressLocal
 
 object CentralAddressMapper {
 
-    fun CentralAddressEntity.toLocal(): CentralAddressLocal = CentralAddressLocal(
-        id = centralId ?: 0L,
+    fun CentralAddressEntity.toLocal(clearKey: String): CentralAddressLocal = CentralAddressLocal(
+        id = centralId,
         address = address,
         publicKey = publicKey,
-        privateKey = privateKey,
+        privateKey = clearKey,
         trxBalance = balance,
     )
 
-    fun CentralAddressLocal.toEntity(): CentralAddressEntity = CentralAddressEntity(
+    fun CentralAddressLocal.toEntity(encryptedKey: String): CentralAddressEntity = CentralAddressEntity(
         centralId = id,
         address = address,
         publicKey = publicKey,
-        privateKey = privateKey,
+        privateKey = encryptedKey,
         balance = trxBalance,
     )
 }

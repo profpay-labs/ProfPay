@@ -12,4 +12,5 @@ data class CreateTransferResponseDto(
     val operationId: Long,
     @SerialName("timestamp")
     val timestamp: Long,
+    val requestId: String? = null,
 )

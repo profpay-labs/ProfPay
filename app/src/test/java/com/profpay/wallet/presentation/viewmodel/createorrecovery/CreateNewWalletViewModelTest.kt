@@ -1,0 +1,80 @@
+package com.profpay.wallet.presentation.viewmodel.createorrecovery
+
+import androidx.lifecycle.viewModelScope
+import com.profpay.domain.wallet.model.GeneratedWalletData
+import com.profpay.domain.wallet.repository.WalletGenerationRepository
+import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class CreateNewWalletViewModelTest {
+    private val repository = mockk<WalletGenerationRepository>()
+    private lateinit var model: CreateNewWalletViewModel
+
+    @BeforeEach
+    fun setUp() {
+        Dispatchers.setMain(StandardTestDispatcher())
+    }
+
+    @AfterEach
+    fun tearDown() {
+        if (::model.isInitialized) model.viewModelScope.cancel()
+        Dispatchers.resetMain()
+    }
+
+    @Test
+    fun openingConfirmationWithoutAnActiveSessionDoesNotGenerateAnotherWallet() = runTest {
+        model = CreateNewWalletViewModel(repository)
+        runCurrent()
+
+        assertSame(CreateNewWalletState.Loading, model.state.value)
+        coVerify(exactly = 0) { repository.generateNewWallet() }
+    }
+
+    @Test
+    fun previousWalletIsNeverShownWhileNewWalletIsBeingGenerated() = runTest {
+        val finish = CompletableDeferred<Unit>()
+        val fresh = mockk<GeneratedWalletData>()
+        coEvery { repository.generateNewWallet() } coAnswers {
+            finish.await()
+            fresh
+        }
+
+        model = CreateNewWalletViewModel(repository)
+        model.start()
+        model.start()
+        runCurrent()
+        assertSame(CreateNewWalletState.Loading, model.state.value)
+
+        finish.complete(Unit)
+        runCurrent()
+        assertSame(fresh, (model.state.value as CreateNewWalletState.Success).walletData)
+        coVerify(exactly = 1) { repository.generateNewWallet() }
+    }
+
+    @Test
+    fun generationFailureDoesNotFallBackToReplayedWallet() = runTest {
+        coEvery { repository.generateNewWallet() } throws IllegalStateException()
+
+        model = CreateNewWalletViewModel(repository)
+        model.start()
+        model.start()
+        runCurrent()
+
+        assertSame(CreateNewWalletState.Failed, model.state.value)
+    }
+}

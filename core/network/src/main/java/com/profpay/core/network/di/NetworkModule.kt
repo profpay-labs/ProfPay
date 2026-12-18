@@ -38,12 +38,18 @@ object NetworkModule {
         .add(
             "api.profpay-services.com",
             "sha256/CK1Mp5hVBN7kGViots8TwMypArWsCLW6qknKdov0Mlo=",
-            "sha256/LoMHBotttiDko50Gi13uXW71eIy7LAttI+rYT8wXF4w="
+            "sha256/LoMHBotttiDko50Gi13uXW71eIy7LAttI+rYT8wXF4w=",
+            // Current Let's Encrypt YE1 intermediate and ISRG Root X2 key.
+            "sha256/brzvtCELCIZUo4sD/qPX0ccRtPsd3DY6RfmxpOU9oB4=",
+            "sha256/diGVwiVYbubAI3RW4hB9xU8e/CH2GnkuvVFZE8zmgzI="
         )
         .add(
             "*.profpay-services.com",
             "sha256/CK1Mp5hVBN7kGViots8TwMypArWsCLW6qknKdov0Mlo=",
-            "sha256/LoMHBotttiDko50Gi13uXW71eIy7LAttI+rYT8wXF4w="
+            "sha256/LoMHBotttiDko50Gi13uXW71eIy7LAttI+rYT8wXF4w=",
+            // Current Let's Encrypt YE1 intermediate and ISRG Root X2 key.
+            "sha256/brzvtCELCIZUo4sD/qPX0ccRtPsd3DY6RfmxpOU9oB4=",
+            "sha256/diGVwiVYbubAI3RW4hB9xU8e/CH2GnkuvVFZE8zmgzI="
         )
         // Sentry
         .add(

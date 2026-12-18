@@ -31,8 +31,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.profpay.wallet.AppConstants
-import com.profpay.wallet.presentation.ui.theme.BackgroundContainerButtonLight
-import com.profpay.wallet.presentation.ui.theme.GreenColor
+import com.profpay.wallet.presentation.ui.connection.LocalConnection
 import com.profpay.wallet.presentation.viewmodel.smartcontract.GetSmartContractViewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -58,7 +57,7 @@ fun bottomSheetReissueContract(
 
     if (isOpenSheet) {
         ModalBottomSheet(
-            shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+            shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
             dragHandle = { Box(modifier = Modifier) },
             modifier = Modifier.height(IntrinsicSize.Min),
             onDismissRequest = {
@@ -86,14 +85,13 @@ fun bottomSheetReissueContract(
                 }
 
                 Card(
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(16.dp),
                     modifier =
                         Modifier
                             .padding(horizontal = 16.dp),
-                    elevation = CardDefaults.cardElevation(10.dp),
                     colors =
                         CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
+                            containerColor = MaterialTheme.colorScheme.surface,
                         ),
                 ) {
                     Row(
@@ -114,15 +112,14 @@ fun bottomSheetReissueContract(
                 }
 
                 Card(
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(16.dp),
                     modifier =
                         Modifier
                             .padding(horizontal = 16.dp)
                             .padding(bottom = 4.dp, top = 8.dp),
-                    elevation = CardDefaults.cardElevation(10.dp),
                     colors =
                         CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
+                            containerColor = MaterialTheme.colorScheme.surface,
                         ),
                 ) {
                     Row(
@@ -141,7 +138,7 @@ fun bottomSheetReissueContract(
                     }
                 }
                 Button(
-                    enabled = isButtonEnabled,
+                    enabled = isButtonEnabled && LocalConnection.current.issue == null,
                     onClick = {
                         if (commission != BigDecimal.ZERO) {
                             isButtonEnabled = false
@@ -160,8 +157,8 @@ fun bottomSheetReissueContract(
                             .fillMaxWidth(),
                     colors =
                         ButtonDefaults.buttonColors(
-                            containerColor = GreenColor,
-                            contentColor = BackgroundContainerButtonLight,
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
                         ),
                     shape = RoundedCornerShape(12.dp),
                 ) {

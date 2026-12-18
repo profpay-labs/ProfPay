@@ -10,7 +10,10 @@ import kotlinx.coroutines.flow.Flow
  */
 interface TransactionLocalRepository {
 
-    suspend fun insert(transaction: Transaction)
+    suspend fun insertIfMissing(transaction: Transaction): Boolean
+
+    /** Возвращает true только при первой обработке входящего push для кошелька и транзакции. */
+    suspend fun recordIncoming(transaction: Transaction, eventKey: String): Boolean
 
     suspend fun countByTxId(txId: String): Int
 

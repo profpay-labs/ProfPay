@@ -46,14 +46,14 @@ private fun CustomActionIconCircleButton(
     IconButton(
         onClick = { onClick() },
         colors = IconButtonDefaults.iconButtonColors(
-            containerColor = MaterialTheme.colorScheme.onPrimary
+            containerColor = MaterialTheme.colorScheme.primary
         ),
         modifier = Modifier.size(50.dp),
     ) {
         Icon(
             imageVector = ImageVector.vectorResource(iconRes),
             contentDescription = contentDescription,
-            tint = MaterialTheme.colorScheme.primary,
+            tint = MaterialTheme.colorScheme.onPrimary,
             modifier = Modifier.size(24.dp)
         )
     }

@@ -2,53 +2,58 @@ package com.profpay.wallet.presentation.viewmodel.settings
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.profpay.domain.user.repository.local.ProfileLocalRepository
 import com.profpay.domain.user.repository.local.SettingsLocalRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.Dispatchers
+import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
-import javax.inject.Inject
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
-sealed interface SettingsUiState {
-    data object Loading : SettingsUiState
-    data object Success : SettingsUiState
-    data class Error(val message: String) : SettingsUiState
-}
-
-// Для одноразовых событий (Snackbar, Toast)
 sealed interface SettingsEvent {
     data class ShowError(val message: String) : SettingsEvent
 }
 
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
-    private val settingsLocalRepository: SettingsLocalRepository,
-    private val profileLocalRepository: ProfileLocalRepository,
+    private val settings: SettingsLocalRepository,
 ) : ViewModel() {
+    private val messages = Channel<SettingsEvent>(Channel.BUFFERED)
+    val events = messages.receiveAsFlow()
 
-    private val _events = Channel<SettingsEvent>(Channel.BUFFERED)
-    val events = _events.receiveAsFlow()
-
-    private val _appId = MutableStateFlow("")
-    val appId: StateFlow<String> = _appId.asStateFlow()
+    private val access = Mutex()
+    private val telegram = MutableStateFlow(false)
+    val telegramEnabled = telegram.asStateFlow()
 
     init {
-        loadAppId()
-        loadTelegramData()
-    }
-
-    private fun loadAppId() = viewModelScope.launch(Dispatchers.IO) {
-        _appId.value = profileLocalRepository.getAppId()
-    }
-
-    fun loadTelegramData() {
         viewModelScope.launch {
-            settingsLocalRepository.get()
+            try {
+                access.withLock { telegram.value = settings.get()?.isBotActive == true }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                messages.send(SettingsEvent.ShowError("Не удалось загрузить настройки уведомлений"))
+            }
+        }
+    }
+
+    fun setTelegramEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            try {
+                access.withLock {
+                    settings.createDefaultIfNotExists()
+                    settings.updateBotActive(enabled)
+                    telegram.value = enabled
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                messages.send(SettingsEvent.ShowError("Не удалось сохранить настройку Telegram"))
+            }
         }
     }
 }

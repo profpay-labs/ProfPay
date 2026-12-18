@@ -25,6 +25,6 @@ class ExchangeRatesLocalRepositoryImpl @Inject constructor(
     }
 
     override suspend fun getRate(symbol: String): Double {
-        return exchangeRatesDao.getExchangeRateValue(symbol)
+        return if (exchangeRatesDao.doesSymbolExist(symbol)) exchangeRatesDao.getExchangeRateValue(symbol) else 0.0
     }
 }

@@ -126,12 +126,12 @@ android {
         applicationId = "com.profpay.wallet"
         minSdk = 29
         targetSdk = 35
-        versionCode = 20
+        versionCode = 23
 
 //        MAJOR: Внесение изменений, ломающих обратную совместимость.
 //        MINOR: Добавление новых функций без нарушения совместимости.
 //        PATCH: Исправление ошибок и незначительные улучшения без изменения функциональности.
-        versionName = "1.0.0" // MAJOR.MINOR.PATCH
+        versionName = "2.1.3" // MAJOR.MINOR.PATCH
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -211,6 +211,7 @@ android {
 
         getByName("androidTest") {
             java.srcDir("src/androidTest/java")
+            assets.srcDir("../core/database/schemas")
             resources.srcDir("src/androidTest/resources")
         }
     }
@@ -323,6 +324,7 @@ dependencies {
 
     // Coroutines + Network
     implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.kotlin.bip39)
     implementation(libs.okhttp)
 
     // Protobuf для ByteString
@@ -382,9 +384,12 @@ dependencies {
     androidTestImplementation(platform(libs.compose.bom))
     androidTestImplementation(libs.androidx.ui.test.junit4)
     testImplementation(libs.junit.jupiter)
+    testRuntimeOnly(libs.junit.platform.launcher)
     testImplementation(libs.mockito.kotlin)
     testImplementation(libs.kotlin.test)
     androidTestImplementation(libs.mockito.android)
+    androidTestImplementation(libs.androidx.room.testing)
+    androidTestImplementation(libs.retrofit)
 
     // -------------------------------------------------
     // Debug
@@ -397,4 +402,3 @@ dependencies {
     // -------------------------------------------------
     annotationProcessor(libs.room.compiler)
 }
-

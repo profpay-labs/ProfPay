@@ -8,6 +8,9 @@ import com.profpay.core.tron.model.EstimateCreateDealParams
 import com.profpay.core.tron.model.EstimateDealOperationParams
 import com.profpay.core.tron.model.TransactionCostEstimate
 import com.profpay.core.tron.network.TronNodeManager
+import java.math.BigInteger
+import javax.inject.Inject
+import javax.inject.Singleton
 import org.tron.trident.abi.TypeReference
 import org.tron.trident.abi.datatypes.Address
 import org.tron.trident.abi.datatypes.Bool
@@ -18,9 +21,6 @@ import org.tron.trident.abi.datatypes.Utf8String
 import org.tron.trident.abi.datatypes.generated.Uint256
 import org.tron.trident.core.ApiWrapper
 import org.tron.trident.core.key.KeyPair
-import java.math.BigInteger
-import javax.inject.Inject
-import javax.inject.Singleton
 
 @Singleton
 class EstimateImpl @Inject constructor() : TronEstimateApi {
@@ -142,11 +142,7 @@ class EstimateImpl @Inject constructor() : TronEstimateApi {
         contractAddress: String,
     ): TransactionCostEstimate {
         return TronNodeManager.executeWithFailover { node ->
-            val wrapper = ApiWrapper(
-                node.grpc,
-                node.solidityGrpc,
-                KeyPair.generate().toPrivateKey(),
-            )
+            val wrapper = node.client(KeyPair.generate().toPrivateKey())
 
             try {
                 // Estimate energy

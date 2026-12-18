@@ -13,7 +13,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import com.profpay.wallet.presentation.ui.theme.BackgroundIcon
 
 @Composable
 fun EmptyArchivalListFeature(message: String) {
@@ -28,7 +27,7 @@ fun EmptyArchivalListFeature(message: String) {
         Text(
             text = message,
             style = MaterialTheme.typography.titleMedium,
-            color = BackgroundIcon,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
         )
         Spacer(modifier = Modifier.height(16.dp))

@@ -48,10 +48,6 @@ import androidx.lifecycle.viewModelScope
 import com.profpay.core.common.converter.toSunAmount
 import com.profpay.core.common.converter.toTokenAmount
 import com.profpay.domain.contract.model.Deal
-import com.profpay.wallet.presentation.ui.theme.BackgroundContainerButtonLight
-import com.profpay.wallet.presentation.ui.theme.GreenColor
-import com.profpay.wallet.presentation.ui.theme.PubAddressDark
-import com.profpay.wallet.presentation.ui.theme.RedColor
 import com.profpay.wallet.presentation.viewmodel.smartcontract.GetSmartContractViewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -79,7 +75,7 @@ fun bottomSheetAgreeAmount(
 
     if (isOpenSheet) {
         ModalBottomSheet(
-            shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+            shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
             dragHandle = { Box(modifier = Modifier) },
             modifier = Modifier.height(IntrinsicSize.Min),
             onDismissRequest = {
@@ -154,12 +150,11 @@ fun bottomSheetAgreeAmount(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Card(
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(16.dp),
                         modifier = Modifier,
-                        elevation = CardDefaults.cardElevation(10.dp),
                         colors =
                             CardDefaults.cardColors(
-                                containerColor = MaterialTheme.colorScheme.primary,
+                                containerColor = MaterialTheme.colorScheme.surface,
                             ),
                     ) {
                         TextField(
@@ -196,7 +191,7 @@ fun bottomSheetAgreeAmount(
                                         Text(
                                             text = "MAX",
                                             fontWeight = FontWeight.SemiBold,
-                                            color = MaterialTheme.colorScheme.onPrimary,
+                                            color = MaterialTheme.colorScheme.onSurface,
                                         )
                                     }
                                 }
@@ -204,7 +199,7 @@ fun bottomSheetAgreeAmount(
                             colors =
                                 TextFieldDefaults.colors(
                                     focusedTextColor = MaterialTheme.colorScheme.onBackground,
-                                    unfocusedTextColor = PubAddressDark,
+                                    unfocusedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                     focusedIndicatorColor = Color.Transparent,
                                     unfocusedIndicatorColor = Color.Transparent,
                                     disabledIndicatorColor = Color.Transparent,
@@ -242,12 +237,11 @@ fun bottomSheetAgreeAmount(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Card(
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(16.dp),
                         modifier = Modifier,
-                        elevation = CardDefaults.cardElevation(10.dp),
                         colors =
                             CardDefaults.cardColors(
-                                containerColor = MaterialTheme.colorScheme.primary,
+                                containerColor = MaterialTheme.colorScheme.surface,
                             ),
                     ) {
                         TextField(
@@ -285,7 +279,7 @@ fun bottomSheetAgreeAmount(
                                         Text(
                                             text = "MAX",
                                             fontWeight = FontWeight.SemiBold,
-                                            color = MaterialTheme.colorScheme.onPrimary,
+                                            color = MaterialTheme.colorScheme.onSurface,
                                         )
                                     }
                                 }
@@ -293,7 +287,7 @@ fun bottomSheetAgreeAmount(
                             colors =
                                 TextFieldDefaults.colors(
                                     focusedTextColor = MaterialTheme.colorScheme.onBackground,
-                                    unfocusedTextColor = PubAddressDark,
+                                    unfocusedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                     focusedIndicatorColor = Color.Transparent,
                                     unfocusedIndicatorColor = Color.Transparent,
                                     disabledIndicatorColor = Color.Transparent,
@@ -323,7 +317,7 @@ fun bottomSheetAgreeAmount(
                                 .padding(vertical = 8.dp)
                                 .fillMaxWidth(),
                         shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, RedColor),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error),
                     ) {
                         Text(
                             modifier =
@@ -332,7 +326,7 @@ fun bottomSheetAgreeAmount(
                             text =
                                 "После отправки введенных Вами значений, \n" +
                                     "будет необходимо подтверждение от участников, экспертов.",
-                            color = RedColor,
+                            color = MaterialTheme.colorScheme.error,
                             fontWeight = FontWeight.SemiBold,
                         )
                     }
@@ -360,8 +354,8 @@ fun bottomSheetAgreeAmount(
                             .height(IntrinsicSize.Min),
                     colors =
                         ButtonDefaults.buttonColors(
-                            containerColor = GreenColor,
-                            contentColor = BackgroundContainerButtonLight,
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
                         ),
                     shape = RoundedCornerShape(12.dp),
                 ) {

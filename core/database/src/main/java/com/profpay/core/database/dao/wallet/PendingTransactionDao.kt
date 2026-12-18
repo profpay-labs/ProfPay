@@ -17,6 +17,7 @@ interface PendingTransactionDao {
     @Query("DELETE FROM pending_transaction WHERE tx_id = :txid")
     suspend fun deletePendingTransactionByTxId(txid: String)
 
-    @Query("SELECT * FROM pending_transaction WHERE timestamp + ttl_mills < :currentTime")
+    @Query("""SELECT * FROM pending_transaction p WHERE timestamp + ttl_mills < :currentTime
+              AND NOT EXISTS (SELECT 1 FROM transfer_attempts t WHERE t.txId = p.tx_id)""")
     suspend fun getExpiredTransactions(currentTime: Long): List<PendingTransactionEntity>
 }

@@ -1,6 +1,5 @@
 package com.profpay.wallet.presentation.ui.feature.smartList.bottomSheets
 
-import StackedSnakbarHostState
 import android.os.Build
 import androidx.annotation.RequiresApi
 import androidx.compose.foundation.layout.Arrangement
@@ -35,9 +34,8 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.profpay.core.common.converter.toTokenAmount
-import com.profpay.wallet.presentation.ui.theme.BackgroundContainerButtonLight
-import com.profpay.wallet.presentation.ui.theme.GreenColor
-import com.profpay.wallet.presentation.ui.theme.RedColor
+import com.profpay.wallet.presentation.ui.components.custom.WalletMessages
+import com.profpay.wallet.presentation.ui.connection.LocalConnection
 import com.profpay.wallet.presentation.viewmodel.smartcontract.CompleteReturnData
 import com.profpay.wallet.presentation.viewmodel.smartcontract.CompleteStatusesEnum
 import com.profpay.wallet.presentation.viewmodel.smartcontract.GetSmartContractViewModel
@@ -50,7 +48,7 @@ import java.math.BigDecimal
 @Composable
 fun confirmationSmartModalFeature(
     smartModalState: SmartContractModalData,
-    snackbar: StackedSnakbarHostState,
+    messages: WalletMessages,
     viewModel: GetSmartContractViewModel = hiltViewModel(),
 ): Boolean {
     val (confirm, setConfirm) = remember { mutableStateOf(false) }
@@ -117,14 +115,13 @@ fun confirmationSmartModalFeature(
             Spacer(modifier = Modifier.fillMaxHeight(0.02f))
 
             Card(
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(16.dp),
                 modifier =
                     Modifier
                         .padding(horizontal = 16.dp),
-                elevation = CardDefaults.cardElevation(10.dp),
                 colors =
                     CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
+                        containerColor = MaterialTheme.colorScheme.surface,
                     ),
             ) {
                 Row(
@@ -147,14 +144,13 @@ fun confirmationSmartModalFeature(
             }
 
             Card(
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(16.dp),
                 modifier =
                     Modifier
                         .padding(vertical = 8.dp, horizontal = 16.dp),
-                elevation = CardDefaults.cardElevation(10.dp),
                 colors =
                     CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
+                        containerColor = MaterialTheme.colorScheme.surface,
                     ),
             ) {
                 Row(
@@ -191,8 +187,8 @@ fun confirmationSmartModalFeature(
                             .weight(0.5f),
                     colors =
                         ButtonDefaults.buttonColors(
-                            containerColor = RedColor,
-                            contentColor = BackgroundContainerButtonLight,
+                            containerColor = MaterialTheme.colorScheme.error,
+                            contentColor = MaterialTheme.colorScheme.onError,
                         ),
                     shape = RoundedCornerShape(12.dp),
                 ) {
@@ -203,18 +199,18 @@ fun confirmationSmartModalFeature(
                     )
                 }
                 Button(
-                    enabled = isButtonEnabled,
+                    enabled = isButtonEnabled && LocalConnection.current.issue == null,
                     onClick = {
                         isButtonEnabled = false
                         viewModel.viewModelScope.launch {
                             setConfirm(true)
                             if (smartModalState.buttonType == SmartContractButtonType.ACCEPT) {
                                 val result: CompleteReturnData = viewModel.completeContract(commission, smartModalState.deal)
-                                if (result.result != null && result.result.amountRequired != null) {
-                                    snackbar.showErrorSnackbar(
-                                        "Ошибка",
-                                        "Баланс TRX недостаточен, необходимо ${result.result.amountRequired!!.toTokenAmount()}",
-                                        "Закрыть",
+                                val required = result.result?.amountRequired
+                                if (required != null) {
+                                    messages.signal(
+                                        "Недостаточно TRX",
+                                        "Для подтверждения нужно ${required.toTokenAmount()} TRX.",
                                     )
                                 }
                                 if (result.status == CompleteStatusesEnum.CALL_EXPERT_AMOUNT_SHEET) {
@@ -233,8 +229,8 @@ fun confirmationSmartModalFeature(
                             .weight(0.5f),
                     colors =
                         ButtonDefaults.buttonColors(
-                            containerColor = GreenColor,
-                            contentColor = BackgroundContainerButtonLight,
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
                         ),
                     shape = RoundedCornerShape(12.dp),
                 ) {

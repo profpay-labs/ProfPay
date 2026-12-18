@@ -1,5 +1,6 @@
 package com.profpay.data.wallet.repository
 
+import com.profpay.core.network.exception.ApiException
 import com.profpay.core.network.exception.NetworkError
 import com.profpay.core.network.exception.safeApiCall
 import com.profpay.data.wallet.api.PublicWalletApi
@@ -20,9 +21,9 @@ import com.profpay.domain.wallet.model.UpdateDerivedIndexResult
 import com.profpay.domain.wallet.model.WalletDataResult
 import com.profpay.domain.wallet.model.WalletResult
 import com.profpay.domain.wallet.repository.WalletRepository
-import kotlinx.serialization.json.Json
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.serialization.json.Json
 
 @Singleton
 class WalletRepositoryImpl @Inject constructor(
@@ -104,11 +105,12 @@ class WalletRepositoryImpl @Inject constructor(
         }
 
     private fun Throwable.toGetWalletDataError(address: String): Throwable = when (this) {
-        is NetworkError.HttpError -> when {
-            isNotFound -> WalletError.AddressNotFound(address)
-            isServerError -> WalletError.ServerError(this)
-            else -> this
+        is ApiException -> if (httpCode == 404 && errorCode == "ADDRESS_NOT_FOUND") {
+            WalletError.AddressNotFound(address)
+        } else {
+            this
         }
+        is NetworkError.HttpError -> if (isServerError) WalletError.ServerError(this) else this
         else -> this
     }
 

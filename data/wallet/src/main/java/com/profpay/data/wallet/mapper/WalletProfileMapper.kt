@@ -24,8 +24,9 @@ object WalletProfileMapper {
     )
 
     fun WalletProfileModel.toSummary(): WalletProfileSummary = WalletProfileSummary(
-        id = id ?: 0L,
+        id = id,
         name = name,
+        generalAddress = generalAddress,
     )
 
     fun WalletProfileCipher.toDomain(): WalletCipherData = WalletCipherData(

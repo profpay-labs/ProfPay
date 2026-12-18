@@ -1,0 +1,10 @@
+<resources>
+    <color name="launcher_start">#1B3037</color>
+    <color name="launcher_middle">#0B1115</color>
+    <color name="launcher_end">#0B1115</color>
+    <color name="launcher_glow">#2B5553</color>
+    <color name="launcher_glow_edge">#002B5553</color>
+    <color name="launcher_vault_start">#B6FFEA</color>
+    <color name="launcher_vault_middle">#67EEC6</color>
+    <color name="launcher_vault_end">#17B48D</color>
+</resources>

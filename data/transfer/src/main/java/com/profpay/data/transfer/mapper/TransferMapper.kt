@@ -19,11 +19,13 @@ import com.profpay.domain.transfer.model.TransferResult
 internal fun CreateTransferResponseDto.toDomain(): TransferResult = TransferResult(
     operationId = operationId,
     timestampSeconds = timestamp,
+    requestId = requestId,
 )
 
 internal fun CreateTransferParams.toDto(): CreateTransferRequest = CreateTransferRequest(
     userId = userId,
     txId = txId,
+    requestId = requestId,
     token = token.name,
     transactionData = transactionData.toDto(),
     commissionData = commissionData.toDto(),
