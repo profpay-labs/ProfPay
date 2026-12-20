@@ -13,8 +13,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.profpay.wallet.presentation.ui.feature.biometricAuth.rememberBiometricLogin
 import com.profpay.wallet.presentation.viewmodel.pinlock.PinLockViewModel
 import com.profpay.wallet.presentation.viewmodel.pinlock.PinUiState
-import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.delay
+import kotlin.time.Duration.Companion.milliseconds
 
 @Composable
 fun LockScreen(
@@ -24,7 +24,10 @@ fun LockScreen(
     goingBack: Boolean = false,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val pinOnly by viewModel.notificationPinOnly.collectAsStateWithLifecycle()
 
+    val cooldown = uiState as? PinUiState.Cooldown
+    val canEdit = uiState == PinUiState.Idle
     val inputPinCode = remember { mutableStateListOf<Int>() }
     var isError by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
@@ -35,6 +38,7 @@ fun LockScreen(
             PinUiState.Success -> {
                 toNavigate()
             }
+            is PinUiState.Cooldown -> inputPinCode.clear()
             PinUiState.ValidationFailed -> {
                 isError = true
                 inputPinCode.clear()
@@ -60,22 +64,24 @@ fun LockScreen(
         }
     }
 
-    val biometricLogin = rememberBiometricLogin(onAuthenticated = viewModel::unlockWithBiometric)
+    val biometricLogin = if (pinOnly) null else rememberBiometricLogin(onAuthenticated = viewModel::unlockWithBiometric)
 
     PinScreenLayout(
         prompt = if (goingBack) "Текущий\nPIN-код" else "Введите\nPIN-код",
         enteredDigits = inputPinCode.size,
+        hint = cooldown?.let { "Повторите через ${it.seconds} с" },
+        canDelete = canEdit && inputPinCode.isNotEmpty(),
         snackbarHostState = snackbarHostState,
         isError = isError,
         onErrorReset = { isError = false },
         onBack = if (goingBack) goToBack else null,
         onDigit = { digit ->
-            if (inputPinCode.size < 4) {
+            if (canEdit && inputPinCode.size < 4) {
                 isError = false
                 inputPinCode.add(digit)
             }
         },
-        onDelete = { inputPinCode.removeLastOrNull() },
+        onDelete = { if (canEdit) inputPinCode.removeLastOrNull() },
         onBiometric = biometricLogin,
     )
 }

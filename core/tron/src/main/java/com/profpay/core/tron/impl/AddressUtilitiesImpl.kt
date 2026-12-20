@@ -15,13 +15,11 @@ import com.profpay.core.tron.model.AddressesWithKeysForM
 import com.profpay.core.tron.model.DerivedKeyData
 import com.profpay.core.tron.network.TronNodeManager
 import java.math.BigInteger
-import java.net.SocketTimeoutException
 import java.security.MessageDigest
 import java.security.NoSuchAlgorithmException
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.runInterruptible
-import kotlinx.coroutines.withTimeoutOrNull
 import org.bitcoinj.base.Base58
 import org.bitcoinj.crypto.ChildNumber
 import org.bitcoinj.crypto.DeterministicHierarchy
@@ -62,20 +60,18 @@ class AddressUtilitiesImpl @Inject constructor() : TronAddressApi {
         }
     }
 
-    override suspend fun isAddressActivated(address: String): Boolean {
-        return TronNodeManager.executeWithFailoverSuspend { node ->
-            withTimeoutOrNull(5_000L) {
-                runInterruptible {
-                    val wrapper = node.client(KeyPair.generate().toPrivateKey())
-                    try {
-                        wrapper.getAccount(address).activePermissionList.isNotEmpty()
-                    } finally {
-                        safeClose(wrapper)
-                    }
+    override suspend fun isAddressActivated(address: String): Boolean =
+        TronNodeManager.executeWithFailoverSuspend { node ->
+            runInterruptible {
+                val wrapper = node.client(KeyPair.generate().toPrivateKey(), ACTIVATION_TIMEOUT_MS)
+
+                try {
+                    wrapper.getAccount(address).activePermissionList.isNotEmpty()
+                } finally {
+                    safeClose(wrapper)
                 }
-            } ?: throw SocketTimeoutException("TRON account lookup timed out")
+            }
         }
-    }
 
     override fun isContractAddress(address: String): Boolean {
         return TronNodeManager.executeWithFailover { node ->
@@ -412,6 +408,7 @@ class AddressUtilitiesImpl @Inject constructor() : TronAddressApi {
 
     private companion object {
         const val TAG = "AddressUtilities"
+        const val ACTIVATION_TIMEOUT_MS = 5_000
         const val USDT_CONTRACT_ADDRESS = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
         const val USDT_OWNER_ADDRESS = "TJJaVcRremausriMLkZeRedM95v7HW4j4D"
     }

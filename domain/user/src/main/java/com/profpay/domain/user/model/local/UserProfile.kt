@@ -10,4 +10,5 @@ data class UserProfile(
     val telegramUsername: String? = null,
     val deviceToken: String?,
     val isActive: Boolean,
+    val replacedUserId: Long? = null,
 )

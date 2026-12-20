@@ -10,6 +10,7 @@ import com.profpay.data.aml.dto.CreateAmlPaymentRequest
 import com.profpay.data.aml.dto.RenewAmlReportRequest
 import com.profpay.data.aml.mapper.toDomain
 import com.profpay.domain.aml.exception.AmlError
+import com.profpay.domain.aml.model.AmlPaymentQuote
 import com.profpay.domain.aml.model.AmlPaymentResult
 import com.profpay.domain.aml.model.AmlReport
 import com.profpay.domain.aml.repository.AmlRepository
@@ -22,6 +23,23 @@ internal class AmlRepositoryImpl @Inject constructor(
     private val amlApi: AmlApi,
     private val json: Json,
 ) : AmlRepository {
+
+    override suspend fun quoteAmlPayment(payerAddress: String): Result<AmlPaymentQuote> =
+        safeApiCall(json) { amlApi.quoteAmlPayment(payerAddress) }.mapCatching { quote ->
+            require(
+                quote.serviceFeeSun > 0 && quote.bandwidthFeeSun >= 0 &&
+                    quote.totalSun >= quote.serviceFeeSun && quote.totalSun - quote.serviceFeeSun == quote.bandwidthFeeSun &&
+                    quote.paymentAddress.isNotBlank(),
+            )
+
+            AmlPaymentQuote(
+                serviceFeeSun = quote.serviceFeeSun,
+                bandwidthFeeSun = quote.bandwidthFeeSun,
+                totalSun = quote.totalSun,
+                paymentAddress = quote.paymentAddress,
+                payerAddress = payerAddress,
+            )
+        }
 
     override suspend fun getAmlReport(
         txHash: String,
@@ -74,6 +92,8 @@ internal class AmlRepositoryImpl @Inject constructor(
         paymentAddress: String,
         bandwidthRequired: Long,
         txnBytes: String,
+        tokenName: String?,
+        quotedServiceFeeSun: Long?,
     ): Result<AmlPaymentResult> {
         val apiResult: Result<AmlPaymentResponseDto> = safeApiCall(json) {
             amlApi.createAmlPayment(
@@ -84,6 +104,8 @@ internal class AmlRepositoryImpl @Inject constructor(
                     paymentAddress = paymentAddress,
                     bandwidthRequired = bandwidthRequired,
                     txnBytes = txnBytes,
+                    tokenName = tokenName,
+                    quotedServiceFeeSun = quotedServiceFeeSun,
                 ),
             )
         }
@@ -100,11 +122,12 @@ internal class AmlRepositoryImpl @Inject constructor(
         val response = amlApi.downloadAmlPdf(userId, txHash)
 
         if (!response.isSuccessful) {
-            throw AmlError.ReportNotFound(txHash)
+            val status = response.code()
+            response.errorBody()?.close()
+            throw NetworkError.HttpError(status, errorBody = null)
         }
 
-        response.body()?.bytes()
-            ?: throw AmlError.ReportNotFound(txHash)
+        response.body()?.use { it.bytes() } ?: throw AmlError.ReportNotFound(txHash)
     }.recoverCatching { e ->
         throw e.toAmlError(txHash)
     }
@@ -117,6 +140,7 @@ internal class AmlRepositoryImpl @Inject constructor(
         }
         is ApiException -> when {
             isNotFound -> AmlError.ReportNotFound(txHash)
+            httpCode == 503 -> AmlError.ProviderUnavailable(this)
             else -> this
         }
         else -> this
@@ -132,12 +156,23 @@ internal class AmlRepositoryImpl @Inject constructor(
         is ApiException -> when {
             isNotFound -> AmlError.ReportNotFound(txHash)
             isTooManyRequests -> AmlError.RenewCooldownNotExpired(txHash)
+            httpCode == 503 -> AmlError.ProviderUnavailable(this)
             else -> this
         }
         else -> this
     }
 
     private fun Throwable.toAmlPaymentError(): Throwable = when (this) {
+        is ApiException -> when (errorCode) {
+            "AML_QUOTE_CHANGED" -> AmlError.QuoteChanged
+            "AML_BANDWIDTH_UNAVAILABLE" -> AmlError.BandwidthUnavailable
+            "AML_PAYMENT_INVALID", "INVALID_TRON_TRANSFER", "INVALID_TRON_SIGNATURE", "TRON_PREFLIGHT_REJECTED" ->
+                AmlError.InvalidPaymentRequest(message)
+            "AML_PAYMENT_PENDING" -> AmlError.PaymentPending
+            "AML_REPORT_EXISTS" -> AmlError.ReportAlreadyExists
+            "AML_TARGET_UNAVAILABLE" -> AmlError.InvalidTransaction("", "Transfer is not available for screening")
+            else -> this
+        }
         is NetworkError.HttpError -> when {
             code == 400 -> AmlError.InvalidPaymentRequest(errorBody ?: "Bad request")
             isServerError -> AmlError.ResourcePurchaseFailed(this)

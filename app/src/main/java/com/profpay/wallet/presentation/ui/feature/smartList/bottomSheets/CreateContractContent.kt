@@ -49,8 +49,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -85,7 +85,8 @@ internal fun CreateContractContent(
     var confirmDialog by remember(commission) { mutableStateOf(false) }
 
     val dark = MaterialTheme.colorScheme.isGraphite
-    val compact = LocalConfiguration.current.screenHeightDp < 640
+    val windowHeight = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
+    val compact = windowHeight < 640.dp
 
     val amount = remember(commission) { commission?.tokenAmount() }
     val details = updateTransition(expanded, label = "contractResources")

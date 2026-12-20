@@ -4,8 +4,6 @@ import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
-import androidx.annotation.RequiresApi
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Spacer
@@ -20,6 +18,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
@@ -36,17 +35,18 @@ import com.profpay.wallet.presentation.ui.components.custom.rememberWalletMessag
 import com.profpay.wallet.presentation.ui.connection.LocalConnection
 import com.profpay.wallet.presentation.ui.feature.smartList.SmartOverviewContent
 import com.profpay.wallet.presentation.ui.feature.smartList.bottomSheets.CreateContractSheet
+import com.profpay.wallet.presentation.ui.feature.smartList.bottomSheets.DealDetailsSheet
 import com.profpay.wallet.presentation.ui.feature.smartList.bottomSheets.ProgressIndicatorSmartModalFeature
 import com.profpay.wallet.presentation.ui.feature.smartList.bottomSheets.bottomSheetReissueContract
 import com.profpay.wallet.presentation.ui.feature.smartList.bottomSheets.confirmationSmartModalFeature
 import com.profpay.wallet.presentation.viewmodel.smartcontract.GetSmartContractViewModel
 import kotlinx.coroutines.launch
 
-@RequiresApi(Build.VERSION_CODES.S)
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SmartListScreen(
     viewModel: GetSmartContractViewModel = hiltViewModel(),
+    initialDealId: Long? = null,
     goToSystemTRX: () -> Unit,
 ) {
     val connection = LocalConnection.current
@@ -88,6 +88,19 @@ fun SmartListScreen(
         }
     }
 
+    fun copyValue(value: String) {
+        scope.launch {
+            messages.copy(clipboard, ClipData.newPlainText("ProfPay", value), "Скопировано")
+        }
+    }
+
+    var requestedDeal by rememberSaveable(initialDealId) { mutableStateOf(initialDealId) }
+    if (requestedDeal != null && !modal.isActive && !creating) {
+        cards.find { it.deal.dealId == requestedDeal }?.let { card ->
+            DealDetailsSheet(card.deal, ::copyValue, onDismiss = { requestedDeal = null })
+        }
+    }
+
     SmartOverviewContent(
         overview = overview,
         cards = cards,
@@ -116,11 +129,7 @@ fun SmartListScreen(
                 openLink("https://t.me/bb_list_bot?start=wallet_${Uri.encode(appId)}")
             }
         },
-        onCopy = { value ->
-            scope.launch {
-                messages.copy(clipboard, ClipData.newPlainText("ProfPay", value), "Скопировано")
-            }
-        },
+        onCopy = ::copyValue,
         onExplorer = { address -> openLink("https://tronscan.org/#/address/${Uri.encode(address)}") },
         onDealAction = { action, deal ->
             connection.whenOnline { viewModel.setSmartContractModalActive(true, action, deal) }

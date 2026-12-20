@@ -5,6 +5,7 @@ import android.content.res.Configuration
 import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -29,6 +30,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isPopup
@@ -46,8 +48,12 @@ import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.test.platform.app.InstrumentationRegistry
 import com.profpay.data.config.repository.ThemeRepositoryImpl
 import com.profpay.data.transfer.service.WalletHistoryStatus
+import com.profpay.data.user.dto.DeviceStatus
+import com.profpay.data.user.dto.LoginAlert
+import com.profpay.data.user.dto.PendingProfileDevice
 import com.profpay.domain.wallet.model.TransactionStatusCode
 import com.profpay.domain.wallet.model.TransactionSummary
 import com.profpay.domain.wallet.model.TransactionType
@@ -56,6 +62,7 @@ import com.profpay.wallet.presentation.ui.components.custom.CustomScaffoldWallet
 import com.profpay.wallet.presentation.ui.components.custom.LocalBottomPadding
 import com.profpay.wallet.presentation.ui.navigation.BottomBarTab
 import com.profpay.wallet.presentation.ui.navigation.WalletBottomBar
+import com.profpay.wallet.presentation.ui.screens.settings.LoginWarningContent
 import com.profpay.wallet.presentation.ui.screens.settings.SettingsContent
 import com.profpay.wallet.presentation.ui.screens.settings.SettingsSecurityScreen
 import com.profpay.wallet.presentation.ui.screens.wallet.SendForm
@@ -64,17 +71,17 @@ import com.profpay.wallet.presentation.viewmodel.dto.TokenName
 import com.profpay.wallet.presentation.viewmodel.settings.ProfileState
 import com.profpay.wallet.presentation.viewmodel.settings.ThemeState
 import com.profpay.wallet.presentation.viewmodel.settings.ThemeViewModel
-import java.io.File
-import java.math.BigDecimal
-import java.math.BigInteger
-import java.time.LocalDate
-import java.time.ZoneId
 import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import java.io.File
+import java.math.BigDecimal
+import java.math.BigInteger
+import java.time.LocalDate
+import java.time.ZoneId
 
 class WalletDesignTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
@@ -419,7 +426,7 @@ class WalletDesignTest {
         capture("settings-dark")
 
         compose.onNodeWithText("Безопасность").performScrollTo().performClick()
-        compose.onNodeWithText("Сменить PIN-код").performClick()
+        compose.onNodeWithText("Сменить PIN", substring = true).performClick()
         compose.runOnIdle { assertEquals(true, pinRequested) }
         compose.onNodeWithContentDescription("Назад").performClick()
 
@@ -435,6 +442,105 @@ class WalletDesignTest {
             assertEquals(ThemeViewModel.THEME_SYSTEM, repository.themeValue.value)
             assertEquals(expected, background)
         }
+    }
+
+    @Test
+    fun loginNoticesLeaveWalletLayoutAndActionsIntact() {
+        val today = LocalDate.now()
+        val receipts = listOf(
+            transaction(1, today, TransactionType.RECEIVE, "USDT", 250),
+            transaction(2, today, TransactionType.SEND, "TRX", 80),
+            transaction(3, today, TransactionType.BETWEEN_YOURSELF, "USDT", 32),
+        )
+        val tokens = listOf(
+            TokenLocal(addressId = 1, tokenName = "TRX", balance = BigInteger.valueOf(450_000_000)),
+            TokenLocal(addressId = 2, tokenName = "USDT", balance = BigInteger.valueOf(1_158_600_000)),
+        )
+        val time = receipts.first().timestamp
+        val request = PendingProfileDevice("request", "Samsung Galaxy S24", "203.0.113.42", "Россия", "Казань", time)
+        val alert = LoginAlert("login", request.model, time, "wallet", city = request.city, country = request.country)
+        val status = DeviceStatus(alert.wallet, emptyList(), listOf(alert), pendingDevices = listOf(request))
+        var dark by mutableStateOf(false)
+        var opened = ""
+
+        compose.setContent {
+            WalletNavigationBottomBarTheme(compose.activity, dark) {
+                Scaffold(bottomBar = { WalletBottomBar(BottomBarTab.Profile) {} }) { padding ->
+                    CompositionLocalProvider(LocalBottomPadding provides padding.calculateBottomPadding().value) {
+                        Box {
+                            HorizontalPagerWalletInfoFeature(
+                                pagerState = rememberPagerState { 2 },
+                                walletName = "Кошелёк 1",
+                                tokens = tokens,
+                                changes = mapOf("TRX" to 1.84, "USDT" to 0.02),
+                                rate = BigDecimal("0.28"),
+                                transactions = listOf(receipts),
+                                hidden = false,
+                                refreshing = false,
+                                onRefresh = { false },
+                                onWalletClick = { opened = "wallet" },
+                                onBack = {},
+                                onShowHistory = {},
+                                onTokenClick = { opened = it },
+                                onTransactionClick = {},
+                            ) {
+                                WalletInfoCardInfoFeature(
+                                    WalletHistoryStatus(time),
+                                    BigInteger.valueOf(1_284_600_000),
+                                    0.19,
+                                    { opened = "send" },
+                                    { opened = "system" },
+                                )
+                            }
+
+                            LoginWarningContent(
+                                status = status,
+                                busy = false,
+                                openDevices = {},
+                                decideDevice = { _, _ -> error("Unexpected decision") },
+                                acknowledge = { error("Unexpected read") },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        fun captureRequest(theme: String) {
+            compose.waitForIdle()
+
+            val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+            automation.waitForIdle(400, 4_000)
+            File(compose.activity.cacheDir, "wallet-route-$theme.png").outputStream().use {
+                check(automation.takeScreenshot().compress(Bitmap.CompressFormat.PNG, 100, it))
+            }
+        }
+
+        captureRequest("light")
+        compose.runOnIdle { dark = true }
+        captureRequest("dark")
+        compose.onNodeWithContentDescription("Закрыть").performClick()
+
+        val assets = compose.onNodeWithText("Активы")
+        val bounds = assets.fetchSemanticsNode().boundsInRoot
+        capture("wallet-capsule-dark")
+        compose.runOnIdle { dark = false }
+        capture("wallet-capsule-light")
+
+        val notice = SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion) and hasAnyDescendant(hasText("Вход выполнен"))
+        val capsule = compose.onNode(notice).fetchSemanticsNode().boundsInRoot
+        val send = compose.onNodeWithText("Отправить").fetchSemanticsNode().boundsInRoot
+        assertTrue(capsule.bottom <= send.top)
+
+        compose.onNodeWithText("Кошелёк 1").performClick()
+        compose.runOnIdle { assertEquals("wallet", opened) }
+
+        compose.onNodeWithContentDescription("Закрыть уведомление").performClick()
+        compose.onNodeWithText("Вход выполнен").assertDoesNotExist()
+        assertEquals(bounds, assets.fetchSemanticsNode().boundsInRoot)
+
+        compose.onNodeWithText("Системный TRX").performClick()
+        compose.runOnIdle { assertEquals("system", opened) }
     }
 
     @Test

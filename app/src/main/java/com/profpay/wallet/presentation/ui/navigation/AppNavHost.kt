@@ -1,32 +1,48 @@
 package com.profpay.wallet.presentation.ui.navigation
 
-import android.os.Build
-import androidx.annotation.RequiresApi
+import android.content.ActivityNotFoundException
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
-import androidx.navigation.compose.composable
 import com.profpay.core.network.monitor.NetworkMonitor
 import com.profpay.domain.user.model.AppState
 import com.profpay.wallet.PrefKeys
+import com.profpay.wallet.notification.NotificationOpenViewModel
+import com.profpay.wallet.presentation.ui.components.custom.PrismError
 import com.profpay.wallet.presentation.ui.connection.ConnectionHost
+import com.profpay.wallet.presentation.ui.feature.settings.ProfileRecoveryFileDialog
 import com.profpay.wallet.presentation.ui.navigation.graphs.authNavGraph
 import com.profpay.wallet.presentation.ui.navigation.graphs.mainNavGraph
 import com.profpay.wallet.presentation.ui.navigation.graphs.onboardingNavGraph
+import com.profpay.wallet.presentation.ui.screens.lockScreen.CreateLockScreen
+import com.profpay.wallet.presentation.ui.screens.lockScreen.LockScreen
 import com.profpay.wallet.presentation.ui.shared.sharedPref
 import com.profpay.wallet.presentation.viewmodel.AppStateUiState
 import com.profpay.wallet.presentation.viewmodel.AppStateViewModel
+import com.profpay.wallet.presentation.viewmodel.ProfileRestoreState
 import com.profpay.wallet.presentation.viewmodel.pinlock.LockState
 import com.profpay.wallet.presentation.viewmodel.pinlock.PinLockViewModel
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.filter
 
-@RequiresApi(Build.VERSION_CODES.S)
 @Composable
 fun AppNavHost(
     navController: NavHostController,
@@ -34,76 +50,109 @@ fun AppNavHost(
     splash: @Composable () -> Unit,
     pinLockViewModel: PinLockViewModel = hiltViewModel(),
     appStateViewModel: AppStateViewModel = hiltViewModel(),
+    notifications: NotificationOpenViewModel = hiltViewModel(),
 ) {
-    val sharedPref = sharedPref()
-
-    // Проверяем PIN-состояние при первом запуске
-    LaunchedEffect(Unit) {
-        pinLockViewModel.checkPinState()
-    }
-
-    // Обработка navigation: ждём ОБА состояния
-    LaunchedEffect(Unit) {
-        combine(
-            pinLockViewModel.navigationEvents,
-            appStateViewModel.appState
-        ) { lockState, appStateUi ->
-            Pair(lockState, appStateUi)
-        }
-            .filter { (_, appStateUi) -> appStateUi is AppStateUiState.Loaded }
-            .collect { (lockState, appStateUi) ->
-                val currentAppState = (appStateUi as AppStateUiState.Loaded).appState
-
-                val targetRoute: Route = when (lockState) {
-                    LockState.RequireCreation -> Route.PinCreate
-                    LockState.RequireUnlock -> Route.PinUnlock
-                    LockState.None -> determineStartRoute(
-                        appState = currentAppState,
-                        // Согласие могло измениться после запуска, до следующей разблокировки.
-                        isAcceptedRules = sharedPref.getBoolean(PrefKeys.ACCEPTED_RULES, false),
-                    )
-                }
-
-                // Восстановление серверного профиля не должно сбрасывать открытый экран.
-                val alreadyOpen = navController.currentDestination?.hierarchy?.any {
-                    it.route == targetRoute::class.qualifiedName
-                } == true
-                if (!alreadyOpen) {
-                    if (lockState == LockState.None) {
-                        // При разблокировке очищаем backstack и переходим
-                        navController.navigate(targetRoute) {
-                            popUpTo(0) { inclusive = true }
-                            launchSingleTop = true
-                        }
-                    } else {
-                        navController.navigate(targetRoute) {
-                            launchSingleTop = true
-                        }
-                    }
-                }
-            }
-    }
-
+    val preferences = sharedPref()
+    val appState by appStateViewModel.appState.collectAsStateWithLifecycle()
+    val lock by pinLockViewModel.lockState.collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
     val connection by networkMonitor.state.collectAsStateWithLifecycle()
     val profileRestore by appStateViewModel.profileRestore.collectAsStateWithLifecycle()
-    ConnectionHost(connection, appStateViewModel::retryConnection, profileRestore) {
-        NavHost(
-            navController = navController,
-            startDestination = Route.Splash,
-        ) {
-            // Splash
-            composable<Route.Splash> {
-                splash()
+    val resolver = LocalContext.current.contentResolver
+    var profileFile by remember { mutableStateOf<Uri?>(null) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        appStateViewModel.recoveryDocumentReturned()
+        profileFile = uri
+    }
+
+    val loaded = appState as? AppStateUiState.Loaded
+    if (loaded == null) {
+        splash()
+        return
+    }
+
+    SessionGate(
+        unlocked = lock == LockState.None,
+        challenge = {
+            when (lock) {
+                LockState.Checking, LockState.Switching -> splash()
+                LockState.RequireCreation -> CreateLockScreen(toNavigate = {}, viewModel = pinLockViewModel)
+                LockState.RequireUnlock -> LockScreen(toNavigate = {}, viewModel = pinLockViewModel)
+                LockState.Unavailable -> {
+                    splash()
+                    PrismError(
+                        title = "Не удалось проверить защиту",
+                        message = "Не удалось прочитать настройки PIN-кода.",
+                        actionLabel = "Повторить",
+                        onAction = pinLockViewModel::checkPinState,
+                        onDismiss = pinLockViewModel::checkPinState,
+                    )
+                }
+                LockState.None -> Unit
+            }
+        },
+    ) {
+        val file = profileFile
+        val canRecover = profileRestore == ProfileRestoreState.DeviceApproval || profileRestore == ProfileRestoreState.InvalidFile
+        if (file != null && lock == LockState.None && canRecover) {
+            ProfileRecoveryFileDialog(fileToOpen = file, dismiss = { profileFile = null }) { password ->
+                profileFile = null
+                appStateViewModel.recoverKnownProfile(resolver, file, password)
+            }
+        }
+
+        ConnectionHost(connection, appStateViewModel::retryConnection, profileRestore, openProfileFile = {
+            appStateViewModel.recoveryDocumentLaunched()
+            try {
+                picker.launch(arrayOf("application/octet-stream", "*/*"))
+            } catch (_: ActivityNotFoundException) {
+                appStateViewModel.recoveryDocumentUnavailable()
+            } catch (_: SecurityException) {
+                appStateViewModel.recoveryDocumentUnavailable()
+            }
+        }) {
+            val start = remember(navController) {
+                determineStartRoute(loaded.appState, preferences.getBoolean(PrefKeys.ACCEPTED_RULES, false))
             }
 
-            // Auth screens (Lock, Create Lock)
-            authNavGraph(navController, pinLockViewModel)
+            NavHost(navController = navController, startDestination = start) {
+                authNavGraph(navController)
+                mainNavGraph(notifications)
+                onboardingNavGraph(navController, appStateViewModel::refresh)
+            }
+        }
+    }
+}
 
-            // Main app (Bottom bar + nested graphs)
-            mainNavGraph()
+@Composable
+internal fun SessionGate(
+    unlocked: Boolean,
+    challenge: @Composable () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    // Не сохраняем разрешение в Bundle. После гибели процесса сначала требуется вход.
+    var opened by remember { mutableStateOf(false) }
+    if (unlocked && !opened) SideEffect { opened = true }
 
-            // Onboarding / Recovery
-            onboardingNavGraph(navController, appStateViewModel::refresh)
+    if (opened || unlocked) {
+        // Сохраняем граф, состояние форм и обработчики ActivityResult под защищённым окном.
+        val mask = if (unlocked) Modifier else Modifier.drawWithContent { }.clearAndSetSemantics { }
+        Box(Modifier.fillMaxSize().then(mask)) {
+            content()
+        }
+    }
+
+    if (!unlocked) {
+        Dialog(
+            onDismissRequest = {},
+            properties = DialogProperties(
+                dismissOnBackPress = false,
+                dismissOnClickOutside = false,
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false,
+                securePolicy = SecureFlagPolicy.SecureOn,
+            ),
+        ) {
+            Box(Modifier.fillMaxSize()) { challenge() }
         }
     }
 }

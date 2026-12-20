@@ -18,6 +18,12 @@ interface PublicUserApi {
     @POST("users/profile-restore/challenge")
     suspend fun requestProfileChallenge(@Body request: ProfileChallengeRequest): Response<ProfileChallengeResponse>
 
+    @POST("users/profile-restore/local/enroll")
+    suspend fun enrollLocal(@Body request: ProfileRestoreRequest): Response<ProfileRestoreResponse>
+
+    @POST("users/profile-restore/local")
+    suspend fun restoreLocal(@Body request: ProfileRestoreRequest): Response<ProfileRestoreResponse>
+
     @POST("users/profile-restore/enroll")
     suspend fun enroll(@Body request: ProfileRestoreRequest): Response<ProfileRestoreResponse>
 

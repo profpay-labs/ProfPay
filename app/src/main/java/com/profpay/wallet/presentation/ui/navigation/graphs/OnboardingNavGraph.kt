@@ -29,7 +29,7 @@ fun NavGraphBuilder.onboardingNavGraph(navController: NavController, onWalletAdd
                 },
                 goToBack = {},
             )
-            BackHandler { /* Block back */ }
+            BackHandler { }
         }
 
         composable<Route.CreateWallet> {

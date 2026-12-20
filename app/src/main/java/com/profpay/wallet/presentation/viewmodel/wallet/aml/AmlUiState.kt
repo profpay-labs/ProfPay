@@ -1,29 +1,33 @@
 package com.profpay.wallet.presentation.viewmodel.wallet.aml
 
+import com.profpay.domain.aml.model.AmlPaymentQuote
 import com.profpay.domain.aml.model.AmlReport
 import com.profpay.domain.aml.model.AmlStatus
 
 sealed interface AmlUiState {
     data object Loading : AmlUiState
     data object Missing : AmlUiState
-    data object Pending : AmlUiState
+    data class Pending(val delayed: Boolean = false) : AmlUiState
     data object Failed : AmlUiState
-    data class Success(val report: AmlReport, val renewing: Boolean = false) : AmlUiState
+    data class Success(
+        val report: AmlReport,
+        val refreshing: Boolean = false,
+        val refreshFailed: Boolean = false,
+    ) : AmlUiState
     data class Error(val message: String) : AmlUiState
 }
 
-internal fun AmlReport.toUiState(paymentPending: Boolean): AmlUiState = when {
-    status == AmlStatus.PENDING -> AmlUiState.Pending
-    status == AmlStatus.ERROR -> if (paymentPending) AmlUiState.Pending else AmlUiState.Failed
-    amlId.isBlank() -> if (paymentPending) AmlUiState.Pending else AmlUiState.Missing
-    riskScore !in 0.0..100.0 -> AmlUiState.Error("Не удалось определить уровень риска")
-    else -> AmlUiState.Success(this, renewing = paymentPending)
+internal fun AmlReport.toUiState(): AmlUiState = when {
+    status == AmlStatus.PENDING -> AmlUiState.Pending(delayed)
+    status == AmlStatus.ERROR -> AmlUiState.Failed
+    amlId.isBlank() || riskScore !in 0.0..100.0 -> AmlUiState.Error("Не удалось загрузить оценку риска")
+    else -> AmlUiState.Success(this)
 }
 
 sealed interface AmlFeeState {
     data object Loading : AmlFeeState
     data object Unavailable : AmlFeeState
-    data class Ready(val sun: Long) : AmlFeeState
+    data class Ready(val quote: AmlPaymentQuote) : AmlFeeState
 }
 
 sealed interface AmlPaymentUiEvent {

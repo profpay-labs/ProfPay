@@ -8,6 +8,7 @@ data class AmlReport(
     val signals: List<AmlSignal>,
     val createdAtSeconds: Long,
     val requestedAtSeconds: Long = 0,
+    val delayed: Boolean = false,
 ) {
     val isHighRisk: Boolean get() = riskScore >= 70
     val isMediumRisk: Boolean get() = riskScore in 40.0..69.0

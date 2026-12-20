@@ -1,7 +1,5 @@
 package com.profpay.wallet.presentation.ui.screens
 
-import android.os.Build
-import androidx.annotation.RequiresApi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -19,7 +17,6 @@ import com.profpay.wallet.presentation.ui.components.custom.CustomBottomCard
 import com.profpay.wallet.presentation.ui.components.custom.CustomScaffoldWallet
 import com.profpay.wallet.presentation.ui.components.custom.CustomTopAppBar
 
-@RequiresApi(Build.VERSION_CODES.S)
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FAQScreen(

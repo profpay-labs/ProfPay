@@ -46,6 +46,7 @@ import com.profpay.wallet.presentation.ui.feature.wallet.send.bottomsheet.Bottom
 import com.profpay.wallet.presentation.ui.feature.wallet.walletInfo.sendAssetBackdrop
 import com.profpay.wallet.presentation.ui.theme.isGraphite
 import com.profpay.wallet.presentation.viewmodel.dto.TokenName
+import com.profpay.wallet.presentation.viewmodel.dto.transfer.TransferUiEvent
 import com.profpay.wallet.presentation.viewmodel.wallet.send.SendFromWalletViewModel
 import kotlinx.coroutines.FlowPreview
 import java.math.BigDecimal
@@ -108,7 +109,16 @@ fun SendFromWalletInfoScreen(
             it.addressWithTokens == uiState.addressWithTokens
     }
 
-    review?.let { BottomSheetTransferConfirmation(viewModel, it, trxRate) }
+    review?.let {
+        BottomSheetTransferConfirmation(viewModel, it, trxRate) { event ->
+            if (event is TransferUiEvent.Error) {
+                viewModel.requestNewQuote(addressSending, sumSending, currentTokenName)
+            } else {
+                sumSending = ""
+                viewModel.consumeTransferEvent()
+            }
+        }
+    }
 
     CustomScaffoldWallet(
         messages = messages,

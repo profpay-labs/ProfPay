@@ -40,14 +40,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.profpay.core.common.converter.toTokenAmount
+import com.profpay.domain.aml.model.AmlPaymentQuote
 import com.profpay.wallet.R
 import com.profpay.wallet.presentation.ui.components.custom.ErrorSignal
 import com.profpay.wallet.presentation.ui.components.custom.SignalAction
-import com.profpay.wallet.presentation.ui.connection.LocalConnection
 import com.profpay.wallet.presentation.ui.extensions.protectFromTapjacking
 import com.profpay.wallet.presentation.ui.feature.wallet.txdetails.TransactionSheet
-import com.profpay.wallet.presentation.ui.shared.utils.tokenAmount
 import com.profpay.wallet.presentation.viewmodel.wallet.aml.AmlFeeState
 import com.profpay.wallet.presentation.viewmodel.wallet.aml.AmlUiState
 
@@ -60,18 +58,22 @@ internal fun AmlSection(
     fee: AmlFeeState,
     paying: Boolean,
     downloading: Boolean,
+    canLoadReport: Boolean = true,
+    canPay: Boolean = true,
     onRefresh: () -> Unit,
+    onRenewReport: () -> Unit = {},
     onRetryFee: () -> Unit,
-    onPay: (Long) -> Unit,
+    onPay: (AmlPaymentQuote) -> Unit,
     onPdf: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    val online = LocalConnection.current.issue == null
     val report = (state as? AmlUiState.Success)?.report
-    var sheet by remember(state) { mutableStateOf<AmlSheet?>(null) }
+    var sheet by remember { mutableStateOf<AmlSheet?>(null) }
 
-    LaunchedEffect(online) {
-        if (!online && sheet == AmlSheet.Payment) sheet = null
+    LaunchedEffect(canPay, state) {
+        if (sheet == AmlSheet.Payment && (!canPay || state is AmlUiState.Pending || report != null)) {
+            sheet = null
+        }
     }
 
     var dismissed by remember(state) { mutableStateOf(false) }
@@ -117,28 +119,39 @@ internal fun AmlSection(
         when (state) {
             AmlUiState.Loading -> AmlProgress("Загружаем отчёт")
 
-            AmlUiState.Pending -> {
-                AmlProgress("Ожидаем результат проверки")
-                Text("Пришлём уведомление, когда отчёт будет готов. Статус можно проверить без повторной оплаты.", style = MaterialTheme.typography.bodyMedium)
-                RefreshButton("Проверить статус", onRefresh)
+            is AmlUiState.Pending -> {
+                if (state.delayed) {
+                    Text("Проверка заняла больше времени", style = MaterialTheme.typography.titleSmall)
+                } else {
+                    AmlProgress("Ожидаем результат проверки")
+                }
+
+                val message = if (canLoadReport) {
+                    "Статус обновится автоматически. Повторная оплата не нужна."
+                } else {
+                    "Обновим статус, когда появится связь."
+                }
+                Text(message, style = MaterialTheme.typography.bodyMedium)
+                if (canLoadReport) RefreshButton("Проверить статус", onRefresh)
             }
 
             AmlUiState.Missing, AmlUiState.Failed -> {
                 val text = if (state == AmlUiState.Missing) {
                     "Отчёта пока нет. Проверьте происхождение средств по этому переводу."
                 } else {
-                    "Проверка завершилась ошибкой. Можно запросить новый отчёт."
+                    "Оплата не прошла. Можно создать новый запрос."
                 }
                 Text(text, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
 
                 when {
                     paying -> AmlProgress("Обрабатываем оплату")
+                    !canPay -> Text("Оплата временно недоступна", style = MaterialTheme.typography.bodyMedium)
                     fee is AmlFeeState.Ready -> Button(
                         onClick = { sheet = AmlSheet.Payment },
                         modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp),
                         shape = RoundedCornerShape(14.dp),
                     ) {
-                        Text("Получить отчёт · ${fee.price()}")
+                        Text("Получить отчёт · ${fee.quote.totalSun.amlPrice()}")
                     }
                     fee is AmlFeeState.Unavailable -> RefreshButton("Повторить запрос цены", onRetryFee)
                     else -> AmlProgress("Уточняем стоимость")
@@ -151,13 +164,16 @@ internal fun AmlSection(
 
             is AmlUiState.Success -> {
                 RiskSummary(state.report, detailed = false)
-                if (!online) {
-                    Text("Последний загруженный отчёт. Для обновления и PDF нужна связь.", style = MaterialTheme.typography.bodyMedium)
-                } else if (state.renewing) {
-                    Text("Идёт обновление. Пока показан предыдущий отчёт.", style = MaterialTheme.typography.bodyMedium)
-                    RefreshButton("Проверить статус", onRefresh)
+                if (!canLoadReport) {
+                    Text(
+                        "Последний загруженный отчёт. Для обновления и PDF нужна связь.",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                } else if (state.refreshing) {
+                    AmlProgress("Обновляем отчёт")
+                } else if (state.refreshFailed) {
+                    Text("Показан последний готовый отчёт.", style = MaterialTheme.typography.bodyMedium)
                 }
-                if (paying) AmlProgress("Обрабатываем оплату")
 
                 HorizontalDivider(color = colors.outlineVariant)
                 Row(
@@ -169,7 +185,7 @@ internal fun AmlSection(
                         Text("Расшифровка", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                         Icon(painterResource(R.drawable.pp_right), null, Modifier.padding(start = 5.dp).size(16.dp))
                     }
-                    TextButton(onClick = onPdf, enabled = online && !downloading, contentPadding = PaddingValues(0.dp)) {
+                    TextButton(onClick = onPdf, enabled = canLoadReport && !downloading, contentPadding = PaddingValues(0.dp)) {
                         PdfLabel(downloading, "PDF")
                     }
                 }
@@ -188,75 +204,56 @@ internal fun AmlSection(
                             onPdf()
                         },
                         modifier = Modifier.weight(1f).fillMaxHeight().heightIn(min = 46.dp),
-                        enabled = online && !downloading,
+                        enabled = canLoadReport && !downloading,
                         contentPadding = PaddingValues(8.dp),
                         shape = RoundedCornerShape(14.dp),
                     ) {
                         PdfLabel(downloading, "Скачать PDF")
                     }
-                    if (!state.renewing) {
-                        FilledTonalButton(
-                            onClick = { sheet = AmlSheet.Payment },
-                            modifier = Modifier.weight(1f).fillMaxHeight().heightIn(min = 46.dp),
-                            enabled = online && !paying,
-                            shape = RoundedCornerShape(14.dp),
-                            contentPadding = PaddingValues(8.dp),
-                        ) {
-                            Icon(painterResource(R.drawable.pp_refresh), null, Modifier.size(17.dp))
-                            Text("Обновить", Modifier.padding(start = 6.dp), textAlign = TextAlign.Center, fontWeight = FontWeight.SemiBold)
-                        }
+                    FilledTonalButton(
+                        onClick = onRenewReport,
+                        modifier = Modifier.weight(1f).fillMaxHeight().heightIn(min = 46.dp),
+                        enabled = canLoadReport && !state.refreshing,
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(8.dp),
+                    ) {
+                        Icon(painterResource(R.drawable.pp_refresh), null, Modifier.size(17.dp))
+                        Text(
+                            if (state.refreshing) "Обновляем" else "Обновить",
+                            Modifier.padding(start = 6.dp),
+                            textAlign = TextAlign.Center,
+                            fontWeight = FontWeight.SemiBold,
+                        )
                     }
                 }
             }
         }
 
-        AmlSheet.Payment -> if (online) TransactionSheet(
-            title = if (report == null) "Получить отчёт AML" else "Обновить отчёт AML",
+        AmlSheet.Payment -> if (canPay && report == null) TransactionSheet(
+            title = "Оплата AML",
             onDismiss = { sheet = null },
         ) {
             when (fee) {
                 AmlFeeState.Loading -> AmlProgress("Уточняем стоимость")
                 AmlFeeState.Unavailable -> RefreshButton("Повторить запрос цены", onRetryFee)
                 is AmlFeeState.Ready -> {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().background(colors.background, RoundedCornerShape(14.dp))
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        PaymentDetail("Стоимость", fee.price())
-                        if (!walletName.isNullOrBlank()) PaymentDetail("Кошелёк", walletName)
-                    }
-
-                    Text("Оплата с центрального адреса кошелька.", style = MaterialTheme.typography.bodyMedium)
-                    if (report != null) {
-                        Text("Обновлять отчёт можно раз в 24 часа.", style = MaterialTheme.typography.bodyMedium)
-                    }
+                    AmlPaymentSummary(fee.quote, walletName)
 
                     Button(
                         onClick = {
                             sheet = null
-                            onPay(fee.sun)
+                            onPay(fee.quote)
                         },
-                        enabled = online && !paying,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).protectFromTapjacking(),
-                        shape = RoundedCornerShape(14.dp),
+                        enabled = !paying,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).protectFromTapjacking(),
+                        shape = RoundedCornerShape(16.dp),
                     ) {
-                        Text("Оплатить ${fee.price()}")
+                        Text("Подтвердить оплату", style = MaterialTheme.typography.bodyLarge)
                     }
                 }
             }
         }
         null -> Unit
-    }
-}
-
-private fun AmlFeeState.Ready.price(): String = "${sun.toBigInteger().toTokenAmount().tokenAmount()} TRX"
-
-@Composable
-private fun PaymentDetail(label: String, value: String) {
-    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.End)
     }
 }
 

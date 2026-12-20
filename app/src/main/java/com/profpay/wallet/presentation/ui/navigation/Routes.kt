@@ -10,16 +10,7 @@ import kotlinx.serialization.Serializable
 sealed interface Route {
 
     @Serializable
-    data object Splash : Route
-
-    @Serializable
     data object Welcome : Route
-
-    @Serializable
-    data object PinCreate : Route
-
-    @Serializable
-    data object PinUnlock : Route
 
     @Serializable
     data object BlockedApp : Route
@@ -49,19 +40,19 @@ sealed interface Route {
     data object MainGraph : Route
 
     @Serializable
-    data object Wallet : Route  // Wallet tab start
+    data object Wallet : Route // Wallet tab start
 
     @Serializable
-    data object SmartContractList : Route  // Smart contracts tab start
+    data class SmartContractList(val dealId: Long? = null) : Route // Smart contracts tab start
 
     @Serializable
-    data object SettingsGraph : Route  // Settings tab navigation graph
+    data object SettingsGraph : Route // Settings tab navigation graph
 
     @Serializable
-    data object Settings : Route  // Settings tab start
+    data object Settings : Route // Settings tab start
 
     @Serializable
-    data object WalletDetails : Route  // Main wallet screen
+    data object WalletDetails : Route // Main wallet screen
 
     @Serializable
     data object WalletSots : Route
@@ -94,10 +85,10 @@ sealed interface Route {
     data object SystemTrx : Route
 
     @Serializable
-    data object CentralAddressTransactionHistory : Route
+    data class CentralAddressTransactionHistory(val transactionId: Long? = null) : Route
 
     @Serializable
-    data object TransactionDetails : Route
+    data class TransactionDetails(val transactionId: Long? = null, val focusAml: Boolean = false) : Route
 
     @Serializable
     data object WalletSystemOnboardingGraph : Route
@@ -127,10 +118,18 @@ sealed interface Route {
     data object SettingsSecurity : Route
 
     @Serializable
+    data class SettingsDevices(
+        val afterMerge: Boolean = false,
+    ) : Route
+
+    @Serializable
     data object SettingsAccount : Route
 
     @Serializable
     data object SettingsAml : Route
+
+    @Serializable
+    data object SettingsEmergency : Route
 
     @Serializable
     data object SettingsPinChange : Route

@@ -13,7 +13,7 @@ interface CentralAddressDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertNewCentralAddress(addressEntity: CentralAddressEntity): Long
 
-    @Query("SELECT * FROM central_address LIMIT 1")
+    @Query("SELECT * FROM central_address ORDER BY central_id LIMIT 1")
     suspend fun getCentralAddress(): CentralAddressEntity?
 
     @Query("SELECT * FROM central_address")
@@ -25,7 +25,10 @@ interface CentralAddressDao {
     @Query("SELECT EXISTS(SELECT 1 FROM central_address)")
     suspend fun isCentralAddressExists(): Boolean
 
-    @Query("UPDATE central_address SET balance = :value")
+    @Query(
+        """UPDATE central_address SET balance = :value
+           WHERE central_id = (SELECT central_id FROM central_address ORDER BY central_id LIMIT 1)""",
+    )
     suspend fun updateTrxBalance(value: BigInteger)
 
     @Query("UPDATE central_address SET address = :address, public_key = :publicKey, private_key = :privateKey, balance = 0")
@@ -35,6 +38,6 @@ interface CentralAddressDao {
         privateKey: String,
     )
 
-    @Query("SELECT * FROM central_address LIMIT 1")
+    @Query("SELECT * FROM central_address ORDER BY central_id LIMIT 1")
     fun getCentralAddressFlow(): Flow<CentralAddressEntity?>
 }

@@ -31,6 +31,7 @@ android {
 }
 
 dependencies {
+    implementation(project(":core:common"))
     // Room
     implementation(libs.room.runtime)
     implementation(libs.room.ktx)

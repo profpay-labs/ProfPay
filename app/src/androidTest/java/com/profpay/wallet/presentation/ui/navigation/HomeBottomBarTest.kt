@@ -98,12 +98,12 @@ class HomeBottomBarTest {
 
         compose.onRoot().performTouchInput { swipeLeft() }
         compose.onNodeWithText("История").assertIsDisplayed()
-        compose.runOnIdle { controller.navigate(Route.TransactionDetails) }
+        compose.runOnIdle { controller.navigate(Route.TransactionDetails()) }
         compose.onNodeWithText("Операция").assertIsDisplayed()
         compose.runOnIdle { controller.popBackStack() }
         compose.onNodeWithText("История").assertIsDisplayed()
 
-        compose.runOnIdle { controller.navigate(Route.TransactionDetails) }
+        compose.runOnIdle { controller.navigate(Route.TransactionDetails()) }
         compose.onNodeWithText("Операция").assertIsDisplayed()
         tab(BottomBarTab.Profile).performClick()
         compose.onNodeWithText("Баланс").assertIsDisplayed()

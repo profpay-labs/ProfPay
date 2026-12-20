@@ -70,7 +70,7 @@ interface ProfileDao {
     suspend fun updateProfile(profile: ProfileEntity): Int
 
     @Transaction
-    suspend fun bindVerifiedProfile(profile: ProfileEntity) {
+    suspend fun bindVerifiedProfile(profile: ProfileEntity, replacedUserId: Long? = null) {
         require(profile.userId != null && !profile.appId.isNullOrBlank() && !profile.deviceToken.isNullOrBlank())
 
         val current = getProfile()
@@ -79,7 +79,9 @@ interface ProfileDao {
             return
         }
 
-        check(current.userId == null || current.userId == profile.userId)
+        // После слияния сервер подтверждает смену владельца только прежней установке.
+        val merged = replacedUserId != null && current.userId == replacedUserId && current.appId == profile.appId
+        check(current.userId == null || current.userId == profile.userId || merged)
         check(current.appId.isNullOrBlank() || current.appId == profile.appId)
 
         // Сохраняем локальную привязку Telegram и идентификатор строки.

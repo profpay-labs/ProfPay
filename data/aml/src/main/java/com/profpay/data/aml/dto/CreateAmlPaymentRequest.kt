@@ -20,4 +20,6 @@ data class CreateAmlPaymentRequest(
     val bandwidthRequired: Long,
     @SerialName("txnBytes")
     val txnBytes: String,
+    val tokenName: String? = null,
+    val quotedServiceFeeSun: Long? = null,
 )

@@ -1,11 +1,15 @@
 package com.profpay.wallet.presentation.ui.screens.lockScreen
 
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.os.SystemClock
 import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -21,18 +25,27 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.test.platform.app.InstrumentationRegistry
 import com.profpay.core.security.lock.AppLockManager
 import com.profpay.domain.security.repository.PinManager
+import com.profpay.domain.security.repository.PinMatch
+import com.profpay.wallet.presentation.ui.navigation.SessionGate
 import com.profpay.wallet.presentation.ui.theme.WalletNavigationBottomBarTheme
+import com.profpay.wallet.presentation.viewmodel.pinlock.LockState
 import com.profpay.wallet.presentation.viewmodel.pinlock.PinLockViewModel
-import java.io.File
-import kotlin.random.Random
+import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.random.Random
 
 class PinScreenLayoutTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
@@ -126,7 +139,8 @@ class PinScreenLayoutTest {
     fun creationAllowsEditingFirstEntryAndRetryingConfirmation() {
         val store = MemoryPinManager()
         val lock = AppLockManager(store)
-        val viewModel = PinLockViewModel(store, lock)
+        val viewModel = PinLockViewModel(store, lock, Dispatchers.Main.immediate)
+        compose.runOnIdle { viewModel.onForeground(0L, deviceUnlocked = true) }
         var completed = 0
 
         compose.setContent {
@@ -173,7 +187,8 @@ class PinScreenLayoutTest {
         val digits = List(4) { Random.nextInt(10) }
         val store = MemoryPinManager(digits.joinToString(""))
         val lock = AppLockManager(store)
-        val viewModel = PinLockViewModel(store, lock)
+        val viewModel = PinLockViewModel(store, lock, Dispatchers.Main.immediate)
+        compose.runOnIdle { viewModel.onForeground(0L, deviceUnlocked = true) }
         var completed = 0
 
         compose.setContent {
@@ -198,6 +213,99 @@ class PinScreenLayoutTest {
         }
     }
 
+    @Test
+    fun unlockingKeepsTheSameScreenAndLocalState() {
+        val digits = List(4) { Random.nextInt(10) }
+        val store = MemoryPinManager(digits.joinToString(""))
+        val lock = AppLockManager(store)
+        val model = PinLockViewModel(store, lock, Dispatchers.Main.immediate)
+        var mounted = 0
+
+        compose.setContent {
+            WalletNavigationBottomBarTheme(compose.activity, false) {
+                val state by model.lockState.collectAsStateWithLifecycle()
+                SessionGate(
+                    unlocked = state == LockState.None,
+                    challenge = { LockScreen(toNavigate = {}, viewModel = model) },
+                ) {
+                    val instance = remember { ++mounted }
+                    Text("Шаг подтверждения $instance")
+                }
+            }
+        }
+
+        compose.runOnIdle {
+            assertEquals(0, mounted)
+            model.onForeground(0L, deviceUnlocked = true)
+        }
+        enter(digits)
+        compose.mainClock.advanceTimeBy(350)
+        compose.onNodeWithText("Шаг подтверждения 1").assertIsDisplayed()
+
+        compose.runOnIdle {
+            model.onBackground()
+            model.onForeground(2_000L, deviceUnlocked = true)
+        }
+        compose.onNodeWithText("Введите\nPIN-код").assertIsDisplayed()
+
+        compose.onNodeWithText("Шаг подтверждения 1").assertDoesNotExist()
+        enter(digits)
+        compose.mainClock.advanceTimeBy(350)
+
+        compose.onNodeWithText("Шаг подтверждения 1").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(1, mounted) }
+    }
+
+    @Test
+    fun cancelledDocumentResultArrivesBeforeResumeAndUnlocksOnlyOnce() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val host = compose.activity
+        val lock = AppLockManager(MemoryPinManager())
+        val stopped = CountDownLatch(1)
+        val resumed = CountDownLatch(1)
+        lock.unlock()
+
+        // Вторая Activity заменяет проводник. Android сам доставляет отмену и события жизненного цикла.
+        val monitor = instrumentation.addMonitor(ComponentActivity::class.java.name, null, false)
+        try {
+            instrumentation.runOnMainSync {
+                host.lifecycle.addObserver(object : DefaultLifecycleObserver {
+                    override fun onStop(owner: LifecycleOwner) {
+                        lock.onBackground()
+                        stopped.countDown()
+                    }
+
+                    override fun onResume(owner: LifecycleOwner) {
+                        lock.onForeground(SystemClock.elapsedRealtime(), deviceUnlocked = true)
+                        if (stopped.count == 0L) resumed.countDown()
+                    }
+                })
+
+                val contract = ActivityResultContracts.StartActivityForResult()
+                val launcher = host.activityResultRegistry.register("pick", contract) { lock.documentReturned() }
+
+                lock.documentLaunched(SystemClock.elapsedRealtime())
+                launcher.launch(Intent(host, ComponentActivity::class.java))
+            }
+
+            val selection = checkNotNull(monitor.waitForActivityWithTimeout(10_000))
+            assertTrue(stopped.await(10, TimeUnit.SECONDS))
+            assertTrue(lock.isLocked.value)
+
+            instrumentation.runOnMainSync { selection.finish() }
+            assertTrue(resumed.await(10, TimeUnit.SECONDS))
+            assertFalse(lock.isLocked.value)
+
+            instrumentation.runOnMainSync {
+                lock.onBackground()
+                lock.onForeground(SystemClock.elapsedRealtime(), deviceUnlocked = true)
+                assertTrue(lock.isLocked.value)
+            }
+        } finally {
+            instrumentation.removeMonitor(monitor)
+        }
+    }
+
     private fun enter(digits: List<Int>) {
         digits.forEach { compose.onNodeWithText(it.toString()).performClick() }
     }
@@ -211,11 +319,19 @@ class PinScreenLayoutTest {
         }
     }
 
-    private class MemoryPinManager(private var code: String? = null) : PinManager {
+    private class MemoryPinManager(
+        private var code: String? = null,
+    ) : PinManager {
         val saved get() = code != null
+
         override suspend fun hasPin() = saved
+
         override suspend fun savePin(pin: String) { code = pin }
+
         override suspend fun validatePin(pin: String) = pin == code
+
+        override suspend fun login(pin: String) = if (pin == code) PinMatch.Current else PinMatch.Denied
+
         override suspend fun clearPin() { code = null }
     }
 }

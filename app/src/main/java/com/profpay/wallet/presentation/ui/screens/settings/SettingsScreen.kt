@@ -24,6 +24,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -54,6 +55,7 @@ import com.profpay.wallet.presentation.viewmodel.settings.SettingsEvent
 import com.profpay.wallet.presentation.viewmodel.settings.SettingsViewModel
 import com.profpay.wallet.presentation.viewmodel.settings.ThemeState
 import com.profpay.wallet.presentation.viewmodel.settings.ThemeViewModel
+import com.profpay.wallet.security.EmergencyPrivacy
 
 @Composable
 fun SettingsScreen(
@@ -120,8 +122,10 @@ internal fun SettingsContent(
     var choosingTheme by rememberSaveable { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
     val preferences = sharedPref()
-    val autoAml = preferences.booleanSetting(AUTO_CHECK_AML, true)
-    val biometric = !preferences.booleanSetting(BIOMETRY_HIDDEN, false) &&
+    val privateMode = EmergencyPrivacy.active(LocalContext.current)
+    val autoAml = !privateMode && preferences.booleanSetting(AUTO_CHECK_AML, true)
+    val biometric = !privateMode &&
+        !preferences.booleanSetting(BIOMETRY_HIDDEN, false) &&
         preferences.booleanSetting(BIOMETRIC_LOGIN, true)
     val telegram = telegramNotifications && (profileState as? ProfileState.Ready)?.profile?.linked == true
 

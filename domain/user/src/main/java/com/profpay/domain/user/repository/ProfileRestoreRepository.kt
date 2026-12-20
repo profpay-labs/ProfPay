@@ -17,7 +17,25 @@ data class LocalProfileForRestore(
     val enrollment: Boolean,
     val consentAccepted: Boolean,
     val expectedUserId: Long?,
+    val installationSecret: String? = null,
+    val recoveryCode: String? = null,
+    val mergeToken: String? = null,
 )
+
+data class ProfileMergeOffer(
+    val token: String,
+    val walletCount: Int,
+    val requiresApproval: Boolean,
+    val hasRecoveryFile: Boolean,
+    val protectedAfterMerge: Boolean = hasRecoveryFile,
+    val keepsRecoveryFile: Boolean = false,
+)
+
+class ProfileMergeRequired(val offer: ProfileMergeOffer) : Exception()
+
+enum class RestoreAdmission { Allowed, Waiting, Denied, InvalidRecoveryFile }
+
+class ProfileAccessRequired(val admission: RestoreAdmission) : Exception()
 
 data class WalletForRestore(val general: AddressForRestore, val sots: List<SotForRestore>)
 data class AddressForRestore(val address: String, val pubKey: String)

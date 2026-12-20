@@ -5,6 +5,7 @@ import android.util.Log
 import com.profpay.core.common.di.IoDispatcher
 import com.profpay.core.crypto.EcdsaSigner
 import com.profpay.core.crypto.util.ByteUtils
+import com.profpay.core.security.InstallationSecret
 import com.profpay.core.security.lock.AppLockManager
 import com.profpay.core.tron.api.TronAddressApi
 import com.profpay.domain.security.PrivateKeyProvider
@@ -46,11 +47,15 @@ class RestoreLocalProfile @Inject constructor(
     private val lockManager: AppLockManager,
     private val prefs: SharedPreferences,
     @param:IoDispatcher private val io: CoroutineDispatcher,
+    private val installationSecret: InstallationSecret,
 ) : WalletEnrollment {
     private val mutex = Mutex()
     private var checkedAppId: String? = null
+    private var checkedReserve: String? = null
 
-    suspend operator fun invoke() = withContext(io) {
+    suspend operator fun invoke() = synchronize()
+
+    suspend fun synchronize(recoveryCode: String? = null, force: Boolean = false) = withContext(io) {
         mutex.withLock {
             if (lockManager.requiresUnlock()) return@withLock
 
@@ -58,26 +63,45 @@ class RestoreLocalProfile @Inject constructor(
             if (roots.isEmpty()) return@withLock
 
             val appId = initializer.installationId()
-            if (checkedAppId == appId && profiles.exists()) return@withLock
+            val reserve = centralAddresses.get()?.address
+            if (!force && checkedAppId == appId && checkedReserve == reserve && profiles.exists()) return@withLock
 
             for (root in roots) storage.repairIncompleteWallet(root.walletId)
 
-            val verified = verify(appId, roots, pending = null, expectedOwner = null)
+            val registered = state.getAppState() as? AppState.Registered
+            val verified = verify(appId, roots, pending = null, expectedOwner = registered?.userId, recoveryCode = recoveryCode)
             profiles.create(verified)
             checkedAppId = verified.appId
+            checkedReserve = reserve
         }
     }
 
-    override suspend fun enroll(data: WalletAddressesData, importing: Boolean, owner: Long?): UserProfile = withContext(io) {
+    override suspend fun enroll(data: WalletAddressesData, importing: Boolean, owner: Long?): UserProfile =
+        enroll(data, importing, owner, recoveryCode = null)
+
+    override suspend fun recover(data: WalletAddressesData, owner: Long?, recoveryCode: String): UserProfile =
+        enroll(data, importing = true, owner, recoveryCode)
+
+    override suspend fun merge(data: WalletAddressesData, mergeToken: String, recoveryCode: String?): UserProfile =
+        enroll(data, importing = true, owner = null, recoveryCode = recoveryCode, mergeToken = mergeToken)
+
+    private suspend fun enroll(
+        data: WalletAddressesData,
+        importing: Boolean,
+        owner: Long?,
+        recoveryCode: String?,
+        mergeToken: String? = null,
+    ): UserProfile = withContext(io) {
         mutex.withLock {
             check(!lockManager.requiresUnlock())
 
             val current = state.getAppState()
             check(current != AppState.NeedsProfileRestore)
             val registered = current as? AppState.Registered
-            if (registered != null && owner != null) check(registered.userId == owner)
 
             val roots = addresses.getAllGeneralAddresses().sortedBy { it.walletId }
+            if (mergeToken != null) check(registered != null && roots.isNotEmpty() && importing)
+
             if (registered == null && !importing && !centralAddresses.exists()) {
                 val reserve = tron.generateSingleAddress()
                 centralAddresses.insert(
@@ -90,7 +114,10 @@ class RestoreLocalProfile @Inject constructor(
             }
 
             // При добавлении нового кошелька доказываем владение и прежним корнем.
-            verify(initializer.installationId(), roots.take(1), data, registered?.userId ?: owner)
+            verify(
+                initializer.installationId(), roots.take(1), data, registered?.userId ?: owner,
+                recoveryCode = recoveryCode, mergeToken = mergeToken,
+            )
         }
     }
 
@@ -99,6 +126,8 @@ class RestoreLocalProfile @Inject constructor(
         roots: List<WalletAddressLocal>,
         pending: WalletAddressesData?,
         expectedOwner: Long?,
+        recoveryCode: String? = null,
+        mergeToken: String? = null,
     ): UserProfile {
         val token = initializer.deviceToken() ?: throw DeviceUnavailable()
         val local = mutableMapOf<String, WalletAddressLocal>()
@@ -150,6 +179,9 @@ class RestoreLocalProfile @Inject constructor(
             enrollment = pending != null,
             consentAccepted = prefs.getBoolean(PrefKeys.ACCEPTED_RULES, false),
             expectedUserId = expectedOwner,
+            installationSecret = installationSecret.getOrCreate(),
+            recoveryCode = recoveryCode,
+            mergeToken = mergeToken,
         )
 
         return remote.restore(profile) { address, message ->

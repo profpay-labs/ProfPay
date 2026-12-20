@@ -59,6 +59,15 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".SecondaryActivity"
+            android:exported="false"
+            android:process=":secondary"
+            android:screenOrientation="portrait"
+            android:windowSoftInputMode="adjustResize"
+            android:theme="@style/Theme.MyFirstAndroidApp"
+            tools:ignore="DiscouragedApi,LockedOrientationActivity" />
+
         <provider
             android:name="androidx.startup.InitializationProvider"
             android:authorities="${applicationId}.androidx-startup"

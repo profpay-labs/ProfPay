@@ -110,7 +110,7 @@ class WalletSystemViewModelTest {
         coEvery { registration.enroll(any(), true, 1L) } returns profile
         coEvery { creation.insertNewCryptoAddresses(any(), profile) } returns 7L
 
-        val recovery = WalletAddedViewModel(registration, creation, manager)
+        val recovery = WalletAddedViewModel(registration, creation, manager, mockk(), mockk())
         val root = RecoveredAddressData.AddressInfo("root", "public", 0, 0)
         val imported = RecoveryResult.Success.Import(RecoveredAddressData(byteArrayOf(), listOf(root)), 1L)
         recovery.onWalletRecoveryClicked(imported).join()
@@ -128,7 +128,7 @@ class WalletSystemViewModelTest {
         coEvery { creation.restoreDeletedWallet(confirmation) } coAnswers { commit.await() }
         every { manager.hasActiveWallet() } returns true
 
-        val recovery = WalletAddedViewModel(mockk(), creation, manager)
+        val recovery = WalletAddedViewModel(mockk(), creation, manager, mockk(), mockk())
         repeat(2) { recovery.onWalletRecoveryClicked(confirmation) }
         runCurrent()
         assertEquals(WalletCreationState.Saving, recovery.creation.value)
@@ -150,7 +150,7 @@ class WalletSystemViewModelTest {
         active.value = ActiveWalletManager.NO_WALLET_ID
         every { manager.hasActiveWallet() } returns false
 
-        val recovery = WalletAddedViewModel(mockk(), creation, manager)
+        val recovery = WalletAddedViewModel(mockk(), creation, manager, mockk(), mockk())
         recovery.onWalletRecoveryClicked(confirmation).join()
 
         assertEquals(WalletCreationState.Saved(needsSelection = false), recovery.creation.value)

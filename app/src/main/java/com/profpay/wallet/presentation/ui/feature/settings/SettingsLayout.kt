@@ -92,13 +92,13 @@ internal fun SettingsLayout(
 }
 
 @Composable
-internal fun SettingsBackBar(title: String, onBack: () -> Unit) {
+internal fun SettingsBackBar(title: String, onBack: () -> Unit, contentColor: Color = Color.White) {
     Box(
         modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 4.dp),
         contentAlignment = Alignment.Center,
     ) {
         IconButton(onClick = onBack, modifier = Modifier.align(Alignment.CenterStart)) {
-            Icon(painterResource(R.drawable.pp_back), "Назад", tint = Color.White)
+            Icon(painterResource(R.drawable.pp_back), "Назад", tint = contentColor)
         }
 
         ConnectionCapsule(Modifier.align(Alignment.CenterEnd).padding(end = 8.dp), compact = true)
@@ -106,7 +106,7 @@ internal fun SettingsBackBar(title: String, onBack: () -> Unit) {
         Text(
             text = title,
             modifier = Modifier.padding(horizontal = if (LocalConnection.current.issue == null) 48.dp else 60.dp, vertical = 8.dp),
-            color = Color.White,
+            color = contentColor,
             style = MaterialTheme.typography.bodyLarge,
             fontSize = 17.sp,
             textAlign = TextAlign.Center,

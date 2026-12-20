@@ -1,8 +1,5 @@
 package com.profpay.wallet.presentation.ui.feature.wallet.walletSystem
 
-import android.content.ClipData
-import android.content.ClipDescription
-import android.os.PersistableBundle
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -33,6 +30,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import com.profpay.wallet.presentation.ui.shared.utils.sensitiveTextClip
 
 @Composable
 internal fun WalletSeed(loadSeed: suspend () -> String, onHide: () -> Unit) {
@@ -73,10 +71,7 @@ internal fun WalletSeed(loadSeed: suspend () -> String, onHide: () -> Unit) {
                     modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
                     onClick = {
                         scope.launch {
-                            val clip = ClipData.newPlainText("", value)
-                            clip.description.extras = PersistableBundle().apply {
-                                putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
-                            }
+                            val clip = sensitiveTextClip(value)
 
                             copyResult = try {
                                 clipboard.setClipEntry(clip.toClipEntry())

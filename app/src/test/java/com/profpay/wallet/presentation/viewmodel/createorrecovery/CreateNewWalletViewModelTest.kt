@@ -1,5 +1,6 @@
 package com.profpay.wallet.presentation.viewmodel.createorrecovery
 
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import com.profpay.domain.wallet.model.GeneratedWalletData
 import com.profpay.domain.wallet.repository.WalletGenerationRepository
@@ -38,7 +39,7 @@ class CreateNewWalletViewModelTest {
 
     @Test
     fun openingConfirmationWithoutAnActiveSessionDoesNotGenerateAnotherWallet() = runTest {
-        model = CreateNewWalletViewModel(repository)
+        model = CreateNewWalletViewModel(repository, SavedStateHandle())
         runCurrent()
 
         assertSame(CreateNewWalletState.Loading, model.state.value)
@@ -54,7 +55,7 @@ class CreateNewWalletViewModelTest {
             fresh
         }
 
-        model = CreateNewWalletViewModel(repository)
+        model = CreateNewWalletViewModel(repository, SavedStateHandle())
         model.start()
         model.start()
         runCurrent()
@@ -67,10 +68,33 @@ class CreateNewWalletViewModelTest {
     }
 
     @Test
+    fun resumingKeepsTheOriginalAndRecreatingTheProcessNeverReplacesIt() = runTest {
+        val saved = SavedStateHandle()
+        val wallet = mockk<GeneratedWalletData>()
+        coEvery { repository.generateNewWallet() } returns wallet
+
+        model = CreateNewWalletViewModel(repository, saved)
+        model.start()
+        runCurrent()
+        model.start()
+
+        assertSame(wallet, (model.state.value as CreateNewWalletState.Success).walletData)
+        assertSame(true, saved.get<Boolean>(saved.keys().single()))
+        model.viewModelScope.cancel()
+
+        model = CreateNewWalletViewModel(repository, saved)
+        model.start()
+        runCurrent()
+
+        assertSame(CreateNewWalletState.Expired, model.state.value)
+        coVerify(exactly = 1) { repository.generateNewWallet() }
+    }
+
+    @Test
     fun generationFailureDoesNotFallBackToReplayedWallet() = runTest {
         coEvery { repository.generateNewWallet() } throws IllegalStateException()
 
-        model = CreateNewWalletViewModel(repository)
+        model = CreateNewWalletViewModel(repository, SavedStateHandle())
         model.start()
         model.start()
         runCurrent()

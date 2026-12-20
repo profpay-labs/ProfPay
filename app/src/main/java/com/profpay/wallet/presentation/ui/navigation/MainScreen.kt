@@ -1,15 +1,19 @@
 package com.profpay.wallet.presentation.ui.navigation
 
 import android.annotation.SuppressLint
-import android.os.Build
-import androidx.annotation.RequiresApi
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.navigation.NavDestination
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavDestination.Companion.hierarchy
@@ -18,17 +22,44 @@ import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.profpay.core.common.WalletSpace
+import com.profpay.wallet.notification.NotificationOpenViewModel
 import com.profpay.wallet.presentation.ui.components.custom.LocalBottomPadding
 import com.profpay.wallet.presentation.ui.navigation.graphs.settingsTabNavGraph
 import com.profpay.wallet.presentation.ui.navigation.graphs.smartContractsTabNavGraph
 import com.profpay.wallet.presentation.ui.navigation.graphs.walletTabNavGraph
+import com.profpay.wallet.presentation.ui.screens.settings.LoginWarning
+import com.profpay.wallet.presentation.viewmodel.settings.WalletDevicesViewModel
 import kotlinx.coroutines.launch
 
-@RequiresApi(Build.VERSION_CODES.S)
 @SuppressLint("UnusedMaterial3ScaffoldPaddingParameter")
 @Composable
-fun MainScreen(navController: NavHostController = rememberNavController()) {
+fun MainScreen(
+    notifications: NotificationOpenViewModel,
+    navController: NavHostController = rememberNavController(),
+) {
     val walletPager = rememberPagerState { 2 }
+    val devices = hiltViewModel<WalletDevicesViewModel>()
+    val entry by navController.currentBackStackEntryAsState()
+
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+
+    LaunchedEffect(lifecycle, navController, notifications, walletPager) {
+        if (WalletSpace.current != WalletSpace.Primary) return@LaunchedEffect
+
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            notifications.openWhenUnlocked { route ->
+                if (route == Route.WalletDetails) {
+                    if (navController.currentDestination?.hasRoute<Route.WalletDetails>() != true) {
+                        navController.navigate(Route.WalletDetails)
+                    }
+                    walletPager.requestScrollToPage(1)
+                } else {
+                    navController.navigate(route) { launchSingleTop = true }
+                }
+            }
+        }
+    }
 
     Scaffold(
         bottomBar = {
@@ -36,14 +67,23 @@ fun MainScreen(navController: NavHostController = rememberNavController()) {
         },
     ) { padding ->
         CompositionLocalProvider(LocalBottomPadding provides padding.calculateBottomPadding().value) {
-            HomeNavHost(navController, walletPager)
+            Box {
+                HomeNavHost(navController, walletPager, devices)
+
+                LoginWarning(devices, viewingDevices = entry?.destination?.hasRoute<Route.SettingsDevices>() == true) {
+                    navController.navigate(Route.SettingsDevices()) { launchSingleTop = true }
+                }
+            }
         }
     }
 }
 
-@RequiresApi(Build.VERSION_CODES.S)
 @Composable
-private fun HomeNavHost(navController: NavHostController, walletPager: PagerState) {
+private fun HomeNavHost(
+    navController: NavHostController,
+    walletPager: PagerState,
+    devices: WalletDevicesViewModel,
+) {
     NavHost(
         navController = navController,
         startDestination = Route.Wallet,
@@ -55,7 +95,7 @@ private fun HomeNavHost(navController: NavHostController, walletPager: PagerStat
         walletTabNavGraph(navController, walletPager)
 
         // Settings tab
-        settingsTabNavGraph(navController)
+        settingsTabNavGraph(navController, devices)
     }
 }
 
@@ -86,7 +126,7 @@ internal fun HomeBottomBar(navController: NavHostController, walletPager: PagerS
         val root = when (tab) {
             BottomBarTab.Profile -> Route.WalletDetails
             BottomBarTab.Settings -> Route.Settings
-            BottomBarTab.SmartContracts -> Route.SmartContractList
+            BottomBarTab.SmartContracts -> Route.SmartContractList()
         }
 
         if (!current.hasRoute(root::class)) {
@@ -110,6 +150,7 @@ private fun shouldShowBottomBar(destination: NavDestination?): Boolean {
             dest.hasRoute<Route.WalletSots>() ||
             dest.hasRoute<Route.SettingsNotifications>() ||
             dest.hasRoute<Route.SettingsSecurity>() ||
+            dest.hasRoute<Route.SettingsDevices>() ||
             dest.hasRoute<Route.SettingsAccount>() ||
             dest.hasRoute<Route.SettingsAml>()
     }

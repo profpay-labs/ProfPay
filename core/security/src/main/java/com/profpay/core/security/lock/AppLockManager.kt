@@ -2,46 +2,69 @@ package com.profpay.core.security.lock
 
 import com.profpay.domain.security.repository.PinManager
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import javax.inject.Inject
 import javax.inject.Singleton
 
-/**
- * Менеджер блокировки приложения.
- *
- * Отвечает за in-memory состояние: заблокировано приложение или нет.
- * При уходе в background — блокируем, при успешном вводе PIN — разблокируем.
- */
 @Singleton
 class AppLockManager @Inject constructor(
     private val pinManager: PinManager,
 ) {
     private val _isLocked = MutableStateFlow(true)
-    val isLocked: StateFlow<Boolean> = _isLocked.asStateFlow()
+    val isLocked = _isLocked.asStateFlow()
 
-    /**
-     * Блокирует приложение (при уходе в background).
-     */
+    // Только в памяти процесса. Запуск и результат приходят в главном потоке Activity.
+    private var pickerStartedAt: Long? = null
+    private var pickerReturned = false
+
     fun lock() {
+        cancelDocumentReturn()
         _isLocked.value = true
     }
 
-    /**
-     * Разблокирует приложение (после успешного ввода PIN).
-     */
     fun unlock() {
+        cancelDocumentReturn()
         _isLocked.value = false
     }
 
-    /**
-     * Проверяет, требуется ли блокировка.
-     * Если PIN не установлен — блокировка не нужна.
-     */
-    suspend fun shouldLock(): Boolean = pinManager.hasPin()
+    fun documentLaunched(elapsedMillis: Long) {
+        if (!_isLocked.value) {
+            pickerStartedAt = elapsedMillis
+            pickerReturned = false
+        }
+    }
 
-    /**
-     * Проверяет, требуется ли разблокировка прямо сейчас.
-     */
+    fun documentReturned() {
+        pickerReturned = pickerStartedAt != null
+    }
+
+    fun cancelDocumentReturn() {
+        pickerStartedAt = null
+        pickerReturned = false
+    }
+
+    fun onBackground() {
+        // Пока открыт проводник, ключи для подписи тоже заблокированы.
+        if (_isLocked.value || pickerReturned) cancelDocumentReturn()
+        _isLocked.value = true
+    }
+
+    fun onForeground(elapsedMillis: Long, deviceUnlocked: Boolean) {
+        val startedAt = pickerStartedAt
+        val quickReturn = startedAt != null && elapsedMillis - startedAt in 0 until DOCUMENT_TIMEOUT_MS
+
+        if (!deviceUnlocked) {
+            lock()
+        } else if (pickerReturned && quickReturn) {
+            unlock()
+        } else {
+            cancelDocumentReturn()
+        }
+    }
+
     suspend fun requiresUnlock(): Boolean = pinManager.hasPin() && _isLocked.value
+
+    private companion object {
+        const val DOCUMENT_TIMEOUT_MS = 60_000L
+    }
 }

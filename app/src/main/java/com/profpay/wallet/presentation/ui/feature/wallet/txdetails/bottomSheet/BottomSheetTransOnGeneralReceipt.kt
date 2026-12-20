@@ -58,15 +58,13 @@ internal fun BottomSheetTransOnGeneralReceipt(
         quote = when {
             issue != null -> CommissionUiState.Error(issue.title)
             token == null -> CommissionUiState.Error("Баланс актива недоступен")
-            else -> viewModel.prepareTransaction(addressWithTokens, transaction.amount)
+            else -> viewModel.prepareTransaction(addressWithTokens, transaction.amount, transaction.tokenName)
         }
     }
 
     LaunchedEffect(event) {
         when (val result = event) {
-            is TransferUiEvent.Success -> messages.success(
-                "Отправлено ${transaction.amount.toTokenAmount().feeAmount()} ${transaction.tokenName}",
-            )
+            is TransferUiEvent.Success -> messages.success("Перевод на главную соту подтверждён")
             is TransferUiEvent.Pending -> messages.notices.showInfoSnackbar("Статус перевода", result.message, "Закрыть")
             is TransferUiEvent.Error -> messages.critical("Перевод валюты невозможен", result.message)
             TransferUiEvent.Idle, TransferUiEvent.Loading -> return@LaunchedEffect
@@ -87,10 +85,11 @@ internal fun BottomSheetTransOnGeneralReceipt(
             viewModel.onConfirmTransaction(
                 addressWithTokens = addressWithTokens,
                 commission = fee,
-                walletId = transaction.walletId,
                 tokenEntity = token,
                 amount = transaction.amount,
                 commissionResult = result,
+                sourceTransactionId = transaction.transactionId,
+                expectedReceived = amountToReceive(transaction, fee, activationFee),
             )
         },
     )
@@ -109,7 +108,9 @@ internal fun GeneralReceiptConfirmation(
     val styles = MaterialTheme.typography
     val colors = MaterialTheme.colorScheme
     val result = quote.resultOrNull
-    val fee = result?.commission?.toBigIntegerOrNull()?.takeIf { it.signum() >= 0 }
+    val fee = result?.commission?.toBigIntegerOrNull()?.takeIf { it.signum() > 0 }
+    val received = fee?.let { amountToReceive(transaction, it, activationFee) }
+    val validAmount = received != null && received.signum() > 0
 
     TransactionSheet(title = "На главную соту", onDismiss = { if (!sending) onDismiss() }) {
         Text("${transaction.amount.toTokenAmount().feeAmount()} ${transaction.tokenName}", style = styles.headlineLarge)
@@ -121,7 +122,10 @@ internal fun GeneralReceiptConfirmation(
             fee == null -> Text("Не удалось определить комиссию", color = colors.error)
             else -> {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Комиссия", style = styles.bodyMedium)
+                    Text(
+                        if (transaction.tokenName == "USDT") "Комиссия с Системного TRX" else "Комиссия",
+                        style = styles.bodyMedium,
+                    )
                     Text("${fee.toTokenAmount().feeAmount()} TRX", style = styles.bodySmall)
                 }
                 if (activationFee != null) {
@@ -133,18 +137,28 @@ internal fun GeneralReceiptConfirmation(
             }
         }
 
-        Text(
-            text = "Комиссия списывается в TRX и зависит от количества AML-отчётов, оплаченных услуг и проверок.",
-            style = styles.bodyMedium,
-            color = colors.onSurfaceVariant,
-        )
+        if (validAmount) {
+            Text("К зачислению ${received.toTokenAmount().feeAmount()} ${transaction.tokenName}", style = styles.bodyMedium)
+        } else if (fee != null) {
+            Text("Сумма к зачислению должна быть больше нуля", color = colors.error)
+        }
 
         Button(
-            enabled = result != null && fee != null && !sending && LocalConnection.current.issue == null,
+            enabled = result != null && fee != null && validAmount && !sending && LocalConnection.current.issue == null,
             onClick = { if (result != null && fee != null) onConfirm(result, fee) },
             modifier = Modifier.fillMaxWidth().padding(top = 8.dp).heightIn(min = 50.dp).protectFromTapjacking(),
         ) {
             Text(if (sending) "Перевод обрабатывается" else "Подтвердить", style = styles.bodyLarge)
         }
     }
+}
+
+private fun amountToReceive(
+    transaction: TransactionSummary,
+    commission: BigInteger,
+    activationFee: BigInteger?,
+): BigInteger = if (transaction.tokenName == "TRX") {
+    transaction.amount - commission - (activationFee ?: BigInteger.ZERO)
+} else {
+    transaction.amount
 }

@@ -32,8 +32,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
@@ -63,7 +63,8 @@ internal fun TransferConfirmation(
     val colors = MaterialTheme.colorScheme
 
     Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-        val compact = LocalConfiguration.current.screenHeightDp < 715
+        val windowHeight = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
+        val compact = windowHeight < 715.dp
         val inset = if (compact) 12.dp else 16.dp
 
         Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {

@@ -75,6 +75,11 @@ fun NavGraphBuilder.walletSetupNavGraph(navController: NavController) {
         composable<Route.RecoveringWalletAddingFromWalletSystem> {
             RecoveringWalletAddingScreen(
                 goToBack = { navController.navigateUp() },
+                goToRecoveryFile = {
+                    navController.navigate(Route.SettingsDevices(afterMerge = true)) {
+                        popUpTo<Route.Wallet> { inclusive = false }
+                    }
+                },
                 goToHome = {
                     navController.navigate(Route.Wallet) {
                         popUpTo<Route.Wallet> { inclusive = false }

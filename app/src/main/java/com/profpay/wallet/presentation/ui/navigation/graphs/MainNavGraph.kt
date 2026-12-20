@@ -1,17 +1,13 @@
 package com.profpay.wallet.presentation.ui.navigation.graphs
 
-import android.os.Build
-import androidx.annotation.RequiresApi
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.compose.composable
+import com.profpay.wallet.notification.NotificationOpenViewModel
 import com.profpay.wallet.presentation.ui.navigation.MainScreen
 import com.profpay.wallet.presentation.ui.navigation.Route
 
-//import com.profpay.wallet.ui.app.navigation.HomeScreen
-
-@RequiresApi(Build.VERSION_CODES.S)
-fun NavGraphBuilder.mainNavGraph() {
+fun NavGraphBuilder.mainNavGraph(notifications: NotificationOpenViewModel) {
     composable<Route.MainGraph> {
-        MainScreen()
+        MainScreen(notifications = notifications)
     }
 }

@@ -163,6 +163,7 @@ internal fun RecoveryContent(
     onBack: () -> Unit,
     onSubmit: (String) -> Unit,
     modifier: Modifier = Modifier,
+    verificationAddress: String? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val keyboard = if (colors.isGraphite) Color(0xFF1D242B) else Color(0xFFE1E6F0)
@@ -203,7 +204,7 @@ internal fun RecoveryContent(
                             PhraseLengthMenu(phrase, enabled = !checking, compact = true)
                         } else {
                             BasicText(
-                                text = "Восстановление",
+                                text = if (verificationAddress == null) "Восстановление" else "Проверка копии",
                                 style = MaterialTheme.typography.bodyLarge.copy(color = Color.White),
                                 maxLines = 1,
                                 autoSize = TextAutoSize.StepBased(10.sp, 16.sp),
@@ -213,7 +214,7 @@ internal fun RecoveryContent(
 
                     if (!compact) {
                         Text(
-                            "Введите seed-фразу",
+                            verificationAddress ?: "Введите seed-фразу",
                             modifier = Modifier.padding(top = spacing / 2, bottom = spacing / 4),
                             style = MaterialTheme.typography.headlineSmall,
                             textAlign = TextAlign.Center,
@@ -252,7 +253,7 @@ internal fun RecoveryContent(
 
                     Spacer(Modifier.weight(1f))
                     Text(
-                        "Никому не сообщайте seed-фразу",
+                        verificationAddress ?: "Никому не сообщайте seed-фразу",
                         Modifier.padding(vertical = 10.dp),
                         fontSize = 13.sp,
                         color = colors.onSurfaceVariant,

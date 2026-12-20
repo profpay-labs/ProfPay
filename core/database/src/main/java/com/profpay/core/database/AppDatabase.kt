@@ -14,7 +14,7 @@ import java.math.BigInteger
 
 // Создание Базы Данных
 @Database(
-    version = 4,
+    version = 5,
     entities = [
         AddressEntity::class,
         TokenEntity::class,
@@ -24,6 +24,8 @@ import java.math.BigInteger
         TransactionEntity::class,
         HistoryCursor::class,
         TransferAttempt::class,
+        AddressActivation::class,
+        AddressActivationRequest::class,
         BalanceRefresh::class,
         WalletSync::class,
         ShownNotification::class,
@@ -62,6 +64,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun getWalletSyncDao(): WalletSyncDao
 
     abstract fun getTransferAttemptDao(): TransferAttemptDao
+
+    abstract fun getAddressActivationDao(): AddressActivationDao
 
     abstract fun getPendingTransactionDao(): PendingTransactionDao
 

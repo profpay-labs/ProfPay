@@ -1,8 +1,12 @@
 package com.profpay.wallet.presentation.ui.screens.createOrRecoveryWallet
 
+import android.content.ActivityNotFoundException
+import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
@@ -41,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -58,9 +63,13 @@ import com.profpay.wallet.presentation.ui.components.custom.SwipeToConfirm
 import com.profpay.wallet.presentation.ui.components.custom.walletNavigationPadding
 import com.profpay.wallet.presentation.ui.connection.ConnectionSignal
 import com.profpay.wallet.presentation.ui.connection.LocalConnection
+import com.profpay.wallet.presentation.ui.feature.createOrRecoveryWallet.MergeApprovalSheet
+import com.profpay.wallet.presentation.ui.feature.createOrRecoveryWallet.ProfileMergeSheet
 import com.profpay.wallet.presentation.ui.feature.createOrRecoveryWallet.RecoveryAddressesSheet
+import com.profpay.wallet.presentation.ui.feature.createOrRecoveryWallet.RecoveryLoginSheet
 import com.profpay.wallet.presentation.ui.feature.createOrRecoveryWallet.RecoveryPrism
 import com.profpay.wallet.presentation.ui.feature.createOrRecoveryWallet.activeCellAddresses
+import com.profpay.wallet.presentation.ui.feature.settings.ProfileRecoveryFileDialog
 import com.profpay.wallet.presentation.ui.feature.splash.prismBackdrop
 import com.profpay.wallet.presentation.ui.feature.wallet.walletInfo.WalletRefreshIndicator
 import com.profpay.wallet.presentation.ui.theme.applyWalletBars
@@ -70,6 +79,7 @@ import com.profpay.wallet.presentation.viewmodel.createorrecovery.RecoverWalletV
 import com.profpay.wallet.presentation.viewmodel.createorrecovery.WalletAddedViewModel
 import com.profpay.wallet.presentation.viewmodel.createorrecovery.WalletCreationState
 import kotlinx.coroutines.delay
+import kotlin.time.Duration.Companion.milliseconds
 
 private class RecoveryPreview(
     recovery: RecoveryResult.Success?
@@ -84,6 +94,7 @@ fun RecoveringWalletAddingScreen(
     goToBack: () -> Unit,
     viewModel: RecoverWalletViewModel = hiltViewModel(),
     added: WalletAddedViewModel = hiltViewModel(),
+    goToRecoveryFile: () -> Unit = goToHome,
 ) {
     val result by viewModel.recoveryResult.collectAsStateWithLifecycle()
     val state by added.creation.collectAsStateWithLifecycle()
@@ -93,12 +104,24 @@ fun RecoveringWalletAddingScreen(
 
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val openHome by rememberUpdatedState(goToHome)
+    val openRecoveryFile by rememberUpdatedState(goToRecoveryFile)
     val activity = LocalActivity.current as? ComponentActivity
+    val resolver = LocalContext.current.contentResolver
 
     val dark = MaterialTheme.colorScheme.isGraphite
 
     // На время выхода оставляем в кадре только публичные данные, без материала ключей.
     var outgoing by remember { mutableStateOf<RecoveryPreview?>(null) }
+    var pickingFile by rememberSaveable { mutableStateOf(false) }
+    var recoveryUri by remember { mutableStateOf<Uri?>(null) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        pickingFile = false
+        added.documentReturned()
+
+        if ((added.creation.value as? WalletCreationState.Failed)?.canOpenRecoveryFile == true) {
+            recoveryUri = uri
+        }
+    }
 
     LifecycleResumeEffect(activity, dark) {
         activity?.applyWalletBars(dark, immersive = true)
@@ -110,6 +133,7 @@ fun RecoveringWalletAddingScreen(
         if (outgoing != null || current == WalletCreationState.Saving || current is WalletCreationState.Saved) return
 
         outgoing = preview
+        added.cancelRecovery()
         viewModel.clearRecoveryResult()
         goToBack()
     }
@@ -119,11 +143,11 @@ fun RecoveringWalletAddingScreen(
     val saved = state as? WalletCreationState.Saved
     LaunchedEffect(saved, lifecycle) {
         if (saved != null) {
-            delay(if (saved.needsSelection) 2600L else 900L)
+            delay((if (saved.needsSelection) 2600L else 900L).milliseconds)
             lifecycle.withResumed {
                 outgoing = preview
                 viewModel.clearRecoveryResult()
-                openHome()
+                if (saved.offerRecoveryFile && !saved.needsSelection) openRecoveryFile() else openHome()
             }
         }
     }
@@ -139,7 +163,39 @@ fun RecoveringWalletAddingScreen(
                 added.onWalletRecoveryClicked(recovery)
             }
         },
+        openRecoveryFile = open@{
+            val failure = added.creation.value as? WalletCreationState.Failed ?: return@open
+            if (pickingFile || recoveryUri != null || !failure.canOpenRecoveryFile) return@open
+
+            pickingFile = true
+            added.documentLaunched()
+            try {
+                picker.launch(arrayOf("application/octet-stream", "*/*"))
+            } catch (_: ActivityNotFoundException) {
+                pickingFile = false
+                added.documentUnavailable()
+            } catch (_: SecurityException) {
+                pickingFile = false
+                added.documentUnavailable()
+            }
+        },
+        onMerge = { offer ->
+            if (outgoing == null &&
+                recovery is RecoveryResult.Success.Import &&
+                recovery === viewModel.recoveryResult.value
+            ) {
+                added.confirmMerge(recovery, offer)
+            }
+        },
     )
+
+    val file = recoveryUri
+    if (file != null && recovery != null && (state as? WalletCreationState.Failed)?.canOpenRecoveryFile == true) {
+        ProfileRecoveryFileDialog(fileToOpen = file, dismiss = { recoveryUri = null }) { password ->
+            recoveryUri = null
+            added.restoreFromFile(recovery, resolver, file, password)
+        }
+    }
 }
 
 @Composable
@@ -150,6 +206,8 @@ internal fun RecoveryConfirmation(
     onBack: () -> Unit,
     onConfirm: () -> Unit,
     modifier: Modifier = Modifier,
+    openRecoveryFile: (() -> Unit)? = null,
+    onMerge: ((WalletCreationState.MergeRequired) -> Unit)? = null,
 ) {
     val dark = MaterialTheme.colorScheme.isGraphite
     val connection = LocalConnection.current
@@ -216,16 +274,53 @@ internal fun RecoveryConfirmation(
         )
     }
 
-    if (state is WalletCreationState.Failed || main == null && state == WalletCreationState.Ready) {
-        val failure = state as? WalletCreationState.Failed
-        PrismError(
-            title = failure?.title ?: "Не удалось восстановить кошелёк",
-            message = failure?.message ?: "Для восстановления введите seed-фразу заново.",
-            actionLabel = if (failure?.retryable == true) "Повторить" else "Вернуться к вводу",
-            actionIcon = R.drawable.pp_forward,
-            onAction = if (failure?.retryable == true) onConfirm else onBack,
-            onDismiss = onBack,
-        )
+    val failure = state as? WalletCreationState.Failed
+    val login = failure?.takeIf { it.profileAdmission != null && !it.mergeApproval }
+
+    if (openRecoveryFile != null && (login != null || state == WalletCreationState.Saving)) {
+        // Пока сервер проверяет вход, оставляем открытым то же окно без повторного появления.
+        var checking by remember(main) { mutableStateOf<WalletCreationState.Failed?>(null) }
+        val approval = login ?: checking
+
+        if (approval != null) {
+            RecoveryLoginSheet(
+                address = main,
+                failure = approval,
+                checking = state == WalletCreationState.Saving,
+                onCheck = {
+                    checking = approval
+                    onConfirm()
+                },
+                onOpenFile = {
+                    checking = null
+                    openRecoveryFile()
+                },
+                onCancel = {
+                    if (state == WalletCreationState.Saving) checking = null else onBack()
+                },
+            )
+        }
+    } else if (state is WalletCreationState.MergeRequired) {
+        val confirm = requireNotNull(onMerge)
+        ProfileMergeSheet(state, onConfirm = { confirm(state) }, onCancel = onBack)
+    } else if (failure != null || main == null && state == WalletCreationState.Ready) {
+        if (failure?.mergeApproval == true && openRecoveryFile != null) {
+            MergeApprovalSheet(
+                failure = failure,
+                onCheck = onConfirm,
+                onOpenFile = openRecoveryFile,
+                onCancel = onBack,
+            )
+        } else {
+            PrismError(
+                title = failure?.title ?: "Не удалось восстановить кошелёк",
+                message = failure?.message ?: "Для восстановления введите seed-фразу заново.",
+                actionLabel = if (failure?.retryable == true) "Повторить" else "Вернуться к вводу",
+                actionIcon = R.drawable.pp_forward,
+                onAction = if (failure?.retryable == true) onConfirm else onBack,
+                onDismiss = onBack,
+            )
+        }
     } else if (showAddresses && ready) {
         RecoveryAddressesSheet(addresses, onDismiss = { showAddresses = false })
     }
@@ -252,7 +347,7 @@ private fun RecoveryFooter(
             contentAlignment = Alignment.Center,
             label = "RecoveryAction",
         ) { phase ->
-            if (phase == WalletCreationState.Ready || phase is WalletCreationState.Failed) {
+            if (phase != WalletCreationState.Saving && phase !is WalletCreationState.Saved) {
                 SwipeToConfirm(
                     enabled = enabled,
                     label = if (local) "Сдвиньте для восстановления" else "Сдвиньте для импорта",

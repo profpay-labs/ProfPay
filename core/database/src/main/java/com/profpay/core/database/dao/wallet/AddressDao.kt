@@ -67,6 +67,10 @@ interface AddressDao {
             "WHERE addresses.address_id = :addressId " +
             "AND addresses.blockchain_name = :blockchainName",
     )
+    suspend fun findAddressWithTokens(addressId: Long, blockchainName: String): AddressWithTokens?
+
+    @Transaction
+    @Query("SELECT * FROM addresses WHERE address_id = :addressId AND blockchain_name = :blockchainName")
     fun getAddressWithTokensFlow(
         addressId: Long,
         blockchainName: String,

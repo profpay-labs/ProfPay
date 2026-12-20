@@ -1,6 +1,7 @@
 package com.profpay.data.user.dto
 
 import kotlinx.serialization.Serializable
+import com.profpay.domain.user.repository.RestoreAdmission
 
 @Serializable
 data class ProfileChallengeRequest(val address: String)
@@ -16,7 +17,23 @@ data class ProfileRestoreRequest(
 )
 
 @Serializable
-data class ProfileRestoreResponse(val userId: Long, val appId: String? = null)
+data class ProfileRestoreResponse(
+    val userId: Long? = null,
+    val appId: String? = null,
+    val admission: String = RestoreAdmission.Allowed.name,
+    val merge: MergeOfferDto? = null,
+    val replacedUserId: Long? = null,
+)
+
+@Serializable
+data class MergeOfferDto(
+    val token: String,
+    val walletCount: Int,
+    val requiresApproval: Boolean,
+    val hasRecoveryFile: Boolean,
+    val protectedAfterMerge: Boolean = hasRecoveryFile,
+    val keepsRecoveryFile: Boolean = false,
+)
 
 @Serializable
 internal data class ProfileRestorePayload(
@@ -27,6 +44,10 @@ internal data class ProfileRestorePayload(
     val enrollment: Boolean,
     val consentAccepted: Boolean,
     val expectedUserId: Long?,
+    val deviceModel: String?,
+    val installationSecret: String?,
+    val recoveryCode: String?,
+    val mergeToken: String? = null,
 )
 
 @Serializable

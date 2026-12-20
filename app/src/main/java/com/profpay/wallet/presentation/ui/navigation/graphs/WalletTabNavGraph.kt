@@ -1,7 +1,5 @@
 package com.profpay.wallet.presentation.ui.navigation.graphs
 
-import android.os.Build
-import androidx.annotation.RequiresApi
 import androidx.compose.foundation.pager.PagerState
 import androidx.navigation.NavController
 import androidx.navigation.NavGraphBuilder
@@ -20,7 +18,6 @@ import com.profpay.wallet.presentation.ui.screens.wallet.WalletSotsScreen
 import com.profpay.wallet.presentation.ui.screens.wallet.WalletSystemScreen
 import com.profpay.wallet.presentation.ui.screens.wallet.WalletSystemTRXScreen
 
-@RequiresApi(Build.VERSION_CODES.S)
 fun NavGraphBuilder.walletTabNavGraph(navController: NavController, walletPager: PagerState) {
     navigation<Route.Wallet>(
         startDestination = Route.WalletDetails,
@@ -42,7 +39,7 @@ fun NavGraphBuilder.walletTabNavGraph(navController: NavController, walletPager:
                     navController.navigate(Route.WalletSots)
                 },
                 goToTXDetailsScreen = {
-                    navController.navigate(Route.TransactionDetails)
+                    navController.navigate(Route.TransactionDetails())
                 },
             )
         }
@@ -80,7 +77,7 @@ fun NavGraphBuilder.walletTabNavGraph(navController: NavController, walletPager:
                 },
                 goToBack = { navController.navigateUp() },
                 goToSystemTRX = { navController.navigate(Route.SystemTrx) },
-                goToTXDetailsScreen = { navController.navigate(Route.TransactionDetails) },
+                goToTXDetailsScreen = { navController.navigate(Route.TransactionDetails()) },
                 goToReceive = { id, token -> navController.navigate(Route.WalletReceive(id, token)) },
             )
         }
@@ -122,21 +119,25 @@ fun NavGraphBuilder.walletTabNavGraph(navController: NavController, walletPager:
             WalletSystemTRXScreen(
                 goToBack = { navController.navigateUp() },
                 goToCentralAddressTxHistory = {
-                    navController.navigate(Route.CentralAddressTransactionHistory)
+                    navController.navigate(Route.CentralAddressTransactionHistory())
                 },
             )
         }
 
         // Central Address Tx History
-        composable<Route.CentralAddressTransactionHistory> {
+        composable<Route.CentralAddressTransactionHistory> { entry ->
             CentralAddressTxHistoryScreen(
+                initialTransactionId = entry.toRoute<Route.CentralAddressTransactionHistory>().transactionId,
                 goToBack = { navController.navigateUp() },
             )
         }
 
         // Transaction Details
-        composable<Route.TransactionDetails> {
+        composable<Route.TransactionDetails> { entry ->
+            val route = entry.toRoute<Route.TransactionDetails>()
             TXDetailsScreen(
+                initialTransactionId = route.transactionId,
+                focusAml = route.focusAml,
                 goToBack = { navController.navigateUp() },
             )
         }

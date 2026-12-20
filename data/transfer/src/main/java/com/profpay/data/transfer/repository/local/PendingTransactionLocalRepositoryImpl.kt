@@ -22,7 +22,7 @@ class PendingTransactionLocalRepositoryImpl @Inject constructor(
     }
 
     override suspend fun deleteByTxId(txId: String) {
-        pendingTransactionDao.deletePendingTransactionByTxId(txId)
+        pendingTransactionDao.deleteUntracked(txId)
     }
 
     override suspend fun getExpired(currentTime: Long): List<PendingTransactionLocal> {

@@ -9,6 +9,8 @@ import com.profpay.core.tron.model.SignedTransactionData
 import com.profpay.core.tron.network.TronNodeManager
 import org.bitcoinj.base.internal.ByteUtils
 import org.tron.trident.abi.FunctionEncoder
+import org.tron.trident.api.GrpcAPI
+import org.tron.trident.core.key.KeyPair
 import org.tron.trident.abi.TypeReference
 import org.tron.trident.abi.datatypes.Address
 import org.tron.trident.abi.datatypes.Bool
@@ -41,7 +43,7 @@ class TransactionsImpl @Inject constructor() : TronTransactionsApi {
         privateKey: ByteArray,
         amount: Long,
     ): String {
-        return TronNodeManager.executeWithFailover { node ->
+        return TronNodeManager.executeOnce { node ->
             val wrapper = node.client(ByteUtils.formatHex(privateKey))
 
             try {
@@ -60,7 +62,7 @@ class TransactionsImpl @Inject constructor() : TronTransactionsApi {
         privateKey: String,
         amount: Long,
     ): String {
-        return TronNodeManager.executeWithFailover { node ->
+        return TronNodeManager.executeOnce { node ->
             val wrapper = node.client(privateKey)
 
             try {
@@ -81,12 +83,43 @@ class TransactionsImpl @Inject constructor() : TronTransactionsApi {
     // Signed Transactions (for server broadcast)
     // ══════════════════════════════════════════════════════════════════════
 
+    override fun broadcastSignedTrx(transaction: SignedTransactionData): String =
+        TronNodeManager.executeOnce { node ->
+            val api = node.client(KeyPair.generate().toPrivateKey())
+            try {
+                api.broadcastTransaction(Chain.Transaction.parseFrom(checkNotNull(transaction.signedTxn)))
+            } finally {
+                safeClose(api)
+            }
+        }
+
+    override fun activationCanBeReleased(txId: String, expiresAt: Long): Boolean =
+        TronNodeManager.executeWithFailover { node ->
+            val api = node.client(KeyPair.generate().toPrivateKey())
+            try {
+                val stub = api.blockingStubSolidity
+                val id = GrpcAPI.BytesMessage.newBuilder().setValue(ApiWrapper.parseHex(txId)).build()
+                val confirmed = stub.getTransactionById(id)
+                if (confirmed.hasRawData() && calculateTxId(confirmed).equals(txId, ignoreCase = true)) {
+                    return@executeWithFailover true
+                }
+
+                val solid = stub.getNowBlock2(GrpcAPI.EmptyMessage.getDefaultInstance())
+
+                solid.blockHeader.rawData.timestamp > expiresAt
+            } finally {
+                safeClose(api)
+            }
+        }
+
     override fun getSignedTrxTransaction(
         fromAddress: String,
         toAddress: String,
         privateKey: ByteArray,
         amount: BigInteger,
     ): SignedTransactionData {
+        val amountSun = amount.toNativeTransferAmount()
+
         return TronNodeManager.executeWithFailover { node ->
             val wrapper = node.client(ByteUtils.formatHex(privateKey))
 
@@ -99,7 +132,7 @@ class TransactionsImpl @Inject constructor() : TronTransactionsApi {
 
                 wrapper.enableLocalCreate(blockId, expireTime)
 
-                val txnExt = wrapper.transfer(fromAddress, toAddress, amount.toLong())
+                val txnExt = wrapper.transfer(fromAddress, toAddress, amountSun)
 
                 if (Response.TransactionReturn.response_code.SUCCESS != txnExt.result.code) {
                     throw IllegalException(txnExt.result.message.toStringUtf8())
@@ -262,12 +295,21 @@ class TransactionsImpl @Inject constructor() : TronTransactionsApi {
         privateKey: ByteArray,
         amount: BigInteger,
     ): BandwidthEstimate {
+        val amountSun = amount.toNativeTransferAmount()
+
         return TronNodeManager.executeWithFailover { node ->
             val wrapper = node.client(ByteUtils.formatHex(privateKey))
 
             try {
-                val txnExt = wrapper.transfer(fromAddress, toAddress, amount.toLong())
-                val bandwidthRequired = wrapper.estimateBandwidth(txnExt.transaction)
+                val head = wrapper.getNowBlock()
+                wrapper.enableLocalCreate(
+                    createBlockIdFromBlock(head), head.blockHeader.rawData.timestamp + TRANSACTION_EXPIRE_OFFSET_MS,
+                )
+
+                val transaction = wrapper.transfer(fromAddress, toAddress, amountSun)
+                check(transaction.result.result) { "Could not build native TRX transfer" }
+                val signed = wrapper.signTransaction(transaction)
+                val bandwidthRequired = wrapper.estimateBandwidth(signed)
 
                 BandwidthEstimate(bandwidth = bandwidthRequired + BANDWIDTH_BUFFER)
             } finally {
@@ -367,4 +409,11 @@ class TransactionsImpl @Inject constructor() : TronTransactionsApi {
         const val BANDWIDTH_BUFFER = 50L
         const val TRANSACTION_EXPIRE_OFFSET_MS = 30 * 60 * 1000L // 30 минут
     }
+}
+
+internal fun BigInteger.toNativeTransferAmount(): Long {
+    val amount = toLong()
+    require(amount > 0 && BigInteger.valueOf(amount) == this) { "TRX amount is out of range" }
+
+    return amount
 }

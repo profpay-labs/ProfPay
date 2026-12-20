@@ -1,10 +1,12 @@
 package com.profpay.core.tron.network
 
 import android.util.Log
+import com.profpay.core.tron.BuildConfig
 import io.grpc.Status
 import io.grpc.StatusRuntimeException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.tron.trident.core.ApiWrapper
 
@@ -14,8 +16,8 @@ data class TronNode(
     val grpc: String,
     val solidityGrpc: String,
 ) {
-    // Таймаут задаётся на уровне gRPC. Отмена корутины сама по себе не прерывает blocking stub.
-    internal fun client(key: String) = ApiWrapper(grpc, solidityGrpc, key, 8_000)
+    internal fun client(key: String, timeoutMillis: Int = 8_000) =
+        ApiWrapper(grpc, solidityGrpc, key, timeoutMillis)
 }
 
 /**
@@ -24,10 +26,20 @@ data class TronNode(
  */
 object TronNodeManager {
 
-    private val nodes = listOf(
-        TronNode("45.137.214.148:59151", "45.137.214.148:50061"),
-        // резервные ноды при необходимости
-    )
+    private val nodes = buildList {
+        add(TronNode("45.137.214.148:59151", "45.137.214.148:50061"))
+        if (BuildConfig.TRON_BACKUP_GRPC.isNotBlank()) {
+            add(TronNode(BuildConfig.TRON_BACKUP_GRPC, BuildConfig.TRON_BACKUP_SOLIDITY_GRPC))
+        }
+    }
+
+    fun <T> executeOnce(block: (TronNode) -> T): T = try {
+        block(nodes[currentIndex])
+    } catch (error: CancellationException) {
+        throw error
+    } catch (error: Exception) {
+        throw classify(error)
+    }
 
     @Volatile private var currentIndex = 0
 
@@ -45,11 +57,13 @@ object TronNodeManager {
                 throw e
             } catch (e: Exception) {
                 Log.w(TAG, "TRON request failed (" + e.javaClass.simpleName + ")")
-                lastException = e
+                val failure = classify(e)
+                if (failure !is TronUnavailableException) throw failure
+                lastException = failure
             }
         }
 
-        throw classify(checkNotNull(lastException))
+        throw checkNotNull(lastException)
     }
 
     suspend fun <T> executeWithFailoverSuspend(block: suspend (TronNode) -> T): T {
@@ -66,12 +80,22 @@ object TronNodeManager {
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    Log.w(TAG, "TRON request failed (" + e.javaClass.simpleName + ")")
-                    lastException = e
+                    // Blocking stub оборачивает прерывание потока в статус CANCELLED.
+                    ensureActive()
+
+                    val failure = if (e is StatusRuntimeException && e.status.code == Status.Code.CANCELLED) {
+                        TronUnavailableException(e)
+                    } else {
+                        classify(e)
+                    }
+                    if (failure !is TronUnavailableException) throw failure
+
+                    Log.w(TAG, "TRON read failed (" + e.javaClass.simpleName + ")")
+                    lastException = failure
                 }
             }
 
-            throw classify(checkNotNull(lastException))
+            throw checkNotNull(lastException)
         }
     }
 

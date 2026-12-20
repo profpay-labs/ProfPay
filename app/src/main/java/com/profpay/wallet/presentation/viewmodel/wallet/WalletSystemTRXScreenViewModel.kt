@@ -2,6 +2,7 @@ package com.profpay.wallet.presentation.viewmodel.wallet
 
 import android.content.ContentResolver
 import android.net.Uri
+import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.profpay.core.common.di.IoDispatcher
@@ -11,13 +12,13 @@ import com.profpay.domain.wallet.ActiveWalletManager
 import com.profpay.domain.wallet.model.local.CentralAddressLocal
 import com.profpay.domain.wallet.repository.local.CentralAddressLocalRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
-import javax.inject.Inject
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.withContext
+import javax.inject.Inject
 
 @HiltViewModel
 class WalletSystemTRXScreenViewModel
@@ -29,9 +30,23 @@ class WalletSystemTRXScreenViewModel
         private val lock: AppLockManager,
         @param:IoDispatcher private val ioDispatcher: CoroutineDispatcher,
     ) : ViewModel() {
-        internal val reserve = centralAddressLocalRepository.observe()
+        internal val reserve = centralAddressLocalRepository
+            .observe()
             .map { account -> ReserveState(account, account == null && centralAddressLocalRepository.exists()) }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+        fun launchDocumentPicker(launch: () -> Unit) {
+            lock.documentLaunched(SystemClock.elapsedRealtime())
+
+            try {
+                launch()
+            } catch (error: RuntimeException) {
+                lock.cancelDocumentReturn()
+                throw error
+            }
+        }
+
+        fun documentReturned() = lock.documentReturned()
 
         private suspend fun awaitUnlock() {
             if (lock.requiresUnlock()) lock.isLocked.first { !it }
@@ -88,4 +103,7 @@ class WalletSystemTRXScreenViewModel
             }
     }
 
-internal class ReserveState(val account: CentralAddressLocal?, val unavailable: Boolean)
+internal class ReserveState(
+    val account: CentralAddressLocal?,
+    val unavailable: Boolean,
+)

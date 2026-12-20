@@ -1,7 +1,12 @@
 package com.profpay.wallet.presentation.viewmodel.wallet
 
+import com.google.protobuf.ByteString
 import com.profpay.core.network.monitor.ConnectionState
+import com.profpay.core.tron.Tron
+import com.profpay.core.tron.model.BandwidthEstimate
+import com.profpay.core.tron.model.SignedTransactionData
 import com.profpay.domain.aml.exception.AmlError
+import com.profpay.domain.aml.model.AmlPaymentQuote
 import com.profpay.domain.aml.model.AmlReport
 import com.profpay.domain.aml.model.AmlStatus
 import com.profpay.domain.aml.repository.AmlRepository
@@ -9,8 +14,6 @@ import com.profpay.domain.aml.repository.PendingAmlTransactionLocalRepository
 import com.profpay.domain.aml.usecase.DownloadAmlPdfUseCase
 import com.profpay.domain.aml.usecase.GetAmlReportUseCase
 import com.profpay.domain.aml.usecase.ProcessAmlPaymentUseCase
-import com.profpay.domain.config.model.FeeConfiguration
-import com.profpay.domain.config.repository.ConfigRepository
 import com.profpay.domain.user.repository.local.ProfileLocalRepository
 import com.profpay.domain.wallet.model.Transaction
 import com.profpay.domain.wallet.model.TransactionStatusCode
@@ -48,11 +51,11 @@ class TXDetailsViewModelTest {
     private val dispatcher = StandardTestDispatcher()
     private val connection = MutableStateFlow(ConnectionState())
     private val reports = mockk<AmlRepository>()
+    private val tron = mockk<Tron>()
     private val profiles = mockk<ProfileLocalRepository>()
     private val pending = mockk<PendingAmlTransactionLocalRepository>()
-    private val fees = mockk<ConfigRepository>()
     private val central = mockk<CentralAddressLocalRepository>()
-    private val fee = FeeConfiguration("collector", 5_000_000L, 1L)
+    private val quote = AmlPaymentQuote(1_000_000, 909_375, 1_909_375, "collector", "central")
 
     private val tx = Transaction(
         id = 1,
@@ -79,23 +82,26 @@ class TXDetailsViewModelTest {
         Dispatchers.setMain(dispatcher)
         coEvery { profiles.getUserId() } returns 1L
         coEvery { pending.exists(tx.txId) } returns false
-        coEvery { fees.getFeeConfiguration() } returns Result.success(fee)
+        coEvery { pending.markAsSuccessful(tx.txId) } returns Unit
+        coEvery { pending.markAsError(tx.txId) } returns Unit
+        coEvery { central.get() } returns mockk<CentralAddressLocal> { every { address } returns "central" }
+        coEvery { reports.quoteAmlPayment("central") } returns Result.success(quote)
         coEvery { reports.getAmlReport(tx.txId, tx.receiverAddress, 1L, tx.tokenName) } returns
             Result.failure(AmlError.ReportNotFound(tx.txId))
 
         model = TXDetailsViewModel(
             getAmlReportUseCase = GetAmlReportUseCase(reports),
             processAmlPaymentUseCase = ProcessAmlPaymentUseCase(reports),
+            amlRepository = reports,
             downloadAmlPdfUseCase = DownloadAmlPdfUseCase(reports),
             profileLocalRepository = profiles,
             walletProfileLocalRepository = mockk(),
             transactionLocalRepository = mockk(),
             exchangeRatesLocalRepository = mockk(),
-            tron = mockk(),
+            tron = tron,
             centralAddressLocalRepository = central,
             pendingAmlTransactionLocalRepository = pending,
             ioDispatcher = dispatcher,
-            configRepository = fees,
             network = mockk { every { state } returns connection },
         )
     }
@@ -110,39 +116,68 @@ class TXDetailsViewModelTest {
         advanceUntilIdle()
 
         connection.value = ConnectionState(internet = false)
-        model.processAmlPayment(tx, fee.amlFee)
+        model.processAmlPayment(tx, quote)
         advanceUntilIdle()
         connection.value = ConnectionState()
         advanceUntilIdle()
 
         assertEquals(AmlPaymentUiEvent.Idle, model.amlPaymentEvent.value)
-        coVerify(exactly = 0) { central.get() }
-        coVerify(exactly = 0) { reports.createAmlPayment(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 1) { central.get() }
+        coVerify(exactly = 0) { reports.createAmlPayment(any(), any(), any(), any(), any(), any(), any(), any()) }
     }
 
     @Test
     fun priceChangeRequiresNewConfirmationEvenAfterTwoTaps() = runTest(dispatcher) {
-        coEvery { central.get() } returns mockk<CentralAddressLocal>()
-        coEvery { fees.getFeeConfiguration() } returnsMany listOf(
-            Result.success(fee),
-            Result.success(fee.copy(amlFee = 7_000_000L)),
-        )
+        val updated = quote.copy(bandwidthFeeSun = 920_000, totalSun = 1_920_000)
+        coEvery { reports.quoteAmlPayment("central") } returnsMany listOf(Result.success(quote), Result.success(updated))
         model.loadAmlReport(tx)
         model.loadAmlFee()
         advanceUntilIdle()
-        assertEquals(AmlUiState.Missing, model.amlState.value)
 
-        repeat(2) { model.processAmlPayment(tx, fee.amlFee) }
+        model.loadAmlFee()
         advanceUntilIdle()
+
+        repeat(2) { model.processAmlPayment(tx, quote) }
+        advanceUntilIdle()
+
+        assertEquals(AmlFeeState.Ready(updated), model.amlFee.value)
+        assertEquals(AmlPaymentUiEvent.Idle, model.amlPaymentEvent.value)
+        coVerify(exactly = 0) { reports.createAmlPayment(any(), any(), any(), any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun signsTheTotalAndReloadsTheQuoteWhenTheServerRejectsIt() = runTest(dispatcher) {
+        val updated = quote.copy(bandwidthFeeSun = 920_000, totalSun = 1_920_000)
+        val amount = quote.totalSun.toBigInteger()
+        coEvery { central.get() } returns mockk<CentralAddressLocal> {
+            every { address } returns "central"
+            every { privateKey } returns "00"
+        }
+        every { tron.addressUtilities } returns mockk {
+            every { getTrxBalance("central") } returns 10_000_000L.toBigInteger()
+        }
+        every { tron.transactions } returns mockk {
+            every { getSignedTrxTransaction("central", "collector", any(), amount) } returns
+                SignedTransactionData("payment", ByteString.copyFromUtf8("signed-test"), 0)
+            every { estimateBandwidthTrx("central", "collector", any(), amount) } returns BandwidthEstimate(267)
+        }
+        coEvery { reports.quoteAmlPayment("central") } returnsMany listOf(Result.success(quote), Result.success(updated))
+        coEvery {
+            reports.createAmlPayment(
+                1L, tx.txId, tx.receiverAddress, quote.paymentAddress, 267, any(), tx.tokenName, quote.serviceFeeSun,
+            )
+        } returns Result.failure(AmlError.QuoteChanged)
+
+        model.loadAmlReport(tx)
+        model.loadAmlFee()
+        advanceUntilIdle()
+        model.processAmlPayment(tx, quote)
+        advanceUntilIdle()
+
+        assertEquals(AmlFeeState.Ready(updated), model.amlFee.value)
         assertInstanceOf(AmlPaymentUiEvent.Error::class.java, model.amlPaymentEvent.value)
-        assertEquals(AmlFeeState.Ready(7_000_000L), model.amlFee.value)
-
-        model.resetAmlPaymentEvent()
-        model.processAmlPayment(tx, fee.amlFee)
-        advanceUntilIdle()
-        coVerify(exactly = 1) { central.get() }
-        coVerify(exactly = 2) { fees.getFeeConfiguration() }
-        coVerify(exactly = 0) { reports.createAmlPayment(any(), any(), any(), any(), any(), any()) }
+        assertEquals(AmlUiState.Missing, model.amlState.value)
+        coVerify(exactly = 1) { reports.createAmlPayment(any(), any(), any(), any(), any(), any(), any(), any()) }
     }
 
     @Test
@@ -152,26 +187,41 @@ class TXDetailsViewModelTest {
         model.loadAmlFee()
         advanceUntilIdle()
 
-        model.processAmlPayment(tx, fee.amlFee)
+        model.processAmlPayment(tx, quote)
         advanceUntilIdle()
-        assertEquals(AmlUiState.Pending, model.amlState.value)
+        assertEquals(AmlUiState.Pending(), model.amlState.value)
         assertEquals(AmlPaymentUiEvent.Idle, model.amlPaymentEvent.value)
-        coVerify(exactly = 0) { central.get() }
+        coVerify(exactly = 1) { central.get() }
     }
 
     @Test
-    fun refreshingPendingRenewalKeepsLastReportAvailable() = runTest(dispatcher) {
+    fun reportArrivesWithoutPushAndClearsLocalPayment() = runTest(dispatcher) {
         coEvery { pending.exists(tx.txId) } returns true
         coEvery { reports.getAmlReport(tx.txId, tx.receiverAddress, 1L, tx.tokenName) } returnsMany listOf(
-            Result.success(report),
             Result.success(report.copy(amlId = "", status = AmlStatus.PENDING)),
+            Result.success(report),
         )
 
-        model.loadAmlReport(tx)
+        model.loadAmlReport(tx)?.join()
+        assertEquals(AmlUiState.Pending(), model.amlState.value)
+
+        model.loadAmlReport(tx)?.join()
+        assertEquals(AmlUiState.Success(report), model.amlState.value)
+        coVerify(exactly = 1) { pending.markAsSuccessful(tx.txId) }
+    }
+
+    @Test
+    fun failedRenewalKeepsPdfAvailableAndNeverCreatesPayment() = runTest(dispatcher) {
+        coEvery { reports.getAmlReport(tx.txId, tx.receiverAddress, 1L, tx.tokenName) } returns Result.success(report)
+        coEvery { reports.renewAmlReport(tx.txId, tx.receiverAddress, 1L, tx.tokenName) } returns
+            Result.failure(AmlError.ProviderUnavailable())
+
+        model.loadAmlReport(tx)?.join()
+        model.renewAmlReport(tx)
         advanceUntilIdle()
-        model.loadAmlReport(tx)
-        advanceUntilIdle()
-        assertEquals(AmlUiState.Success(report, renewing = true), model.amlState.value)
+
+        assertEquals(AmlUiState.Success(report, refreshFailed = true), model.amlState.value)
+        coVerify(exactly = 0) { reports.createAmlPayment(any(), any(), any(), any(), any(), any(), any(), any()) }
     }
 
     @Test
@@ -182,9 +232,9 @@ class TXDetailsViewModelTest {
         advanceUntilIdle()
 
         assertInstanceOf(AmlUiState.Error::class.java, model.amlState.value)
-        model.processAmlPayment(tx, fee.amlFee)
+        model.processAmlPayment(tx, quote)
         advanceUntilIdle()
-        coVerify(exactly = 0) { central.get() }
+        coVerify(exactly = 1) { central.get() }
     }
 
     @Test
@@ -212,13 +262,11 @@ class TXDetailsViewModelTest {
 
     @Test
     fun reportStatusTakesPrecedenceOverNumericRisk() {
-        assertEquals(AmlUiState.Pending, report.copy(status = AmlStatus.PENDING).toUiState(false))
-        assertEquals(AmlUiState.Failed, report.copy(status = AmlStatus.ERROR).toUiState(false))
-        assertEquals(AmlUiState.Pending, report.copy(status = AmlStatus.ERROR).toUiState(true))
-        assertEquals(AmlUiState.Pending, report.copy(amlId = "").toUiState(true))
-        assertInstanceOf(AmlUiState.Error::class.java, report.copy(riskScore = Double.NaN).toUiState(false))
-        assertEquals(AmlUiState.Success(report), report.toUiState(false))
-        assertEquals(AmlUiState.Success(report, renewing = true), report.toUiState(true))
+        assertEquals(AmlUiState.Pending(delayed = true), report.copy(status = AmlStatus.PENDING, delayed = true).toUiState())
+        assertEquals(AmlUiState.Failed, report.copy(status = AmlStatus.ERROR).toUiState())
+        assertInstanceOf(AmlUiState.Error::class.java, report.copy(amlId = "").toUiState())
+        assertInstanceOf(AmlUiState.Error::class.java, report.copy(riskScore = Double.NaN).toUiState())
+        assertEquals(AmlUiState.Success(report), report.toUiState())
     }
 
     @Test

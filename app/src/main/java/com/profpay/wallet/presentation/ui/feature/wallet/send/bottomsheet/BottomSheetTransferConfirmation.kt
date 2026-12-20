@@ -13,6 +13,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
@@ -42,9 +45,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.profpay.wallet.presentation.ui.feature.wallet.walletInfo.sendAssetBackdrop
+import com.profpay.wallet.presentation.ui.feature.wallet.walletInfo.sendAssetBaseColor
 import com.profpay.wallet.presentation.ui.theme.isGraphite
 import com.profpay.wallet.presentation.viewmodel.dto.transfer.TransferUiEvent
 import com.profpay.wallet.presentation.viewmodel.wallet.send.SendFromWalletViewModel
@@ -57,6 +62,7 @@ internal fun BottomSheetTransferConfirmation(
     viewModel: SendFromWalletViewModel,
     review: TransferReview,
     rate: BigDecimal,
+    onResult: (TransferUiEvent) -> Unit,
 ) {
     val event by viewModel.transferEvent.collectAsStateWithLifecycle()
 
@@ -66,7 +72,7 @@ internal fun BottomSheetTransferConfirmation(
         event = event,
         onDismiss = viewModel::closeReview,
         onConfirm = viewModel::onConfirmTransaction,
-        onResult = { viewModel.consumeTransferEvent() },
+        onResult = onResult,
     )
 }
 
@@ -135,41 +141,50 @@ internal fun TransferReviewSheet(
             onDispose { root.filterTouchesWhenObscured = previous }
         }
 
-        AnimatedContent(
-            targetState = event,
-            transitionSpec = {
-                (fadeIn(tween(240, 40)) togetherWith fadeOut(tween(180)))
-                    .using(SizeTransform { _, _ -> tween(340) })
-            },
-            contentAlignment = Alignment.BottomCenter,
-            label = "transferStage",
+        // Базовая заливка не зависит от слоя, который изменяет размер при переходе.
+        val shape = RoundedCornerShape(28.dp)
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(top = insets.calculateTopPadding() + 6.dp, bottom = insets.calculateBottomPadding() + 6.dp)
-                .clip(RoundedCornerShape(28.dp))
-                .sendAssetBackdrop(dark),
-        ) { stage ->
-            if (stage == TransferUiEvent.Idle) {
-                TransferConfirmation(
-                    review = review,
-                    rate = rate,
-                    enabled = currentEvent == TransferUiEvent.Idle && !closing,
-                    onConfirm = { if (!closing && currentEvent == TransferUiEvent.Idle) onConfirm(review) },
-                    onClose = ::close,
-                )
-            } else {
-                val reveal = transition.animateFloat(
-                    transitionSpec = { tween(470) },
-                    label = "resultPrism",
-                ) { if (it == EnterExitState.Visible) 1f else 0f }
+                .background(sendAssetBaseColor(dark), shape)
+                .clip(shape)
+                .testTag("transfer-sheet"),
+        ) {
+            Spacer(Modifier.matchParentSize().sendAssetBackdrop(dark))
 
-                TransferProcessing(
-                    review = review,
-                    rate = rate,
-                    event = stage,
-                    reveal = { reveal.value },
-                    onClose = ::close,
-                )
+            AnimatedContent(
+                targetState = event,
+                transitionSpec = {
+                    (fadeIn(tween(240, 40)) togetherWith fadeOut(tween(180)))
+                        .using(SizeTransform { _, _ -> tween(340) })
+                },
+                contentAlignment = Alignment.BottomCenter,
+                label = "transferStage",
+                modifier = Modifier.fillMaxWidth(),
+            ) { stage ->
+                if (stage == TransferUiEvent.Idle) {
+                    TransferConfirmation(
+                        review = review,
+                        rate = rate,
+                        enabled = currentEvent == TransferUiEvent.Idle && !closing,
+                        onConfirm = { if (!closing && currentEvent == TransferUiEvent.Idle) onConfirm(review) },
+                        onClose = ::close,
+                    )
+                } else {
+                    val reveal = transition.animateFloat(
+                        transitionSpec = { tween(470) },
+                        label = "resultPrism",
+                    ) { if (it == EnterExitState.Visible) 1f else 0f }
+
+                    TransferProcessing(
+                        review = review,
+                        rate = rate,
+                        event = stage,
+                        reveal = { reveal.value },
+                        onClose = ::close,
+                    )
+                }
             }
         }
     }

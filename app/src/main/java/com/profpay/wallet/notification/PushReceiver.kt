@@ -3,13 +3,16 @@ package com.profpay.wallet.notification
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import com.profpay.core.common.WalletSpace
+import com.profpay.wallet.security.EmergencyPrivacy
 import dagger.hilt.android.AndroidEntryPoint
+import io.sentry.Sentry
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import javax.inject.Inject
-import io.sentry.Sentry
 import kotlin.coroutines.CoroutineContext
 
 @AndroidEntryPoint
@@ -23,27 +26,36 @@ class PushReceiver : BroadcastReceiver(), CoroutineScope {
         get() = Dispatchers.IO + job
 
     override fun onReceive(context: Context, intent: Intent) {
-        val event = runCatching { mapper.map(intent) }.getOrElse { error ->
-            Sentry.captureException(error)
-            null
-        }
+        if (WalletSpace.current != WalletSpace.Primary) return
 
-        if (event == null) {
-            if (intent.hasExtra("newTransactionMessage")) return
-            val title = intent.getStringExtra("title")
-            val message = intent.getStringExtra("message")
-            if (!title.isNullOrBlank() && !message.isNullOrBlank()) {
-                NotificationUtils.showNotification(context, title, message)
-            }
+        val event = try {
+            mapper.map(intent)
+        } catch (_: IllegalArgumentException) {
+            // Не показываем непроверенный текст и не отправляем содержимое push в журнал.
+            Sentry.captureMessage("Некорректный формат push-события")
             return
         }
 
-        // Pushy can invoke onReceive directly via reflection; there is no active
-        // Android broadcast (and no PendingResult) in that case.
+        if (event == null) {
+            if (EmergencyPrivacy.active(context) || intent.hasExtra("newTransactionMessage")) return
+
+            val title = intent.getStringExtra("title")
+            val message = intent.getStringExtra("message") ?: intent.getStringExtra("body")
+
+            if (!title.isNullOrBlank() && !message.isNullOrBlank()) {
+                NotificationUtils.showNotification(context, title.trim().take(100), message.trim().take(500))
+            }
+
+            return
+        }
+
+        // При прямом вызове из Pushy нет активного системного broadcast и PendingResult.
         val pendingResult = goAsync()
         launch {
             try {
-                handler.handle(context, event, intent)
+                handler.handle(context, event)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (error: Exception) {
                 Sentry.captureException(error)
             } finally {

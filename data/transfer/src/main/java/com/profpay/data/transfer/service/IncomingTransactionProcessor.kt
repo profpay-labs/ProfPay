@@ -26,6 +26,7 @@ class IncomingTransactionProcessor @Inject constructor(
     private val addressLocalRepository: AddressLocalRepository,
     private val tokenLocalRepository: TokenLocalRepository,
     private val centralAddressLocalRepository: CentralAddressLocalRepository,
+    private val activation: SotActivation,
     private val tron: Tron,
 ) {
 
@@ -151,6 +152,7 @@ class IncomingTransactionProcessor @Inject constructor(
         tokenSymbol: String,
         blockTimestamp: Long,
         eventKey: String,
+        activateAddresses: Boolean,
     ): CentralAddressResult = coroutineScope {
         val (senderAddressEntity, receiverAddressEntity) = listOf(
             async { addressLocalRepository.getByAddress(from) },
@@ -190,10 +192,8 @@ class IncomingTransactionProcessor @Inject constructor(
         val isDeposit = centralAddress.address == to
         if (isDeposit) {
             pendingTransactionLocalRepository.deleteByTxId(txid)
+            if (activateAddresses) activation.activate()
         }
-
-        // Активация неактивированных адресов
-        activateAddressesIfNeeded(centralAddress.address, centralAddress.privateKey, balance)
 
         if (isDeposit) {
             CentralAddressResult.Deposited(amount, tokenSymbol, from)
@@ -231,27 +231,6 @@ class IncomingTransactionProcessor @Inject constructor(
         return amount > threshold
     }
 
-    private suspend fun activateAddressesIfNeeded(
-        centralAddress: String,
-        privateKey: String,
-        balance: BigInteger,
-    ) {
-        if (balance < BigInteger.valueOf(1_500_000)) return
-
-        val addresses = addressLocalRepository.getAllSotsWithTokensByBlockchain("Tron")
-        for (addressData in addresses) {
-            val newBalance = tron.addressUtilities.getTrxBalance(centralAddress)
-            if (newBalance < BigInteger.valueOf(1_000_000)) break
-            if (!tron.addressUtilities.isAddressActivated(addressData.address.address)) {
-                tron.transactions.trxTransfer(
-                    fromAddress = centralAddress,
-                    toAddress = addressData.address.address,
-                    privateKey = privateKey,
-                    amount = 1_000,
-                )
-            }
-        }
-    }
 }
 
 /**

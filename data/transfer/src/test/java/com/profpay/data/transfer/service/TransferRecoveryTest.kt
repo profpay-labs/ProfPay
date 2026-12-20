@@ -12,7 +12,10 @@ import com.profpay.domain.transfer.model.TransferOutcome
 import com.profpay.domain.transfer.model.TransferRequestStatus
 import com.profpay.domain.transfer.model.TransferRequestStatus.State
 import com.profpay.domain.transfer.model.TransferUiResult
+import com.profpay.domain.transfer.repository.BalanceChecker
 import com.profpay.domain.transfer.repository.TransferRepository
+import com.profpay.domain.transfer.usecase.ValidateTransferUseCase
+import com.profpay.domain.wallet.model.TokenType
 import com.profpay.domain.wallet.model.local.TokenBalanceLocal
 import com.profpay.domain.wallet.model.local.WalletAddressLocal
 import com.profpay.domain.wallet.repository.local.AddressLocalRepository
@@ -31,6 +34,29 @@ import java.math.BigInteger
 
 class TransferRecoveryTest {
     private val attempt = TransferAttempt("request", "owner", "sender", "recipient", "TRX", "5", "tx", 100_000)
+
+    @Test
+    fun maxTrxIncludesFeesAndRespectsFreshBalance() = runTest {
+        val checker = mockk<BalanceChecker>()
+        val validator = ValidateTransferUseCase(checker)
+        val full = ValidateTransferUseCase.Params(
+            senderAddress = "sender",
+            commissionAddress = "sender",
+            tokenType = TokenType.TRX,
+            tokenBalance = "18".toBigDecimal(),
+            amount = "18".toBigDecimal(),
+            commission = "0.27".toBigDecimal(),
+            activationFee = "1".toBigDecimal(),
+        )
+        coEvery { checker.isAddressActivated("sender") } returns true
+        coEvery { checker.getTrxBalance("sender") } returns "18".toBigDecimal()
+
+        assertTrue(validator.validate(full).isSuccess)
+        assertTrue(validator.validate(full.copy(amount = "1.27".toBigDecimal())).isFailure)
+
+        coEvery { checker.getTrxBalance("sender") } returns "10".toBigDecimal()
+        assertTrue(validator.validate(full).exceptionOrNull() is TransferError.AmountExceedsBalance)
+    }
 
     @Test
     fun onlyServerTimeCanExpireAnUnacceptedRequest() {
@@ -110,6 +136,7 @@ class TransferRecoveryTest {
         every { auth.getWalletAddress() } answers { current }
         every { db.getTransferAttemptDao() } returns dao
         coEvery { dao.find("owner", "sender", "recipient", "TRX", "5") } returns attempt
+        coEvery { dao.byId("request") } returns attempt
         coEvery { repository.getRequestStatus("request") } coAnswers {
             current = "another"
             Result.success(TransferRequestStatus("request", State.CONFIRMED, "tx", null))
@@ -126,7 +153,10 @@ class TransferRecoveryTest {
     fun aTimeoutOnlyRetriesStatusReads() = runTest {
         val auth = mockk<WalletAuthProvider>()
         val repository = mockk<TransferRepository>()
-        val recovery = TransferRecovery(mockk(), repository, mockk(), auth)
+        val dao = mockk<TransferAttemptDao>()
+        val db = mockk<AppDatabase> { every { getTransferAttemptDao() } returns dao }
+        coEvery { dao.byId("request") } returns attempt
+        val recovery = TransferRecovery(db, repository, mockk(), auth)
 
         every { auth.getWalletAddress() } returns "owner"
         coEvery { repository.getRequestStatus("request") } returns Result.failure(java.net.SocketTimeoutException())
@@ -169,7 +199,7 @@ class TransferRecoveryTest {
         )
 
         val offline = processor.sendTransaction(
-            "sender", "recipient", amount, BigInteger.ONE, token, EstimateCommissionResult.EMPTY,
+            "sender", "recipient", amount, BigInteger.ONE, token, EstimateCommissionResult.EMPTY, amount - BigInteger.ONE,
         )
 
         assertTrue(offline is TransferUiResult.Failure && offline.error is TransferError.NetworkError)
@@ -177,7 +207,7 @@ class TransferRecoveryTest {
 
         connection.value = ConnectionState()
         val result = processor.sendTransaction(
-            "sender", "recipient", amount, BigInteger.ONE, token, EstimateCommissionResult.EMPTY,
+            "sender", "recipient", amount, BigInteger.ONE, token, EstimateCommissionResult.EMPTY, amount - BigInteger.ONE,
         )
 
         assertEquals(previous, result)

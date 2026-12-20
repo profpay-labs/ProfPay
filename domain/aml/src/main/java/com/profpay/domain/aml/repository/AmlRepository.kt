@@ -1,5 +1,6 @@
 package com.profpay.domain.aml.repository
 
+import com.profpay.domain.aml.model.AmlPaymentQuote
 import com.profpay.domain.aml.model.AmlPaymentResult
 import com.profpay.domain.aml.model.AmlReport
 
@@ -7,6 +8,8 @@ import com.profpay.domain.aml.model.AmlReport
  * Репозиторий для работы с AML отчётами
  */
 interface AmlRepository {
+
+    suspend fun quoteAmlPayment(payerAddress: String): Result<AmlPaymentQuote>
 
     /**
      * Получить AML отчёт по транзакции
@@ -54,6 +57,8 @@ interface AmlRepository {
         paymentAddress: String,
         bandwidthRequired: Long,
         txnBytes: String,
+        tokenName: String? = null,
+        quotedServiceFeeSun: Long? = null,
     ): Result<AmlPaymentResult>
 
     /**

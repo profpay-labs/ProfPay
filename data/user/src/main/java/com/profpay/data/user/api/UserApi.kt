@@ -2,6 +2,11 @@ package com.profpay.data.user.api
 
 import com.profpay.data.user.dto.CheckPermissionsRequestDto
 import com.profpay.data.user.dto.CheckPermissionsResponseDto
+import com.profpay.data.user.dto.DeviceStatus
+import com.profpay.data.user.dto.DeviceStatusRequest
+import com.profpay.data.user.dto.ProfileDeviceDecision
+import com.profpay.data.user.dto.ProfileProtectionStatus
+import com.profpay.data.user.dto.RecoveryFileRequest
 import com.profpay.data.user.dto.RegisterDeviceRequestDto
 import com.profpay.data.user.dto.RegisterDeviceResponseDto
 import com.profpay.data.user.dto.TelegramDataResponseDto
@@ -17,6 +22,14 @@ import retrofit2.http.Path
 import retrofit2.http.Query
 
 interface UserApi {
+    @POST("users/devices/status")
+    suspend fun devices(@Body request: DeviceStatusRequest): Response<DeviceStatus>
+
+    @POST("users/profile-protection/recovery-file")
+    suspend fun setRecoveryFile(@Body request: RecoveryFileRequest): Response<ProfileProtectionStatus>
+
+    @POST("users/profile-protection/device-decision")
+    suspend fun decideDevice(@Body request: ProfileDeviceDecision): Response<ProfileProtectionStatus>
 
     /**
      * Проверить разрешения пользователя

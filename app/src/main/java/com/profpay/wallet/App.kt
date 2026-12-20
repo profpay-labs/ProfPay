@@ -2,12 +2,15 @@ package com.profpay.wallet
 
 import android.app.Application
 import androidx.hilt.work.HiltWorkerFactory
+import androidx.work.Configuration
 import com.bugfender.sdk.Bugfender
+import com.profpay.core.common.WalletSpace
+import com.profpay.wallet.notification.NotificationUtils
+import com.profpay.wallet.workers.PendingTransactionCleanupWorker
 import dagger.hilt.android.HiltAndroidApp
 import io.sentry.android.core.SentryAndroid
 import me.pushy.sdk.Pushy
-import androidx.work.Configuration
-import com.profpay.wallet.workers.PendingTransactionCleanupWorker
+import me.pushy.sdk.services.PushySocketService
 import javax.inject.Inject
 
 @HiltAndroidApp
@@ -23,6 +26,8 @@ class App : Application(), Configuration.Provider {
 
     override fun onCreate() {
         super.onCreate()
+
+        if (WalletSpace.current != WalletSpace.Primary) return
 
         initializePushNotifications()
         initializeWorkers()
@@ -41,8 +46,9 @@ class App : Application(), Configuration.Provider {
     }
 
     private fun initializePushNotifications() {
-        Pushy.listen(this)
+        PushySocketService.setForegroundNotification(NotificationUtils.foregroundNotification(this))
         Pushy.toggleForegroundService(true, this)
+        Pushy.listen(this)
     }
 
     private fun initializeWorkers() {

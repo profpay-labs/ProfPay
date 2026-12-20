@@ -55,7 +55,7 @@ fun WalletInfoScreen(
     val quotes by viewModel.marketRevision.collectAsStateWithLifecycle()
 
     // Восстановление сети запускает HistorySync. Старый импорт может активировать адреса за TRX.
-    LaunchedEffect(viewModel) {
+    LaunchedEffect(viewModel, connection.issue) {
         if (connection.issue == null) viewModel.syncTransactions()
     }
 

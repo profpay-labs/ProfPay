@@ -21,5 +21,6 @@ data class AmlReportDto(
     @SerialName("createdAt")
     val createdAt: Long,
     @SerialName("requestedAt")
-    val requestedAt: Long = 0,
+    val requestedAt: Long? = null,
+    val delayed: Boolean = false,
 )

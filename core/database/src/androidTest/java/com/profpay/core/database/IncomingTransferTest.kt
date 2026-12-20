@@ -3,6 +3,7 @@ package com.profpay.core.database
 import androidx.room.Room
 import androidx.room.testing.MigrationTestHelper
 import androidx.test.platform.app.InstrumentationRegistry
+import com.profpay.core.database.entities.wallet.CentralAddressEntity
 import com.profpay.core.database.entities.wallet.TransactionEntity
 import com.profpay.core.database.entities.wallet.TransferAttempt
 import com.profpay.core.database.entities.wallet.BalanceRefresh
@@ -10,6 +11,7 @@ import com.profpay.core.database.entities.wallet.ShownNotification
 import com.profpay.core.database.entities.wallet.WalletSync
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -60,7 +62,9 @@ class IncomingTransferTest {
             old.execSQL("INSERT INTO history_cursors(address,position) VALUES ('owner',42)")
         }
 
-        migrations.runMigrationsAndValidate(name, 4, true, TRANSFER_ATTEMPT_MIGRATION, WALLET_SYNC_MIGRATION).close()
+        migrations.runMigrationsAndValidate(
+            name, 5, true, TRANSFER_ATTEMPT_MIGRATION, WALLET_SYNC_MIGRATION, TRANSFER_RESERVATION_MIGRATION,
+        ).close()
         val attempt = TransferAttempt("request", "owner", "from", "to", "TRX", "5", "tx", 1000)
         val first = Room.databaseBuilder(context, AppDatabase::class.java, name).build()
         try {
@@ -93,7 +97,9 @@ class IncomingTransferTest {
             old.execSQL("""INSERT INTO transfer_attempts(requestId, owner, sender, recipient, token, amount,
                 txId, expiresAt, accepted, outcome) VALUES ('key','wallet','a','b','TRX','1','tx',200,1,NULL)""")
         }
-        migrations.runMigrationsAndValidate(name, 4, true, WALLET_SYNC_MIGRATION).close()
+        migrations.runMigrationsAndValidate(
+            name, 5, true, WALLET_SYNC_MIGRATION, TRANSFER_RESERVATION_MIGRATION,
+        ).close()
 
         val task = BalanceRefresh("wallet", "address", "USDT")
         val key = ShownNotification("tx:log:1")
@@ -196,6 +202,28 @@ class IncomingTransferTest {
         val rows = dao.events(first.txId, first.walletId)
         assertEquals(2, rows.size)
         assertEquals(setOf(first.eventKey, second.eventKey), rows.map { it.eventKey }.toSet())
+    }
+
+    @Test
+    fun legacyReservesUseTheSameRowForDisplayAndSync() = runBlocking {
+        val reserves = db.getCentralAddressDao()
+        val sync = db.getWalletSyncDao()
+
+        // Порядок адресов в индексе противоположен порядку сохранения.
+        val first = CentralAddressEntity("Tz-first", "public-1", "opaque-1")
+        val second = CentralAddressEntity("Ta-other", "public-2", "opaque-2")
+        reserves.insertNewCentralAddress(first)
+        reserves.insertNewCentralAddress(second)
+
+        assertEquals(first.address, reserves.getCentralAddress()?.address)
+        assertEquals(first.address, reserves.getCentralAddressFlow().first()?.address)
+        assertEquals(first.address, sync.central())
+        assertEquals(first.address, sync.observeCentral().first())
+
+        reserves.updateTrxBalance(BigInteger.TEN)
+        val balances = reserves.all().associate { it.address to it.balance }
+
+        assertEquals(mapOf(first.address to BigInteger.TEN, second.address to BigInteger.ZERO), balances)
     }
 
     @Test

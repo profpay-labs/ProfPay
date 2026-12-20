@@ -33,9 +33,10 @@ import com.profpay.wallet.presentation.viewmodel.wallet.transaction.CentralHisto
 fun CentralAddressTxHistoryScreen(
     goToBack: () -> Unit,
     viewModel: CentralAddressTxHistoryViewModel = hiltViewModel(),
+    initialTransactionId: Long? = null,
 ) {
     val history by viewModel.history.collectAsStateWithLifecycle()
-    CentralAddressContent(history, goToBack)
+    CentralAddressContent(history, goToBack, initialTransactionId = initialTransactionId)
 }
 
 @Composable
@@ -43,6 +44,7 @@ internal fun CentralAddressContent(
     history: CentralHistory?,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    initialTransactionId: Long? = null,
 ) {
     var hidden by rememberSaveable { mutableStateOf(false) }
 
@@ -72,7 +74,12 @@ internal fun CentralAddressContent(
                     Text("Операций пока нет", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 else -> key(history.address) {
-                    CentralHistoryList(history, hidden, Modifier.widthIn(max = 560.dp).fillMaxSize())
+                    CentralHistoryList(
+                        history,
+                        hidden,
+                        Modifier.widthIn(max = 560.dp).fillMaxSize(),
+                        initialTransactionId,
+                    )
                 }
             }
         }

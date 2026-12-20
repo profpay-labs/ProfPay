@@ -12,8 +12,8 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.profpay.wallet.presentation.viewmodel.pinlock.PinLockViewModel
 import com.profpay.wallet.presentation.viewmodel.pinlock.PinUiState
-import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.delay
+import kotlin.time.Duration.Companion.milliseconds
 
 @Composable
 fun CreateLockScreen(
@@ -24,6 +24,7 @@ fun CreateLockScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
+    val canEdit = uiState == PinUiState.Idle
     val inputPinCode = remember { mutableStateListOf<Int>() }
     val repeatInputPinCode = remember { mutableStateListOf<Int>() }
     var isError by remember { mutableStateOf(false) }
@@ -81,7 +82,9 @@ fun CreateLockScreen(
         onBack = if (goingBack) goToBack else null,
         isError = isError,
         onErrorReset = { isError = false },
-        onDigit = { digit ->
+        onDigit = digitInput@{ digit ->
+            if (!canEdit) return@digitInput
+
             isError = false
             if (inputPinCode.size < 4) {
                 inputPinCode.add(digit)
@@ -89,8 +92,10 @@ fun CreateLockScreen(
                 repeatInputPinCode.add(digit)
             }
         },
-        canDelete = inputPinCode.isNotEmpty(),
-        onDelete = {
+        canDelete = canEdit && inputPinCode.isNotEmpty(),
+        onDelete = deleteInput@{
+            if (!canEdit) return@deleteInput
+
             isError = false
 
             // В начале повтора можно вернуться к последней цифре первого ввода.

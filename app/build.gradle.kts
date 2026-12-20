@@ -126,12 +126,12 @@ android {
         applicationId = "com.profpay.wallet"
         minSdk = 29
         targetSdk = 35
-        versionCode = 23
+        versionCode = 26
 
 //        MAJOR: Внесение изменений, ломающих обратную совместимость.
 //        MINOR: Добавление новых функций без нарушения совместимости.
 //        PATCH: Исправление ошибок и незначительные улучшения без изменения функциональности.
-        versionName = "2.1.3" // MAJOR.MINOR.PATCH
+        versionName = "3.3.3" // MAJOR.MINOR.PATCH
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -380,6 +380,7 @@ dependencies {
     testImplementation(libs.androidx.room.testing)
 
     androidTestImplementation(libs.androidx.junit)
+    androidTestImplementation(libs.grpc.stub)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(platform(libs.compose.bom))
     androidTestImplementation(libs.androidx.ui.test.junit4)

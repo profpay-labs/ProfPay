@@ -50,6 +50,7 @@ class AppStateViewModelTest {
     private val history = mockk<HistorySync>()
     private val lock = AppLockManager(mockk())
     private val connection = MutableStateFlow(ConnectionState())
+    private val reserve = MutableStateFlow<String?>(null)
     private val registered = AppState.Registered(1L, "app", 1)
     private lateinit var model: AppStateViewModel
 
@@ -64,6 +65,7 @@ class AppStateViewModelTest {
         }
 
         every { wallets.activeWalletId } returns 7L
+        every { history.reserveAddress } returns reserve
         every { history.requestBalanceRefresh(7L) } returns true
         coEvery { repo.getAppState() } returns AppState.NeedsProfileRestore
 
@@ -71,7 +73,7 @@ class AppStateViewModelTest {
     }
 
     private fun start() {
-        model = AppStateViewModel(repo, recover, network, wallets, history, lock)
+        model = AppStateViewModel(repo, recover, network, wallets, history, lock, mockk())
     }
 
     @AfterEach
@@ -176,6 +178,21 @@ class AppStateViewModelTest {
         assertEquals(ProfileRestoreState.Failed, model.profileRestore.value)
         assertTrue(connection.value.profilePending)
         verify(exactly = 0) { history.requestBalanceRefresh(any()) }
+    }
+
+    @Test
+    fun restoringReserveTriggersNewProofAndUpdatesBalancesWithoutRestart() = runTest(dispatcher) {
+        coEvery { repo.getAppState() } returns registered
+        coEvery { recover() } returns Unit
+        start()
+        advanceUntilIdle()
+
+        reserve.value = "restored"
+        advanceUntilIdle()
+
+        coVerify(exactly = 2) { recover() }
+        verify(exactly = 1) { history.requestBalanceRefresh(7L) }
+        assertNull(model.profileRestore.value)
     }
 
     @Test

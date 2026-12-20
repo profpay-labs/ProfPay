@@ -95,8 +95,27 @@ interface TransactionsDao {
     )
     fun getAllRelatedTransactionsFlow(walletId: Long): Flow<List<TransactionModel>>
 
+    @Query(
+        """
+        SELECT t.transaction_id AS id, t.event_key AS eventKey, t.wallet_id AS walletId,
+               sender.wallet_id = t.wallet_id AS outgoing,
+               recipient.wallet_id = t.wallet_id AS incoming
+        FROM transactions AS t
+        LEFT JOIN addresses AS sender ON sender.address_id = t.sender_address_id
+        LEFT JOIN addresses AS recipient ON recipient.address_id = t.receiver_address_id
+        WHERE t.tx_id = :txId AND (
+            EXISTS(SELECT 1 FROM wallet_profile WHERE id = t.wallet_id)
+            OR (t.wallet_id = 0 AND t.type = 4 AND t.receiver_address IN (SELECT address FROM central_address))
+        )
+        """,
+    )
+    fun notificationTransfers(txId: String): Flow<List<NotificationTransfer>>
+
     @Query("SELECT * FROM transactions WHERE transaction_id = :transactionId")
     fun getTransactionFlowById(transactionId: Long): Flow<TransactionEntity>
+
+    @Query("SELECT * FROM transactions WHERE transaction_id = :id")
+    suspend fun transactionForReceipt(id: Long): TransactionEntity?
 
     @Query("UPDATE transactions SET is_processed = 1 WHERE transaction_id = :id")
     suspend fun transactionSetProcessedUpdateTrueById(id: Long)
@@ -152,3 +171,11 @@ interface TransactionsDao {
     @Query("DELETE FROM transactions WHERE tx_id = :txid")
     suspend fun deleteTransactionByTxId(txid: String)
 }
+
+data class NotificationTransfer(
+    val id: Long,
+    val eventKey: String,
+    val walletId: Long,
+    val outgoing: Boolean?,
+    val incoming: Boolean?,
+)

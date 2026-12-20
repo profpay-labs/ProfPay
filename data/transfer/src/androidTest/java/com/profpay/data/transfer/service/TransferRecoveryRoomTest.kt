@@ -7,6 +7,7 @@ import com.profpay.core.database.AppDatabase
 import com.profpay.core.database.entities.ProfileEntity
 import com.profpay.core.database.entities.wallet.AddressEntity
 import com.profpay.core.database.entities.wallet.TokenEntity
+import com.profpay.core.database.entities.wallet.TransactionEntity
 import com.profpay.core.database.entities.wallet.TransferAttempt
 import com.profpay.core.network.auth.WalletAuthProvider
 import com.profpay.domain.transfer.model.CreateTransferParams
@@ -34,6 +35,7 @@ class TransferRecoveryRoomTest {
     private val preferences = context.getSharedPreferences("submitted_transfers", Context.MODE_PRIVATE)
     private val databaseName = "transfer-recovery-test"
     private val attempt = TransferAttempt("request", "owner", "sender", "recipient", "TRX", "11", "tx", 100_000)
+    private var canonicalUnavailable = false
     private var status = TransferRequestStatus("request", State.PROCESSING, "tx", null)
     private lateinit var db: AppDatabase
     private lateinit var recovery: TransferRecovery
@@ -46,7 +48,15 @@ class TransferRecoveryRoomTest {
     }
 
     private val repository = object : TransferRepository {
-        override suspend fun getRequestStatus(requestId: String) = Result.success(status)
+        override suspend fun getRequestStatus(requestId: String): Result<TransferRequestStatus> {
+            if (requestId == "canonical" && canonicalUnavailable) {
+                return Result.failure(java.io.IOException("Status temporarily unavailable"))
+            }
+
+            return Result.success(
+                if (status.requestId == requestId) status else TransferRequestStatus(requestId, State.NOT_FOUND, null, null),
+            )
+        }
         override suspend fun createTransfer(params: CreateTransferParams) = error("Unexpected submission")
         override suspend fun estimateCommission(params: EstimateCommissionParams) = error("Unexpected estimate")
     }
@@ -63,7 +73,7 @@ class TransferRecoveryRoomTest {
         db.getProfileDao().insertNewProfile(ProfileEntity(userId = 7))
         db.getAddressDao().insert(AddressEntity(1, 1, "Tron", "owner", "owner-public", true, 0, 0))
         db.getAddressDao().insert(AddressEntity(2, 1, "Tron", "sender", "sender-public", false, 1, 1))
-        db.getTokenDao().insertAll(listOf(TokenEntity(addressId = 2, tokenName = "TRX", balance = BigInteger.TEN)))
+        db.getTokenDao().insertAll(listOf(TokenEntity(addressId = 2, tokenName = "TRX", balance = BigInteger.valueOf(11))))
     }
 
     @After
@@ -148,15 +158,61 @@ class TransferRecoveryRoomTest {
     }
 
     @Test
-    fun canonicalRequestMustReferToTheSignedTransaction() = runBlocking {
+    fun canonicalRequestSurvivesUnavailableStatusAndDatabaseRestart() = runBlocking {
         assertTrue(recovery.begin(attempt, BigInteger.TEN, BigInteger.ONE))
-        status = status.copy(requestId = "canonical", txId = "other")
-        assertEquals("request", recovery.accepted(attempt, "canonical").requestId)
+        canonicalUnavailable = true
+        recovery.accepted(attempt, "canonical")
+        db.close()
 
-        status = status.copy(txId = "tx", state = State.CONFIRMED)
-        val accepted = recovery.accepted(attempt, "canonical")
-        assertEquals("canonical", accepted.requestId)
-        assertEquals(TransferUiResult.Success("canonical"), recovery.awaitStatus(accepted, rejected = false))
-        assertEquals("CONFIRMED", db.getTransferAttemptDao().byId("canonical")?.outcome)
+        openDatabase()
+        assertTrue(recovery.reconcile("owner"))
+        assertEquals("canonical", db.getTransferAttemptDao().pending("owner").single().canonicalId)
+
+        canonicalUnavailable = false
+        status = status.copy(requestId = "canonical", txId = "other", state = State.CONFIRMED)
+        assertTrue(recovery.reconcile("owner"))
+        assertEquals(1, db.getTransferAttemptDao().pending("owner").size)
+
+        status = status.copy(txId = "tx")
+        assertTrue(recovery.reconcile("owner"))
+        assertEquals("CONFIRMED", db.getTransferAttemptDao().byId("request")?.outcome)
+    }
+
+    @Test
+    fun aConfirmedReceiptCannotBeSweptTwice() = runBlocking {
+        val dao = db.getTransactionsDao()
+        val incoming = TransactionEntity(
+            txId = "deposit", walletId = 1, tokenName = "TRX",
+            senderAddress = "third-party", receiverAddress = "sender",
+            senderAddressId = null, receiverAddressId = 2,
+            amount = BigInteger.valueOf(11), commission = BigInteger.ZERO,
+            timestamp = 1, status = "Success", statusCode = 1, type = 0,
+        )
+        assertTrue(dao.insertIfMissing(incoming))
+
+        val receiptId = checkNotNull(dao.events("deposit", 1).single().transactionId)
+        val sweep = attempt.copy(sourceTransactionId = receiptId)
+        assertTrue(recovery.begin(sweep, BigInteger.TEN, BigInteger.ONE))
+
+        status = status.copy(state = State.CONFIRMED)
+        assertTrue(recovery.reconcile("owner"))
+        recovery.acknowledge(sweep.requestId)
+        assertTrue(checkNotNull(dao.transactionForReceipt(receiptId)).isProcessed)
+
+        val next = sweep.copy(requestId = "second", txId = "second")
+        val error = runCatching { recovery.begin(next, BigInteger.TEN, BigInteger.ONE) }.exceptionOrNull()
+        assertTrue(error is com.profpay.domain.transfer.exception.TransferError.ValidationError)
+    }
+
+    @Test
+    fun reservationsIncludeTheFeeAndRejectASecondDebitOverBalance() = runBlocking {
+        val first = attempt.copy(amount = "8")
+        val second = attempt.copy(amount = "4", requestId = "second", txId = "other")
+
+        assertTrue(recovery.begin(first, BigInteger.valueOf(7), BigInteger.ONE))
+        val error = runCatching { recovery.begin(second, BigInteger.valueOf(3), BigInteger.ONE) }.exceptionOrNull()
+
+        assertTrue(error is com.profpay.domain.transfer.exception.TransferError.AmountExceedsBalance)
+        assertEquals(1, db.getTransferAttemptDao().pending("owner").size)
     }
 }

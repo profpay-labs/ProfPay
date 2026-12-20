@@ -3,6 +3,7 @@ package com.profpay.data.wallet.repository
 import androidx.room.withTransaction
 import com.profpay.core.database.AppDatabase
 import com.profpay.core.database.entities.wallet.AddressEntity
+import com.profpay.core.database.entities.wallet.BalanceRefresh
 import com.profpay.core.database.entities.wallet.TokenEntity
 import com.profpay.core.database.entities.wallet.WalletProfileEntity
 import com.profpay.core.security.CryptoManager
@@ -120,6 +121,58 @@ class WalletCreationRepositoryImpl @Inject constructor(
 
             for (row in missing) addresses.insert(row)
             fillMissingTokens(addresses.getWalletAddresses(walletId))
+        }
+    }
+
+    override suspend fun synchronizeCells(walletId: Long, owner: String, indices: List<Int>) {
+        require(indices.size == 6 && indices.distinct().size == 6 && indices.all { it in 1..998 })
+        val addresses = database.getAddressDao()
+        val current = addresses.getSortedDerivationIndices(walletId)
+        if (current == indices) return
+
+        val stored = addresses.getWalletAddresses(walletId)
+        val root = stored.single { it.isGeneralAddress }
+        check(root.address == owner)
+
+        // Разрешаем только переход вперёд. Устаревший ответ не должен вернуть архивную соту на экран.
+        val maximum = stored.maxOf { it.sotDerivationIndex }
+        val slots = indices.withIndex().associate { it.value to (it.index + 1).toByte() }
+        val updated = stored.map { row ->
+            if (row.isGeneralAddress) return@map row
+
+            val slot = slots[row.sotDerivationIndex] ?: (-1).toByte()
+            check(slot < 0 || slot == row.sotIndex)
+            if (row.sotIndex > 0 && slot < 0) check(indices[row.sotIndex - 1] > maximum)
+
+            row.copy(sotIndex = slot)
+        }
+
+        val cipher = database.getWalletProfileDao().getWalletCipherData(walletId)
+        val entropy = cryptoManager.decrypt(owner, cipher.iv, cipher.cipherText)
+        val missing = try {
+            deriveMissing(walletId, updated, indices, entropy)
+        } finally {
+            entropy.fill(0)
+        }
+
+        database.withTransaction {
+            check(addresses.getWalletAddresses(walletId) == stored)
+            check(database.getWalletProfileDao().getWalletNameById(walletId) != null)
+
+            for ((before, after) in stored.zip(updated)) {
+                if (before.sotIndex != after.sotIndex) {
+                    addresses.updateSotIndexByAddressId(after.sotIndex, checkNotNull(before.addressId))
+                }
+            }
+
+            val added = missing.map { it.copy(addressId = addresses.insert(it)) }
+            fillMissingTokens(added)
+            check(addresses.getSortedDerivationIndices(walletId) == indices)
+
+            val balances = added.flatMap { row ->
+                TokenType.entries.map { BalanceRefresh(owner, row.address, it.tokenName) }
+            }
+            database.getWalletSyncDao().enqueue(balances)
         }
     }
 

@@ -16,10 +16,12 @@ import androidx.fragment.app.FragmentActivity
 import com.profpay.wallet.presentation.ui.screens.settings.BIOMETRIC_LOGIN
 import com.profpay.wallet.presentation.ui.screens.settings.booleanSetting
 import com.profpay.wallet.presentation.ui.shared.sharedPref
+import com.profpay.wallet.security.EmergencyPrivacy
 
 @Composable
 internal fun rememberBiometricLogin(onAuthenticated: () -> Unit): (() -> Unit)? {
     val activity = LocalActivity.current as? FragmentActivity ?: return null
+    if (EmergencyPrivacy.active(activity)) return null
     if (!sharedPref().booleanSetting(BIOMETRIC_LOGIN, true)) return null
 
     val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG

@@ -17,7 +17,8 @@ internal fun AmlReportDto.toDomain(): AmlReport = AmlReport(
     status = AmlStatus.fromString(status),
     signals = signals.map { it.toDomain() },
     createdAtSeconds = createdAt,
-    requestedAtSeconds = requestedAt,
+    requestedAtSeconds = requestedAt ?: 0,
+    delayed = delayed,
 )
 
 internal fun AmlSignalDto.toDomain(): AmlSignal = AmlSignal(

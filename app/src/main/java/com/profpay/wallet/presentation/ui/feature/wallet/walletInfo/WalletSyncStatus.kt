@@ -41,25 +41,27 @@ internal fun WalletSyncStatus(
     modifier: Modifier = Modifier,
 ) {
     val time = status.lastSyncLabel()
+    val warning = status.unavailable || status.reserveHistoryUnavailable
     val color = when {
-        !status.unavailable -> textColor
+        !warning -> textColor
         MaterialTheme.colorScheme.isGraphite -> MaterialTheme.colorScheme.error
         else -> Color(0xFFFFDBCC)
     }
     val label = when {
         status.unavailable && time == null -> "Не удалось обновить данные"
         status.unavailable -> "Нет связи · Данные на " + time
+        status.reserveHistoryUnavailable -> "История Системного TRX недоступна"
         time != null -> "Обновлено " + time
         else -> "Синхронизация…"
     }
     val icon = when {
-        status.unavailable -> Icons.Outlined.Warning
+        warning -> Icons.Outlined.Warning
         time == null -> Icons.Outlined.Refresh
         else -> Icons.Outlined.CheckCircle
     }
 
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-        val upToDate = !status.unavailable && time != null
+        val upToDate = !warning && time != null
         Icon(
             imageVector = icon,
             contentDescription = null,

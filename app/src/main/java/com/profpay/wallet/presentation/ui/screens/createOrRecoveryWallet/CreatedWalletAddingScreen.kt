@@ -110,7 +110,9 @@ fun CreatedWalletAddingScreen(
     }
 
     when (val current = wallet) {
-        CreateNewWalletState.Loading, CreateNewWalletState.Failed -> Box(
+        CreateNewWalletState.Loading,
+        CreateNewWalletState.Expired,
+        CreateNewWalletState.Failed -> Box(
             Modifier.fillMaxSize().prismBackdrop(MaterialTheme.colorScheme.isGraphite),
             contentAlignment = Alignment.Center,
         ) {
@@ -263,7 +265,7 @@ private fun VerifiedBadge() {
 private fun CreationDetails(state: WalletCreationState, compact: Boolean) {
     val colors = MaterialTheme.colorScheme
     val (title, description) = when (state) {
-        WalletCreationState.Ready ->
+        WalletCreationState.Ready, WalletCreationState.Cancelled, is WalletCreationState.MergeRequired ->
             "Последний шаг" to "Сдвиньте ползунок вправо, чтобы сохранить кошелёк на этом устройстве."
         WalletCreationState.Saving ->
             "Создаём кошелёк" to "Дождитесь завершения. Оставьте приложение открытым."

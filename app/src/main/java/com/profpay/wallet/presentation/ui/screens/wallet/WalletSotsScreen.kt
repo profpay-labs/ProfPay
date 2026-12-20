@@ -38,8 +38,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.edit
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.profpay.domain.wallet.model.local.WalletAddressLocal
 import com.profpay.wallet.PrefKeys
+import com.profpay.wallet.presentation.ui.components.custom.PrismError
 import com.profpay.wallet.presentation.ui.components.custom.getBottomPadding
 import com.profpay.wallet.presentation.ui.connection.LocalConnection
 import com.profpay.wallet.presentation.ui.feature.wallet.walletSots.HexagonsFeature
@@ -73,6 +75,17 @@ fun WalletSotsScreen(
     }.observeAsState()
     val connection = LocalConnection.current
     val balance = remember(addresses, token) { addresses?.let { WalletSotsBalance(it, token) } }
+
+    val replacementError by viewModel.replacementError.collectAsStateWithLifecycle()
+    replacementError?.let { message ->
+        PrismError(
+            title = "Не удалось подтвердить замену",
+            message = message,
+            actionLabel = "Понятно",
+            onAction = viewModel::clearError,
+            onDismiss = viewModel::clearError,
+        )
+    }
 
     WalletSotsContent(
         balance = balance,

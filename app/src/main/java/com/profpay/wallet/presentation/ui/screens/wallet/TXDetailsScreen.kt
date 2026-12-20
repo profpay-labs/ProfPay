@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -23,9 +25,12 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboard
@@ -34,7 +39,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import com.profpay.core.network.monitor.ConnectionIssue
 import com.profpay.domain.wallet.model.Transaction
 import com.profpay.wallet.presentation.ui.components.custom.CustomScaffoldWallet
 import com.profpay.wallet.presentation.ui.components.custom.SuccessCapsuleSpace
@@ -53,15 +62,21 @@ import com.profpay.wallet.presentation.viewmodel.wallet.TXDetailsViewModel
 import com.profpay.wallet.presentation.viewmodel.wallet.aml.AmlPaymentUiEvent
 import com.profpay.wallet.presentation.viewmodel.wallet.aml.AmlUiState
 import com.profpay.wallet.presentation.viewmodel.wallet.aml.PdfDownloadUiEvent
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
 fun TXDetailsScreen(
     goToBack: () -> Unit,
     viewModel: TXDetailsViewModel = hiltViewModel(),
+    initialTransactionId: Long? = null,
+    focusAml: Boolean = false,
 ) {
     val preferences = sharedPref()
-    val transactionId = rememberSaveable { preferences.getLong("transaction_id", 0L) }
+    val transactionId = rememberSaveable(initialTransactionId) {
+        initialTransactionId ?: preferences.getLong("transaction_id", 0L)
+    }
+
     if (transactionId <= 0) {
         LaunchedEffect(Unit) { goToBack() }
         return
@@ -113,6 +128,7 @@ fun TXDetailsScreen(
                         messages.signal("Tronscan", "Не найден браузер")
                     }
                 },
+                focusAml = focusAml,
                 aml = { TransactionAml(tx, walletName, viewModel, messages) },
             )
         }
@@ -128,13 +144,17 @@ internal fun TransactionDetailsContent(
     onExplore: (String) -> Unit,
     bottomPadding: Dp,
     modifier: Modifier = Modifier,
+    focusAml: Boolean = false,
     aml: @Composable () -> Unit,
 ) {
     val background = MaterialTheme.colorScheme.background
 
+    val scroll = rememberScrollState()
+    var focusPending by rememberSaveable(tx.id) { mutableStateOf(focusAml) }
+
     BoxWithConstraints(modifier.fillMaxSize()) {
         Column(
-            modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = maxHeight),
+            modifier = Modifier.fillMaxWidth().verticalScroll(scroll).heightIn(min = maxHeight),
         ) {
             TransactionHeader(tx, trxRate)
 
@@ -145,7 +165,18 @@ internal fun TransactionDetailsContent(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 TransactionRoute(tx, walletName, onCopy, onExplore)
-                if (tx.receiverAddressId != null) aml()
+                if (tx.receiverAddressId != null) {
+                    val requester = remember { BringIntoViewRequester() }
+                    Box(Modifier.bringIntoViewRequester(requester)) { aml() }
+
+                    if (focusPending) {
+                        LaunchedEffect(requester) {
+                            withFrameNanos { }
+                            requester.bringIntoView()
+                            focusPending = false
+                        }
+                    }
+                }
             }
 
             Spacer(Modifier.weight(1f).fillMaxWidth().background(background))
@@ -166,10 +197,34 @@ private fun TransactionAml(
     val pdf by viewModel.pdfDownloadEvent.collectAsStateWithLifecycle()
 
     val connection = LocalConnection.current
-    LaunchedEffect(viewModel, tx.txId, tx.receiverAddress, tx.tokenName, connection.issue) {
-        if (connection.issue != null) return@LaunchedEffect
-        viewModel.loadAmlReport(tx)
-        viewModel.loadAmlFee()
+    val canLoadReport = connection.issue == null || connection.issue == ConnectionIssue.Tron
+    val canPay = connection.issue == null
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val pending = state as? AmlUiState.Pending
+
+    LaunchedEffect(viewModel, tx.txId, tx.receiverAddress, tx.tokenName, canLoadReport) {
+        if (!canLoadReport) return@LaunchedEffect
+
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            viewModel.loadAmlReport(tx)
+        }
+    }
+
+    val needsPrice = state == AmlUiState.Missing || state == AmlUiState.Failed
+    LaunchedEffect(viewModel, tx.txId, needsPrice, canPay) {
+        if (needsPrice && canPay) viewModel.loadAmlFee()
+    }
+
+    LaunchedEffect(viewModel, lifecycle, tx.txId, tx.receiverAddress, tx.tokenName, canLoadReport, pending) {
+        if (!canLoadReport || pending == null) return@LaunchedEffect
+
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            val interval = if (pending.delayed) 30_000L else 10_000L
+            while (true) {
+                delay(interval)
+                viewModel.loadAmlReport(tx)?.join()
+            }
+        }
     }
 
     LaunchedEffect(payment) {
@@ -200,7 +255,7 @@ private fun TransactionAml(
         viewModel.resetPdfDownloadEvent()
     }
 
-    if (connection.issue != null && state !is AmlUiState.Success && payment != AmlPaymentUiEvent.Loading) {
+    if (!canLoadReport && state == AmlUiState.Loading && payment != AmlPaymentUiEvent.Loading) {
         TextButton(onClick = connection.details) { Text("Для проверки AML нужна связь") }
         return
     }
@@ -211,7 +266,10 @@ private fun TransactionAml(
         fee = fee,
         paying = payment == AmlPaymentUiEvent.Loading,
         downloading = pdf == PdfDownloadUiEvent.Loading || pdf is PdfDownloadUiEvent.Success,
+        canLoadReport = canLoadReport,
+        canPay = canPay,
         onRefresh = { viewModel.loadAmlReport(tx) },
+        onRenewReport = { viewModel.renewAmlReport(tx) },
         onRetryFee = { viewModel.loadAmlFee() },
         onPay = { viewModel.processAmlPayment(tx, it) },
         onPdf = { viewModel.downloadPdf(tx.txId) },

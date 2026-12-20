@@ -13,7 +13,7 @@ enum class BottomBarTab(
     @param:DrawableRes val selectedIconRes: Int,
 ) {
     SmartContracts(
-        route = Route.SmartContractList,
+        route = Route.SmartContractList(),
         title = "Смарт",
         iconRes = R.drawable.pp_nav_smart,
         selectedIconRes = R.drawable.pp_nav_smart_filled,

@@ -26,7 +26,9 @@ fun SeedPhraseConfirmationScreen(
     SecureSeedWindow()
 
     when (val current = state) {
-        CreateNewWalletState.Loading, CreateNewWalletState.Failed -> {
+        CreateNewWalletState.Loading,
+        CreateNewWalletState.Expired,
+        CreateNewWalletState.Failed -> {
             LaunchedEffect(Unit) { goToBack() }
             Box(
                 Modifier.fillMaxSize().walletBackdrop(520.dp),

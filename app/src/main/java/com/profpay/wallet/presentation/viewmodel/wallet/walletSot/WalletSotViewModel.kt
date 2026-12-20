@@ -1,6 +1,5 @@
 package com.profpay.wallet.presentation.viewmodel.wallet.walletSot
 
-import android.util.Log
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.asLiveData
@@ -9,41 +8,45 @@ import androidx.lifecycle.viewModelScope
 import com.profpay.core.common.di.IoDispatcher
 import com.profpay.core.security.CryptoManager
 import com.profpay.core.tron.Tron
-import com.profpay.core.tron.network.TronUnavailableException
+import com.profpay.data.transfer.service.HistorySync
+import com.profpay.data.transfer.service.SotActivation
 import com.profpay.domain.user.repository.local.ProfileLocalRepository
 import com.profpay.domain.wallet.ActiveWalletManager
 import com.profpay.domain.wallet.model.GeneralAddressUpdateParams
 import com.profpay.domain.wallet.model.SotAddressParams
 import com.profpay.domain.wallet.model.UpdateDerivedIndexParams
 import com.profpay.domain.wallet.model.local.AddressWithTokensLocal
-import com.profpay.domain.wallet.model.local.TokenLocal
 import com.profpay.domain.wallet.model.local.WalletAddressLocal
+import com.profpay.domain.wallet.repository.WalletCreationRepository
 import com.profpay.domain.wallet.repository.WalletRepository
 import com.profpay.domain.wallet.repository.local.AddressLocalRepository
-import com.profpay.domain.wallet.repository.local.CentralAddressLocalRepository
-import com.profpay.domain.wallet.repository.local.TokenLocalRepository
 import com.profpay.domain.wallet.repository.local.WalletProfileLocalRepository
-import com.profpay.wallet.presentation.viewmodel.dto.BlockchainName
 import dagger.hilt.android.lifecycle.HiltViewModel
-import java.math.BigInteger
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 @HiltViewModel
 class WalletSotViewModel @Inject constructor(
     private val addressLocalRepository: AddressLocalRepository,
     private val walletProfileLocalRepository: WalletProfileLocalRepository,
-    private val tokenLocalRepository: TokenLocalRepository,
+    private val storage: WalletCreationRepository,
+    private val history: HistorySync,
     private val profileLocalRepository: ProfileLocalRepository,
-    private val centralAddressLocalRepository: CentralAddressLocalRepository,
     private val tron: Tron,
+    private val activation: SotActivation,
     private val cryptoManager: CryptoManager,
     private val activeWalletManager: ActiveWalletManager,
     private val walletRepository: WalletRepository,
     @param:IoDispatcher private val ioDispatcher: CoroutineDispatcher,
 ) : ViewModel() {
-    // Получение списка адресов и балансов в формате Flow
+    private val changing = MutableStateFlow(false)
+    private val failure = MutableStateFlow<String?>(null)
+    val replacementError = failure.asStateFlow()
+
     fun getAddressesSotsWithTokensByBlockchain(
         blockchainName: String,
     ): LiveData<List<AddressWithTokensLocal>> {
@@ -53,107 +56,59 @@ class WalletSotViewModel @Inject constructor(
         }
     }
 
-    fun creationOfANewCell(addressEntity: WalletAddressLocal) = viewModelScope.launch(ioDispatcher) {
-        val walletId = activeWalletManager.activeWalletId
-        val generalAddress = addressLocalRepository.getGeneralAddressByWalletId(walletId)
-        val cipherData = walletProfileLocalRepository.getCipherData(walletId)
+    fun clearError() {
+        failure.value = null
+    }
 
-        val entropy =
-            cryptoManager.decrypt(
-                alias = generalAddress,
-                iv = cipherData.iv,
-                cipherText = cipherData.cipherText,
-            )
-
-        val newSotDerivationIndex = addressLocalRepository.getMaxSotDerivationIndex(walletId) + 1
-        val userAppId = profileLocalRepository.getAppId()
-
-        val result =
-            tron.addressUtilities.deriveKeyAtIndex(
-                entropy = entropy,
-                index = newSotDerivationIndex.toLong(),
-            )
-
-        val address = tron.addressUtilities.publicKeyToAddress(result.publicKeyBytes)
-            ?: throw Exception("The public address has not been created!")
+    fun creationOfANewCell(cell: WalletAddressLocal) = viewModelScope.launch(ioDispatcher) {
+        if (!changing.compareAndSet(expect = false, update = true)) return@launch
+        failure.value = null
 
         try {
-            val params = UpdateDerivedIndexParams(
-                appId = userAppId,
-                oldSotAddress = addressEntity.address,
-                newSotAddress = SotAddressParams(
-                    address = address,
-                    pubKey = result.publicKeyHex,
-                    index = addressEntity.sotIndex,
-                    derivationIndex = newSotDerivationIndex,
-                ),
-                generalAddress = GeneralAddressUpdateParams(
-                    address = generalAddress,
-                    oldSotDerivationIndex = addressEntity.sotDerivationIndex,
-                    newSotDerivationIndex = newSotDerivationIndex,
-                )
-            )
+            val walletId = cell.walletId
+            check(walletId == activeWalletManager.activeWalletId && cell.sotIndex in 1..6)
+            val root = addressLocalRepository.getGeneralAddressByWalletId(walletId)
+            val indices = addressLocalRepository.getSortedDerivationIndices(walletId).toMutableList()
+            check(indices.size == 6 && indices[cell.sotIndex - 1] == cell.sotDerivationIndex)
 
-            walletRepository.updateDerivedIndex(params).fold(
-                onSuccess = { /* успешно */ },
-                onFailure = { error ->
-                    Log.e("WalletSotViewModel", "Failed to update derived index", error)
-                    return@launch
-                }
-            )
-        } catch (e: Exception) {
-            Log.e("ERROR", e.message!!)
-            return@launch
+            val next = indices.max() + 1
+            require(next <= 998)
+            val params = replacement(cell, root, next)
+            check(walletId == activeWalletManager.activeWalletId)
+            walletRepository.updateDerivedIndex(params).getOrThrow()
+
+            indices[cell.sotIndex - 1] = next
+            storage.synchronizeCells(walletId, root, indices)
+            if (walletId == activeWalletManager.activeWalletId) {
+                activation.activate(listOf(params.newSotAddress.address))
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // После таймаута сервер уже мог принять замену. Повторно запрос не отправляем.
+            history.requestBalanceRefresh(cell.walletId)
+            failure.value = "Проверьте адрес после обновления. Возможно, соту уже заменили на другом устройстве."
+        } finally {
+            changing.value = false
+        }
+    }
+
+    private suspend fun replacement(cell: WalletAddressLocal, root: String, next: Int): UpdateDerivedIndexParams {
+        val cipher = walletProfileLocalRepository.getCipherData(cell.walletId)
+        val entropy = cryptoManager.decrypt(root, cipher.iv, cipher.cipherText)
+        val key = try {
+            tron.addressUtilities.deriveKeyAtIndex(entropy, next.toLong())
+        } finally {
+            entropy.fill(0)
         }
 
-        addressLocalRepository.updateSotIndex(
-            index = -1,
-            addressId = addressEntity.id,
+        val address = checkNotNull(tron.addressUtilities.publicKeyToAddress(key.publicKeyBytes))
+
+        return UpdateDerivedIndexParams(
+            appId = profileLocalRepository.getAppId(),
+            oldSotAddress = cell.address,
+            newSotAddress = SotAddressParams(address, key.publicKeyHex, cell.sotIndex, next),
+            generalAddress = GeneralAddressUpdateParams(root, cell.sotDerivationIndex, next),
         )
-
-        BlockchainName.entries.forEach { blockchain ->
-            val addressId =
-                addressLocalRepository.insert(
-                    WalletAddressLocal(
-                        walletId = walletId,
-                        blockchainName = blockchain.blockchainName,
-                        address = address,
-                        publicKey = result.publicKeyHex,
-                        isGeneralAddress = false,
-                        sotIndex = addressEntity.sotIndex,
-                        sotDerivationIndex = newSotDerivationIndex,
-                    ),
-                )
-            blockchain.tokens.forEach { token ->
-                tokenLocalRepository.insert(
-                    TokenLocal(
-                        addressId = addressId,
-                        tokenName = token.tokenName,
-                        balance = BigInteger.ZERO,
-                    ),
-                )
-            }
-        }
-
-        val centralAddress = centralAddressLocalRepository.get()
-        if (centralAddress != null) {
-            try {
-                val balance = tron.addressUtilities.getTrxBalance(centralAddress.address)
-                if (balance >= BigInteger.valueOf(1_500_000)) {
-                    val newBalance = tron.addressUtilities.getTrxBalance(centralAddress.address)
-                    if (newBalance < BigInteger.valueOf(1_000_000)) return@launch
-                    if (!tron.addressUtilities.isAddressActivated(address)) {
-                        tron.transactions.trxTransfer(
-                            fromAddress = centralAddress.address,
-                            toAddress = address,
-                            privateKey = centralAddress.privateKey,
-                            amount = 1_000,
-                        )
-                    }
-                }
-            } catch (e: TronUnavailableException) {
-                Log.w("WalletSot", "Не удалось проверить активацию адреса. Сеть TRON недоступна")
-            }
-        }
     }
 }

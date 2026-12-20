@@ -36,7 +36,6 @@ import com.profpay.wallet.presentation.ui.components.custom.rememberWalletMessag
 import com.profpay.wallet.presentation.ui.components.feature.transaction.TransactionCardType
 import com.profpay.wallet.presentation.ui.connection.LocalConnection
 import com.profpay.wallet.presentation.ui.feature.wallet.txdetails.bottomSheet.BottomSheetTransOnGeneralReceipt
-import com.profpay.wallet.presentation.ui.feature.wallet.txdetails.bottomSheet.bottomSheetRejectReceipt
 import com.profpay.wallet.presentation.ui.feature.wallet.walletAddress.AddressAssetSheet
 import com.profpay.wallet.presentation.ui.feature.wallet.walletAddress.AddressBalance
 import com.profpay.wallet.presentation.ui.feature.wallet.walletAddress.addressIcon
@@ -107,7 +106,6 @@ fun WalletAddressScreen(
         }.collectAsStateWithLifecycle(initialValue = null)
         var selected by remember { mutableStateOf<TransactionSummary?>(null) }
 
-        val (_, openSend) = bottomSheetRejectReceipt(viewModel, entry, messages, token.tokenName)
         val transfer = selected
         val source = entry
         if (transfer != null && source != null) {
@@ -131,11 +129,7 @@ fun WalletAddressScreen(
                 preferences.edit { putString("token_name", it.tokenName) }
             },
             onSend = { cell ->
-                if (cell.isGeneralAddress) {
-                    connection.whenOnline { goToSendWalletAddress(cell.id, token.tokenName) }
-                } else {
-                    requireActivation { openSend(true) }
-                }
+                requireActivation { goToSendWalletAddress(cell.id, token.tokenName) }
             },
             onReceive = { source?.let { goToReceive(it.address.id, token.tokenName) } },
             onDetails = { transaction ->

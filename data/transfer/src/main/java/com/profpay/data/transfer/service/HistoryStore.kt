@@ -57,7 +57,7 @@ internal class HistoryStore @Inject constructor(
 
     suspend fun position(address: String): Long = dao.historyPosition(address) ?: 0L
 
-    suspend fun save(address: String, after: Long, page: HistoryPage) {
+    suspend fun save(address: String, after: Long, page: HistoryPage, balanceOwner: String = address) {
         page.validate(address, after)
         if (page.transfers.isEmpty()) return
 
@@ -73,8 +73,13 @@ internal class HistoryStore @Inject constructor(
                 val sender = addresses.getAddressEntityByAddress(event.sender)
                 val receiver = addresses.getAddressEntityByAddress(event.recipient)
 
-                if (sender != null || central == event.sender) changed.add(BalanceRefresh(address, event.sender, event.token))
-                if (receiver != null || central == event.recipient) changed.add(BalanceRefresh(address, event.recipient, event.token))
+                if (sender != null || central == event.sender) {
+                    changed.add(BalanceRefresh(balanceOwner, event.sender, event.token))
+                }
+
+                if (receiver != null || central == event.recipient) {
+                    changed.add(BalanceRefresh(balanceOwner, event.recipient, event.token))
+                }
 
                 val wallets = setOfNotNull(sender?.walletId, receiver?.walletId)
                 for (walletId in wallets) {
@@ -92,7 +97,7 @@ internal class HistoryStore @Inject constructor(
                 }
 
                 if (sender != null || central == event.sender) {
-                    db.getPendingTransactionDao().deletePendingTransactionByTxId(event.txId)
+                    db.getPendingTransactionDao().deleteUntracked(event.txId)
                 }
             }
 

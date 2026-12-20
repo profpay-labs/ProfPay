@@ -64,15 +64,33 @@ fun WalletSystemTRXScreen(
         }
     }
 
+    fun pickDocument(launch: () -> Unit) {
+        try {
+            viewModel.launchDocumentPicker(launch)
+        } catch (_: ActivityNotFoundException) {
+            messages.signal("Файлы недоступны", "Не удалось открыть системный выбор файла.")
+        } catch (_: SecurityException) {
+            messages.signal("Нет доступа к файлам", "Система запретила открытие проводника.")
+        }
+    }
+
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
-        if (uri != null) perform("Копия сохранена и проверена") {
-            viewModel.saveBackup(context.contentResolver, uri)
+        viewModel.documentReturned()
+
+        if (uri != null) {
+            perform("Копия сохранена и проверена") {
+                viewModel.saveBackup(context.contentResolver, uri)
+            }
         }
     }
 
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) perform(if (account == null) "Системный TRX восстановлен" else "Копия проверена") {
-            viewModel.restoreBackup(context.contentResolver, uri)
+        viewModel.documentReturned()
+
+        if (uri != null) {
+            perform(if (account == null) "Системный TRX восстановлен" else "Копия проверена") {
+                viewModel.restoreBackup(context.contentResolver, uri)
+            }
         }
     }
 
@@ -92,8 +110,8 @@ fun WalletSystemTRXScreen(
                 SystemTrxBackup(
                     mode = mode,
                     enabled = !busy,
-                    onSave = { save.launch("ProfPay-TRX.pptrx") },
-                    onOpen = { open.launch(arrayOf("*/*")) },
+                    onSave = { pickDocument { save.launch("ProfPay-TRX.pptrx") } },
+                    onOpen = { pickDocument { open.launch(arrayOf("*/*")) } },
                     onCreate = { perform("Адрес создан") { viewModel.createReserve() } },
                 )
             }

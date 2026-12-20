@@ -139,6 +139,7 @@ private fun RecoveryMessage(local: Boolean, state: WalletCreationState, compact:
         }
         val message = when {
             phase is WalletCreationState.Saved && phase.needsSelection -> "Выберите его в списке кошельков."
+            phase is WalletCreationState.Saved && phase.offerRecoveryFile -> "Проверяем защиту профиля…"
             phase is WalletCreationState.Saved -> "Открываем кошелёк…"
             phase == WalletCreationState.Saving -> "Сохраняем кошелёк на этом устройстве."
             local && count == 7 -> "Восстановим доступ к семи сотам и истории операций на этом устройстве."

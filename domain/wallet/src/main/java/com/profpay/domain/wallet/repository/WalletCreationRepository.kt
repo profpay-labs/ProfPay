@@ -4,8 +4,12 @@ import com.profpay.domain.user.model.local.UserProfile
 import com.profpay.domain.wallet.model.RecoveryResult
 import com.profpay.domain.wallet.model.WalletAddressesData
 
-fun interface WalletEnrollment {
+interface WalletEnrollment {
     suspend fun enroll(data: WalletAddressesData, importing: Boolean, owner: Long?): UserProfile
+
+    suspend fun recover(data: WalletAddressesData, owner: Long?, recoveryCode: String): UserProfile
+
+    suspend fun merge(data: WalletAddressesData, mergeToken: String, recoveryCode: String?): UserProfile
 }
 
 /**
@@ -27,4 +31,6 @@ interface WalletCreationRepository {
     suspend fun restoreDeletedWallet(recovery: RecoveryResult.Success.Local)
 
     suspend fun repairIncompleteWallet(walletId: Long)
+
+    suspend fun synchronizeCells(walletId: Long, owner: String, indices: List<Int>)
 }

@@ -53,7 +53,7 @@ internal fun RecoveryResult.Success.activeCellAddresses(): Map<Int, String> {
 internal fun RecoveryAddressesSheet(addresses: Map<Int, String>, onDismiss: () -> Unit) {
     val colors = MaterialTheme.colorScheme
 
-    RecoverySheet("Готово", onDismiss) { close ->
+    RecoverySheet(onDismiss) { close ->
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(
                 text = "Адреса кошелька",
@@ -104,7 +104,6 @@ internal fun RecoveryAddressesSheet(addresses: Map<Int, String>, onDismiss: () -
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun RecoverySheet(
-    action: String,
     onDismiss: () -> Unit,
     content: @Composable (close: () -> Unit) -> Unit,
 ) {
@@ -137,7 +136,7 @@ private fun RecoverySheet(
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             content(::close)
-            SeedActionButton(action, onClick = ::close)
+            SeedActionButton(label = "Готово", onClick = ::close)
         }
     }
 }

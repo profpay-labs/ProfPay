@@ -58,6 +58,21 @@ import com.profpay.wallet.R
 import com.profpay.wallet.presentation.ui.theme.isGraphite
 
 @Composable
+internal fun DialogBackgroundBlur() {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+
+    val window = (LocalView.current.parent as? DialogWindowProvider)?.window ?: return
+    val radius = with(LocalDensity.current) { 12.dp.roundToPx() }
+
+    LaunchedEffect(window, radius) {
+        window.attributes = window.attributes.apply {
+            flags = flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
+            blurBehindRadius = radius
+        }
+    }
+}
+
+@Composable
 internal fun PrismError(
     title: String,
     message: String,
@@ -94,18 +109,7 @@ internal fun PrismError(
             dismissOnClickOutside = onDismiss != null,
         ),
     ) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val window = (LocalView.current.parent as? DialogWindowProvider)?.window
-            val radius = with(LocalDensity.current) { 12.dp.roundToPx() }
-            LaunchedEffect(window, radius) {
-                if (window != null) {
-                    window.attributes = window.attributes.apply {
-                        flags = flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
-                        blurBehindRadius = radius
-                    }
-                }
-            }
-        }
+        DialogBackgroundBlur()
 
         AnimatedVisibility(
             visibleState = visible,

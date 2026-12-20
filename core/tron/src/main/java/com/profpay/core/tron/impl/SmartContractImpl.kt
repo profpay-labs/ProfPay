@@ -43,7 +43,7 @@ class SmartContractImpl @Inject constructor(
         ownerAddress: String,
         privateKey: String,
     ): String? {
-        return TronNodeManager.executeWithFailover { node ->
+        return TronNodeManager.executeOnce { node ->
             val wrapper = node.client(privateKey)
 
             try {

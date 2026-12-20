@@ -1,7 +1,5 @@
 package com.profpay.wallet.presentation.ui.feature.smartList.bottomSheets
 
-import android.os.Build
-import androidx.annotation.RequiresApi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -44,7 +42,6 @@ import com.profpay.wallet.presentation.viewmodel.smartcontract.SmartContractModa
 import kotlinx.coroutines.launch
 import java.math.BigDecimal
 
-@RequiresApi(Build.VERSION_CODES.S)
 @Composable
 fun confirmationSmartModalFeature(
     smartModalState: SmartContractModalData,

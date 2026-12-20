@@ -1,19 +1,12 @@
 package com.profpay.wallet.presentation.ui.navigation.graphs
 
-import androidx.activity.compose.BackHandler
 import androidx.navigation.NavController
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.compose.composable
 import com.profpay.wallet.presentation.ui.navigation.Route
 import com.profpay.wallet.presentation.ui.screens.createOrRecoveryWallet.WelcomingScreen
-import com.profpay.wallet.presentation.ui.screens.lockScreen.CreateLockScreen
-import com.profpay.wallet.presentation.ui.screens.lockScreen.LockScreen
-import com.profpay.wallet.presentation.viewmodel.pinlock.PinLockViewModel
 
-fun NavGraphBuilder.authNavGraph(
-    navController: NavController,
-    pinLockViewModel: PinLockViewModel,
-) {
+fun NavGraphBuilder.authNavGraph(navController: NavController) {
     composable<Route.Welcome> {
         WelcomingScreen {
             navController.navigate(Route.OnboardingGraph) {
@@ -21,25 +14,5 @@ fun NavGraphBuilder.authNavGraph(
                 launchSingleTop = true
             }
         }
-    }
-
-    composable<Route.PinCreate> {
-        CreateLockScreen(
-            viewModel = pinLockViewModel,
-            toNavigate = {
-                // Навигация произойдёт автоматически через navigationEvents
-            },
-        )
-        BackHandler { /* Block back */ }
-    }
-
-    composable<Route.PinUnlock> {
-        LockScreen(
-            viewModel = pinLockViewModel,
-            toNavigate = {
-                // Навигация произойдёт автоматически через navigationEvents
-            },
-        )
-        BackHandler { /* Block back */ }
     }
 }

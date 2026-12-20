@@ -33,8 +33,17 @@ interface TransferAttemptDao {
     @Query("UPDATE transfer_attempts SET accepted = 1 WHERE requestId = :id")
     suspend fun accepted(id: String)
 
-    @Query("UPDATE transfer_attempts SET requestId = :canonicalId WHERE requestId = :id AND txId = :txId AND outcome IS NULL")
-    suspend fun adoptCanonicalId(id: String, txId: String, canonicalId: String): Int
+    @Query("UPDATE transfer_attempts SET accepted = 1, canonicalId = :canonicalId WHERE requestId = :id")
+    suspend fun rememberAcceptance(id: String, canonicalId: String?)
+
+    @Query("SELECT EXISTS(SELECT 1 FROM transfer_attempts WHERE sourceTransactionId = :id AND outcome IS NULL)")
+    suspend fun hasPendingReceipt(id: Long): Boolean
+
+    @Query("""
+        SELECT reservedCommission FROM transfer_attempts
+        WHERE commissionPayer = :payer AND outcome IS NULL AND reservedCommission IS NOT NULL
+    """)
+    suspend fun reservedCommissions(payer: String): List<String>
 
     @Query("UPDATE transfer_attempts SET outcome = :outcome WHERE requestId = :id AND outcome IS NULL")
     suspend fun finish(id: String, outcome: String): Int

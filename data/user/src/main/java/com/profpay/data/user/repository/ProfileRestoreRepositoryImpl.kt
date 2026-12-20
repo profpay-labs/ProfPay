@@ -1,5 +1,6 @@
 package com.profpay.data.user.repository
 
+import android.os.Build
 import com.profpay.core.network.exception.safeApiCall
 import com.profpay.data.user.api.PublicUserApi
 import com.profpay.data.user.dto.ProfileChallengeRequest
@@ -10,11 +11,15 @@ import com.profpay.data.user.dto.RestoreSotDto
 import com.profpay.data.user.dto.RestoreWalletDto
 import com.profpay.domain.user.model.local.UserProfile
 import com.profpay.domain.user.repository.LocalProfileForRestore
+import com.profpay.domain.user.repository.ProfileAccessRequired
+import com.profpay.domain.user.repository.ProfileMergeOffer
+import com.profpay.domain.user.repository.ProfileMergeRequired
 import com.profpay.domain.user.repository.ProfileRestoreRepository
-import java.security.MessageDigest
-import javax.inject.Inject
+import com.profpay.domain.user.repository.RestoreAdmission
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.security.MessageDigest
+import javax.inject.Inject
 
 class ProfileRestoreRepositoryImpl @Inject constructor(
     private val api: PublicUserApi,
@@ -31,6 +36,10 @@ class ProfileRestoreRepositoryImpl @Inject constructor(
                 enrollment = profile.enrollment,
                 consentAccepted = profile.consentAccepted,
                 expectedUserId = profile.expectedUserId,
+                deviceModel = deviceDisplayName(Build.MANUFACTURER, Build.MODEL),
+                installationSecret = profile.installationSecret,
+                recoveryCode = profile.recoveryCode,
+                mergeToken = profile.mergeToken,
                 wallets = profile.wallets.map { wallet ->
                     RestoreWalletDto(
                         general = RestoreAddressDto(wallet.general.address, wallet.general.pubKey),
@@ -71,17 +80,58 @@ class ProfileRestoreRepositoryImpl @Inject constructor(
         val signatures = addresses.associateWith { sign(it, message) }
 
         val request = ProfileRestoreRequest(challenge.id, payload, signatures)
+        check(!profile.appId.startsWith("profile:"))
+        val local = profile.appId.startsWith("local:")
+
         val result = safeApiCall(json) {
-            if (profile.enrollment) api.enroll(request) else api.restoreProfile(request)
+            if (local) {
+                if (profile.enrollment) api.enrollLocal(request) else api.restoreLocal(request)
+            } else {
+                if (profile.enrollment) api.enroll(request) else api.restoreProfile(request)
+            }
         }.getOrThrow()
 
-        check(profile.expectedUserId == null || profile.expectedUserId == result.userId)
+        result.merge?.let { offer ->
+            check(result.admission == "MergeRequired")
+            check(!local && profile.enrollment && profile.wallets.size == 2 && profile.expectedUserId != null)
+            check(offer.token.isNotBlank() && offer.walletCount > 0 && result.userId == null)
+
+            throw ProfileMergeRequired(
+                ProfileMergeOffer(
+                    token = offer.token,
+                    walletCount = offer.walletCount,
+                    requiresApproval = offer.requiresApproval,
+                    hasRecoveryFile = offer.hasRecoveryFile,
+                    protectedAfterMerge = offer.protectedAfterMerge,
+                    keepsRecoveryFile = offer.keepsRecoveryFile,
+                ),
+            )
+        }
+
+        val admission = RestoreAdmission.valueOf(result.admission)
+        if (admission != RestoreAdmission.Allowed) throw ProfileAccessRequired(admission)
+
+        val userId = requireNotNull(result.userId)
+        val replaced = result.replacedUserId
+        if (replaced != null) {
+            check(!local && replaced == profile.expectedUserId && result.appId == profile.appId)
+        } else {
+            check(profile.expectedUserId == null || profile.expectedUserId == userId)
+        }
+
+        if (profile.mergeToken != null) {
+            check(userId == profile.expectedUserId && result.appId == profile.appId && replaced == null)
+        }
+
+        if (local) check(result.appId == profile.appId)
+        check(local || result.appId?.let { it.startsWith("local:") || it.startsWith("profile:") } != true)
 
         return UserProfile(
-            userId = result.userId,
+            userId = userId,
             appId = result.appId ?: profile.appId,
             deviceToken = profile.deviceToken,
             isActive = false,
+            replacedUserId = replaced,
         )
     }
 }

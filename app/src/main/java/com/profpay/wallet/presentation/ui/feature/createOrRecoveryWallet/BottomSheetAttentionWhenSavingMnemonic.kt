@@ -38,8 +38,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -66,7 +66,8 @@ internal fun SeedSafetySheet(
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
     val topInset = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
-    val availableHeight = LocalConfiguration.current.screenHeightDp.dp - topInset
+    val windowHeight = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
+    val availableHeight = windowHeight - topInset
     val compact = availableHeight < 600.dp || LocalDensity.current.fontScale > 1.2f
 
     ModalBottomSheet(

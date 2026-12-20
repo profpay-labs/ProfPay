@@ -1,7 +1,5 @@
 package com.profpay.wallet.presentation.viewmodel.smartcontract
 
-import android.os.Build
-import androidx.annotation.RequiresApi
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.profpay.core.common.converter.toTokenAmount
@@ -221,7 +219,6 @@ constructor(
         }
     }
 
-    @RequiresApi(Build.VERSION_CODES.S)
     suspend fun completeContract(
         commission: BigDecimal,
         deal: Deal,

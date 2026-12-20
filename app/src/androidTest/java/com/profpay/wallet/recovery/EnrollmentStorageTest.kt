@@ -2,17 +2,25 @@ package com.profpay.wallet.recovery
 
 import android.content.Context
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
 import androidx.room.Room
 import androidx.room.testing.MigrationTestHelper
 import androidx.test.platform.app.InstrumentationRegistry
+import com.profpay.core.common.WalletSpace
 import com.profpay.core.crypto.util.ByteUtils
 import com.profpay.core.database.AppDatabase
 import com.profpay.core.database.HISTORY_MIGRATION
 import com.profpay.core.database.TRANSFER_ATTEMPT_MIGRATION
+import com.profpay.core.database.TRANSFER_RESERVATION_MIGRATION
 import com.profpay.core.database.WALLET_SYNC_MIGRATION
 import com.profpay.core.database.entities.wallet.CentralAddressEntity
+import com.profpay.core.database.entities.wallet.TransactionEntity
+import com.profpay.core.network.monitor.NetworkMonitor
+import com.profpay.core.security.CryptoManager
 import com.profpay.core.security.KeystoreCryptoManager
 import com.profpay.core.security.lock.AppLockManager
+import com.profpay.core.security.pin.PinManagerImpl
 import com.profpay.core.tron.impl.AddressUtilitiesImpl
 import com.profpay.data.user.repository.AppStateRepositoryImpl
 import com.profpay.data.user.repository.local.ProfileRepositoryImpl
@@ -20,6 +28,7 @@ import com.profpay.data.wallet.api.PublicWalletApi
 import com.profpay.data.wallet.api.WalletApi
 import com.profpay.data.wallet.local.ActiveWalletManagerImpl
 import com.profpay.data.wallet.repository.WalletCreationRepositoryImpl
+import com.profpay.data.wallet.repository.WalletGenerationRepositoryImpl
 import com.profpay.data.wallet.repository.WalletRepositoryImpl
 import com.profpay.data.wallet.repository.local.AddressLocalRepositoryImpl
 import com.profpay.data.wallet.repository.local.CentralAddressLocalRepositoryImpl
@@ -32,17 +41,16 @@ import com.profpay.domain.user.model.local.UserProfile
 import com.profpay.domain.user.repository.LocalProfileForRestore
 import com.profpay.domain.user.repository.ProfileRestoreRepository
 import com.profpay.domain.wallet.exception.WalletError
+import com.profpay.domain.wallet.model.RecoveryResult
 import com.profpay.domain.wallet.model.WalletAddressesData
 import com.profpay.domain.wallet.model.WalletDataResult
+import com.profpay.domain.wallet.model.local.CentralAddressLocal
 import com.profpay.domain.wallet.model.local.WalletAddressLocal
 import com.profpay.domain.wallet.repository.WalletRepository
 import com.profpay.wallet.PrefKeys
 import com.profpay.wallet.initializer.AppInitializer
 import com.profpay.wallet.initializer.RestoreLocalProfile
-import java.io.File
-import java.io.IOException
-import java.math.BigInteger
-import java.util.UUID
+import com.profpay.wallet.security.EmergencyProtection
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
@@ -53,6 +61,7 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -60,6 +69,10 @@ import org.junit.Rule
 import org.junit.Test
 import org.mockito.Mockito
 import retrofit2.Response
+import java.io.File
+import java.io.IOException
+import java.math.BigInteger
+import java.util.UUID
 
 class EnrollmentStorageTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -120,6 +133,23 @@ class EnrollmentStorageTest {
     }
 
     @Test
+    fun verifiedMergeOnlyRebindsTheOriginalInstallationWithoutReplacingItsWallet() = runBlocking {
+        val id = storage.insertNewCryptoAddresses(wallet(), profile)
+        val before = addresses.getWalletAddresses(id).map { it.address }
+        val merged = profile.copy(userId = 11L, replacedUserId = profile.userId)
+
+        assertTrue(runCatching { profiles.create(merged.copy(replacedUserId = 12L)) }.isFailure)
+        assertTrue(runCatching { profiles.create(merged.copy(appId = UUID.randomUUID().toString())) }.isFailure)
+        assertEquals(profile.userId, profiles.getUserId())
+
+        profiles.create(merged)
+
+        assertEquals(merged.userId, profiles.getUserId())
+        assertEquals(before, addresses.getWalletAddresses(id).map { it.address })
+        assertEquals(1, db.getWalletProfileDao().getWalletsCount())
+    }
+
+    @Test
     fun collisionRollsBackProfileWalletAndAllChildren() = runBlocking {
         val data = wallet()
         val collision = data.copy(addresses = listOf(data.addresses.first(), data.addresses.first()))
@@ -137,6 +167,36 @@ class EnrollmentStorageTest {
         assertTrue(runCatching { storage.insertNewCryptoAddresses(wallet(), other) }.isFailure)
         assertEquals(profile.userId, profiles.getUserId())
         assertEquals(1, db.getWalletProfileDao().getWalletsCount())
+    }
+
+    @Test
+    fun anotherPhoneCanRotateCellsWithoutLosingBalancesOrReactivatingArchives() = runBlocking {
+        val id = storage.insertNewCryptoAddresses(wallet(), profile)
+        val other = storage.insertNewCryptoAddresses(wallet(), profile)
+        val untouched = addresses.getWalletAddresses(other)
+        val original = addresses.getWalletAddresses(id)
+        val owner = original.first().address
+        val old = original[2]
+        val oldId = checkNotNull(old.addressId)
+        val tokenId = db.getTokenDao().getTokenIdByAddressIdAndTokenName(oldId, "TRX")
+        db.getTokenDao().updateTronBalanceViaId(BigInteger.TEN, oldId, "TRX")
+
+        val updated = listOf(1, 8, 3, 4, 5, 6)
+        repeat(2) { storage.synchronizeCells(id, owner, updated) }
+
+        val rows = addresses.getWalletAddresses(id)
+        assertEquals(9, rows.size)
+        assertEquals(old.copy(sotIndex = -1), rows[2])
+        assertEquals(-1, rows[7].sotIndex.toInt())
+        assertEquals(2, rows[8].sotIndex.toInt())
+        assertEquals(tokenId, db.getTokenDao().getTokenIdByAddressIdAndTokenName(oldId, "TRX"))
+        assertEquals(BigInteger.TEN, db.getTokenDao().balance(tokenId))
+        assertEquals(2, db.getTokenDao().names(checkNotNull(rows[8].addressId)).size)
+
+        assertTrue(runCatching { storage.synchronizeCells(id, owner, (1..6).toList()) }.isFailure)
+        assertTrue(runCatching { storage.synchronizeCells(id, owner, listOf(8, 8, 3, 4, 5, 6)) }.isFailure)
+        assertEquals(rows, addresses.getWalletAddresses(id))
+        assertEquals(untouched, addresses.getWalletAddresses(other))
     }
 
     @Test
@@ -175,7 +235,10 @@ class EnrollmentStorageTest {
         val lock = AppLockManager(pin)
         lock.unlock()
 
-        val auth = WalletAuthProviderImpl(addresses, selection, keys, lock)
+        val auth = WalletAuthProviderImpl(
+            addresses, selection, keys, lock, db.getProfileDao(),
+            Mockito.mock(com.profpay.core.security.InstallationSecret::class.java),
+        )
         assertFalse(selection.hasActiveWallet())
         assertFalse(auth.hasWallet())
         assertTrue(runCatching { auth.signPayload("test") }.exceptionOrNull() is IOException)
@@ -267,7 +330,7 @@ class EnrollmentStorageTest {
 
     @Test
     fun everySupportedUpgradePreservesWalletAndHistory() {
-        for (version in 1..3) {
+        for (version in 1..4) {
             val name = "upgrade-$version-${UUID.randomUUID()}"
             val old = tron.generateSingleAddress()
             aliases.add("profpay.reserve.v1:" + old.address)
@@ -288,7 +351,8 @@ class EnrollmentStorageTest {
             }
 
             migration.runMigrationsAndValidate(
-                name, 4, true, HISTORY_MIGRATION, TRANSFER_ATTEMPT_MIGRATION, WALLET_SYNC_MIGRATION,
+                name, 5, true, HISTORY_MIGRATION, TRANSFER_ATTEMPT_MIGRATION,
+                WALLET_SYNC_MIGRATION, TRANSFER_RESERVATION_MIGRATION,
             ).close()
 
             val upgraded = Room.databaseBuilder(context, AppDatabase::class.java, name).build()
@@ -354,6 +418,9 @@ class EnrollmentStorageTest {
             return RestoreLocalProfile(
                 init, state, storage, profiles, AddressLocalRepositoryImpl(addresses), reserve,
                 keys, service, tron, AppLockManager(pin), prefs, Dispatchers.IO,
+                Mockito.mock(com.profpay.core.security.InstallationSecret::class.java).also {
+                    Mockito.`when`(it.getOrCreate()).thenReturn("test-installation-secret")
+                },
             )
         }
 
@@ -372,8 +439,192 @@ class EnrollmentStorageTest {
         }
     }
 
-    private fun wallet(): WalletAddressesData {
-        val source = tron.generateAddressAndMnemonic().addressesWithKeysForM
+    @Test
+    fun removalNeedsAllBackupsAndRestoresHistoryAndReserveOffline() = runBlocking {
+        val words = mutableListOf<String>()
+        val first = storage.insertNewCryptoAddresses(wallet(words), profile)
+        val second = storage.insertNewCryptoAddresses(wallet(words), profile)
+        val original = addresses.getWalletAddresses(first)
+        val root = original.single { it.isGeneralAddress }
+        val secondRoot = addresses.getGeneralAddressByWalletId(second)
+
+        val system = tron.generateSingleAddress()
+        aliases.add("profpay.reserve.v1:" + system.address)
+        val reserve = reserve(db)
+        reserve.insert(
+            CentralAddressLocal(
+                address = system.address,
+                publicKey = system.publicKey,
+                privateKey = system.privateKey,
+            ),
+        )
+        val backup = reserve.exportBackup(first)
+
+        // Даже при совпадении адресов в двух профилях ключи в Keystore должны остаться независимыми.
+        val sample = UUID.randomUUID().toString().encodeToByteArray()
+        val secondary = listOf(root.address, "profpay.reserve.v1:" + system.address)
+            .map(WalletSpace.Secondary::storageName)
+            .associateWith { alias ->
+                aliases.add(alias)
+                crypto.encrypt(alias, sample)
+            }
+
+        val transfers = db.getTransactionsDao()
+        val tx = TransactionEntity(
+            txId = UUID.randomUUID().toString(),
+            receiverAddressId = root.addressId,
+            receiverAddress = root.address,
+            senderAddressId = null,
+            senderAddress = system.address,
+            walletId = first,
+            tokenName = "TRX",
+            amount = BigInteger.TEN,
+            timestamp = 1L,
+            status = "SUCCESS",
+            type = 0,
+            statusCode = 1,
+        )
+        transfers.insertRow(tx)
+
+        val protection = protection()
+        protection.trigger()
+        assertTrue(crypto.hasKey(root.address))
+
+        val check = protection.beginVerification()
+        assertTrue(runCatching { protection.verifyPhrase(check, words.last()) }.isFailure)
+        protection.verifyPhrase(check, words.first())
+        assertTrue(runCatching { protection.arm(check) }.isFailure)
+
+        protection.verifyPhrase(check, words.last())
+        assertTrue(runCatching { protection.verifyReserve(check, backup.dropLast(1).toByteArray()) }.isFailure)
+        assertTrue(runCatching { protection.arm(check) }.isFailure)
+        protection.verifyReserve(check, backup)
+        protection.arm(check)
+
+        protection.trigger()
+        protection.finishPending()
+        assertFalse(protection.armed())
+        assertFalse(crypto.hasKey(root.address))
+        assertFalse(crypto.hasKey(secondRoot))
+        assertTrue(reserve.get() == null)
+        assertEquals(0, db.getWalletProfileDao().getWalletsCount())
+
+        assertTrue(protection.secondaryWalletReady())
+        for ((alias, encrypted) in secondary) {
+            assertArrayEquals(sample, crypto.decrypt(alias, encrypted.iv, encrypted.cipherText))
+        }
+
+        val recovery = WalletGenerationRepositoryImpl(
+            tron, remote, addresses, db.getWalletProfileDao(), crypto, NetworkMonitor(context), Dispatchers.IO,
+        )
+        recovery.recoverWalletFromMnemonic(words.first())
+        storage.restoreDeletedWallet(recovery.recoveryResult.value as RecoveryResult.Success.Local)
+        reserve.restoreBackup(first, backup)
+
+        assertEquals(original, addresses.getWalletAddresses(first))
+        assertEquals(BigInteger.TEN, transfers.events(tx.txId, first).single().amount)
+        assertTrue(reserve.get()?.privateKey == system.privateKey)
+        assertFalse(crypto.hasKey(secondRoot))
+        assertEquals(1, db.getWalletProfileDao().getWalletsCount())
+    }
+
+    @Test
+    fun changedKeySetAndExplicitDisarmPreserveAllKeys() = runBlocking {
+        val words = mutableListOf<String>()
+        storage.insertNewCryptoAddresses(wallet(words), profile)
+        val protection = protection()
+        val check = protection.beginVerification()
+        protection.verifyPhrase(check, words.single())
+
+        protection.arm(check)
+        assertTrue(protection.armed())
+        protection.disarm()
+        protection.trigger()
+        assertTrue(aliases.all(crypto::hasKey))
+
+        protection.arm(check)
+        storage.insertNewCryptoAddresses(wallet(), profile)
+        protection.trigger()
+
+        assertFalse(protection.armed())
+        assertTrue(aliases.all(crypto::hasKey))
+        assertTrue(runCatching { protection.arm(check) }.isFailure)
+        assertEquals(2, db.getWalletProfileDao().getWalletsCount())
+    }
+
+    @Test
+    fun addingSystemTrxRevokesTheOldBackupApproval() = runBlocking {
+        val words = mutableListOf<String>()
+        storage.insertNewCryptoAddresses(wallet(words), profile)
+        val protection = protection()
+        val check = protection.beginVerification()
+        protection.verifyPhrase(check, words.single())
+        protection.arm(check)
+
+        val system = tron.generateSingleAddress()
+        aliases.add("profpay.reserve.v1:" + system.address)
+        reserve(db).insert(
+            CentralAddressLocal(
+                address = system.address,
+                publicKey = system.publicKey,
+                privateKey = system.privateKey,
+            ),
+        )
+
+        assertFalse(protection.armed())
+        protection.trigger()
+        assertTrue(aliases.all(crypto::hasKey))
+    }
+
+    @Test
+    fun interruptedKeyRemovalResumesBeforeUnlock() = runBlocking {
+        val words = mutableListOf<String>()
+        repeat(2) { storage.insertNewCryptoAddresses(wallet(words), profile) }
+
+        val interrupted = object : CryptoManager by crypto {
+            var attempts = 0
+
+            override fun deleteKey(alias: String) {
+                if (++attempts == 2) throw IOException("Storage unavailable")
+                crypto.deleteKey(alias)
+            }
+        }
+
+        val protection = protection(interrupted)
+        val check = protection.beginVerification()
+        words.forEach { protection.verifyPhrase(check, it) }
+        protection.arm(check)
+
+        assertTrue(runCatching { protection.trigger() }.isFailure)
+        assertEquals(2, db.getWalletProfileDao().getWalletsCount())
+        assertEquals(1, aliases.count(crypto::hasKey))
+
+        protection.finishPending()
+        assertEquals(0, db.getWalletProfileDao().getWalletsCount())
+        assertFalse(aliases.any(crypto::hasKey))
+    }
+
+    private suspend fun protection(manager: CryptoManager = crypto): EmergencyProtection {
+        val store = PreferenceDataStoreFactory.create(scope = scope) { file }
+        val protection = EmergencyProtection(
+            db, manager, keys, AddressLocalRepositoryImpl(addresses), ReserveKeyStorage(manager, tron),
+            tron, PinManagerImpl(store, manager), store, Dispatchers.IO,
+        )
+
+        store.edit { it[booleanPreferencesKey("secondary_enabled")] = true }
+        assertFalse(protection.secondaryWalletReady())
+        assertTrue(runCatching { protection.beginVerification() }.isFailure)
+
+        store.edit { it[booleanPreferencesKey("secondary_wallet_present")] = true }
+        assertTrue(protection.secondaryWalletReady())
+
+        return protection
+    }
+
+    private fun wallet(words: MutableList<String>? = null): WalletAddressesData {
+        val generated = tron.generateAddressAndMnemonic()
+        words?.add(generated.mnemonicPhrase)
+        val source = generated.addressesWithKeysForM
         aliases.add(source.addresses.first().address)
 
         return WalletAddressesData(

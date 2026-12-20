@@ -6,12 +6,15 @@ import com.profpay.core.common.di.IoDispatcher
 import com.profpay.core.crypto.util.ByteUtils
 import com.profpay.core.crypto.util.toBase64
 import com.profpay.core.tron.Tron
+import com.profpay.domain.aml.exception.AmlError
+import com.profpay.domain.aml.model.PaymentStatus
 import com.profpay.domain.aml.model.local.PendingAmlTransactionLocal
 import com.profpay.domain.aml.repository.PendingAmlTransactionLocalRepository
 import com.profpay.domain.aml.usecase.ProcessAmlPaymentUseCase
 import com.profpay.domain.config.repository.ConfigRepository
 import com.profpay.domain.user.repository.local.ProfileLocalRepository
 import com.profpay.domain.wallet.repository.local.CentralAddressLocalRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
@@ -33,7 +36,7 @@ class AmlPaymentProcessor @Inject constructor(
     private val tron: Tron,
     private val profileLocalRepository: ProfileLocalRepository,
     private val processAmlPaymentUseCase: ProcessAmlPaymentUseCase,
-    @IoDispatcher private val ioDispatcher: CoroutineDispatcher,
+    @param:IoDispatcher private val ioDispatcher: CoroutineDispatcher,
     private val configRepository: ConfigRepository,
 ) {
 
@@ -55,7 +58,10 @@ class AmlPaymentProcessor @Inject constructor(
     suspend fun processAmlReport(
         address: String,
         txid: String,
+        tokenName: String? = null,
     ): AmlProcessResult = withContext(ioDispatcher) {
+        if (pendingAmlTransactionLocalRepository.exists(txid)) return@withContext AmlProcessResult.Success
+
         val centralAddress = centralAddressLocalRepository.get()
             ?: return@withContext AmlProcessResult.Error("Не удалось получить central address")
 
@@ -91,7 +97,7 @@ class AmlPaymentProcessor @Inject constructor(
                 amount = paymentAmount,
             )
 
-            val estimateBandwidth = tron.transactions.estimateBandwidth(
+            val estimateBandwidth = tron.transactions.estimateBandwidthTrx(
                 fromAddress = centralAddress.address,
                 toAddress = trxFeeAddress,
                 privateKey = privateKey,
@@ -109,16 +115,29 @@ class AmlPaymentProcessor @Inject constructor(
                     paymentAddress = trxFeeAddress,
                     bandwidthRequired = estimateBandwidth.bandwidth,
                     txnBytes = txnBytes,
+                    tokenName = tokenName,
                 ),
             ).fold(
-                onSuccess = {
+                onSuccess = { payment ->
+                    if (payment.status == PaymentStatus.FAILED) {
+                        return@fold AmlProcessResult.Error("Оплата AML отклонена")
+                    }
+
                     pendingAmlTransactionLocalRepository.insert(
                         PendingAmlTransactionLocal(txId = txid),
                     )
                     AmlProcessResult.Success
                 },
                 onFailure = { error ->
-                    AmlProcessResult.Error(error.message ?: "Неизвестная ошибка")
+                    when (error) {
+                        is CancellationException -> throw error
+                        is AmlError.PaymentPending, is AmlError.ReportAlreadyExists -> AmlProcessResult.Success
+                        is AmlError.QuoteChanged ->
+                            AmlProcessResult.Error("Подтвердите итоговую стоимость AML в карточке перевода.")
+                        is AmlError.BandwidthUnavailable ->
+                            AmlProcessResult.Error("Ресурс Bandwidth недоступен. Оплата не отправлена.")
+                        else -> AmlProcessResult.Error("Проверьте статус AML в карточке перевода")
+                    }
                 },
             )
         } finally {

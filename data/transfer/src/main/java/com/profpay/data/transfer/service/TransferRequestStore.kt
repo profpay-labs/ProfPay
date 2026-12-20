@@ -2,16 +2,17 @@ package com.profpay.data.transfer.service
 
 import android.content.Context
 import androidx.room.withTransaction
+import com.profpay.core.common.WalletSpace
 import com.profpay.core.common.di.IoDispatcher
 import com.profpay.core.database.AppDatabase
 import com.profpay.core.database.entities.wallet.TransferAttempt
 import dagger.hilt.android.qualifiers.ApplicationContext
-import javax.inject.Inject
-import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import javax.inject.Inject
+import javax.inject.Singleton
 
 /** Перенос незавершённых заявок из предыдущей версии приложения. Новые заявки живут только в Room. */
 @Singleton
@@ -20,7 +21,9 @@ internal class TransferRequestStore @Inject constructor(
     private val db: AppDatabase,
     @param:IoDispatcher private val io: CoroutineDispatcher,
 ) {
-    private val preferences = context.getSharedPreferences("submitted_transfers", Context.MODE_PRIVATE)
+    private val preferences = context.getSharedPreferences(
+        WalletSpace.current.storageName("submitted_transfers"), Context.MODE_PRIVATE,
+    )
     private val mutex = Mutex()
 
     suspend fun migrate(owner: String) = withContext(io) {

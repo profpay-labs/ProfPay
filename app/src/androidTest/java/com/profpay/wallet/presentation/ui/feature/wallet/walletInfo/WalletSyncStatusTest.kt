@@ -45,6 +45,9 @@ class WalletSyncStatusTest {
         compose.onNodeWithText("Обновлено ", substring = true).assertIsDisplayed()
         capture("sync-light.png")
 
+        compose.runOnIdle { state = state.copy(reserveHistoryUnavailable = true) }
+        compose.onNodeWithText("История Системного TRX недоступна", substring = true).assertIsDisplayed()
+
         compose.runOnIdle {
             dark = true
             state = state.copy(unavailable = true)

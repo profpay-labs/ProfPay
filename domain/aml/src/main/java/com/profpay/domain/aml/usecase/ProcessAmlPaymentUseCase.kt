@@ -15,6 +15,8 @@ class ProcessAmlPaymentUseCase @Inject constructor(
             paymentAddress = params.paymentAddress,
             bandwidthRequired = params.bandwidthRequired,
             txnBytes = params.txnBytes,
+            tokenName = params.tokenName,
+            quotedServiceFeeSun = params.quotedServiceFeeSun,
         )
 
     data class Params(
@@ -24,5 +26,7 @@ class ProcessAmlPaymentUseCase @Inject constructor(
         val paymentAddress: String,
         val bandwidthRequired: Long,
         val txnBytes: String,
+        val tokenName: String? = null,
+        val quotedServiceFeeSun: Long? = null,
     )
 }

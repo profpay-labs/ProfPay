@@ -9,15 +9,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnySibling
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -40,6 +43,7 @@ import com.profpay.wallet.presentation.viewmodel.wallet.send.TransferReview
 import java.io.File
 import java.math.BigDecimal
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -82,7 +86,7 @@ class TransferReviewSheetTest {
 
         compose.onNodeWithText("Перевод в обработке").assertIsDisplayed()
         slider.assertDoesNotExist()
-        capture("loading-$theme")
+        checkBackdrop(dark, "loading-$theme")
         compose.onNode(hasClickAction() and hasText("Детали перевода")).performClick()
         compose.onNodeWithText("≈ 151,80 $").assertExists()
         slider.assertDoesNotExist()
@@ -96,7 +100,7 @@ class TransferReviewSheetTest {
         compose.onNodeWithText("Перевод выполнен").assertIsDisplayed()
         slider.assertDoesNotExist()
         compose.runOnIdle { assertEquals(0, results.size) }
-        capture("success-$theme")
+        checkBackdrop(dark, "success-$theme")
 
         compose.onNode(hasClickAction() and hasText("Детали перевода")).performClick()
         compose.onNodeWithText(transfer.addressSender).assertExists()
@@ -129,7 +133,7 @@ class TransferReviewSheetTest {
         compose.onNodeWithText("Перевод не отправлен").assertIsDisplayed()
         compose.onNodeWithText("Недостаточно TRX на балансе. Для оплаты комиссии нужно 6,42 TRX.").assertIsDisplayed()
         slider.assertDoesNotExist()
-        capture("error-$theme")
+        checkBackdrop(dark, "error-$theme")
 
         compose.onNode(hasClickAction() and hasText("Детали перевода")).performClick()
         compose.onNodeWithText("Адрес для оплаты комиссии").assertExists()
@@ -160,7 +164,7 @@ class TransferReviewSheetTest {
         compose.onNodeWithText("Не отправляйте перевод повторно.", substring = true).assertIsDisplayed()
         compose.onNodeWithText("Перевод не отправлен").assertDoesNotExist()
         slider.assertDoesNotExist()
-        capture("pending-$theme")
+        checkBackdrop(dark, "pending-$theme")
 
         compose.onNode(hasClickAction() and hasText("Детали перевода")).performClick()
         compose.onNodeWithText(result.message).assertExists()
@@ -373,6 +377,24 @@ class TransferReviewSheetTest {
             }
         }
         compose.waitForIdle()
+    }
+
+    private fun checkBackdrop(dark: Boolean, name: String) {
+        // Снимаем саму панель после отрисовки кадра, а не предыдущую высоту системного окна.
+        val panel = compose.onNodeWithTag("transfer-sheet").captureToImage().toPixelMap()
+        capture(name)
+
+        val minContrast = if (dark) 0.07f else 0.31f
+        val y = (panel.height * 0.15f).toInt()
+
+        // По обе стороны от сот должен быть цвет темы, а не серая подложка формы.
+        for (part in listOf(0.12f, 0.88f)) {
+            val x = (panel.width * part).toInt()
+            val pixel = panel[x, y]
+            val accent = if (dark) pixel.green else pixel.blue
+
+            assertTrue("$name: unexpected background at $x, $y: $pixel", accent - pixel.red > minContrast)
+        }
     }
 
     private fun capture(name: String) {

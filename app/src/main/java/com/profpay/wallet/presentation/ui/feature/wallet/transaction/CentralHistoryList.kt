@@ -60,11 +60,16 @@ private val cardRadius = 20.dp
 private const val MotionMillis = 260
 
 @Composable
-internal fun CentralHistoryList(history: CentralHistory, hidden: Boolean, modifier: Modifier = Modifier) {
+internal fun CentralHistoryList(
+    history: CentralHistory,
+    hidden: Boolean,
+    modifier: Modifier = Modifier,
+    initialTransactionId: Long? = null,
+) {
     val colors = MaterialTheme.colorScheme
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
-    var selected by rememberSaveable { mutableStateOf<Long?>(null) }
+    var selected by rememberSaveable(initialTransactionId) { mutableStateOf(initialTransactionId) }
     var expanded by rememberSaveable {
         mutableStateOf(history.days.take(2).map { it.date.toEpochDay() })
     }

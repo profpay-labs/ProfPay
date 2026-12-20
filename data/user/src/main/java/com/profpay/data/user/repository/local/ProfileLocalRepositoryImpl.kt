@@ -28,7 +28,7 @@ class ProfileRepositoryImpl @Inject constructor(
     // ══════════════════════════════════════════════════════════════════════
 
     override suspend fun create(profile: UserProfile) {
-        profileDao.bindVerifiedProfile(profile.toEntity())
+        profileDao.bindVerifiedProfile(profile.toEntity(), profile.replacedUserId)
     }
 
     override suspend fun exists(): Boolean = profileDao.isProfileExists()

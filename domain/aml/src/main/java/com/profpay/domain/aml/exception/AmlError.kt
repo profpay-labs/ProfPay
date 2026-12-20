@@ -4,6 +4,13 @@ package com.profpay.domain.aml.exception
  * Специфичные ошибки AML модуля
  */
 sealed class AmlError : Exception() {
+    data object PaymentPending : AmlError()
+
+    data object ReportAlreadyExists : AmlError()
+
+    data object QuoteChanged : AmlError()
+
+    data object BandwidthUnavailable : AmlError()
 
     data class ReportNotFound(
         val txHash: String,

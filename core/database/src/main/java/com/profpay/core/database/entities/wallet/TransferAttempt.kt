@@ -19,4 +19,8 @@ data class TransferAttempt(
     val expiresAt: Long,
     val accepted: Boolean = false,
     val outcome: String? = null,
+    val canonicalId: String? = null,
+    val sourceTransactionId: Long? = null,
+    val commissionPayer: String? = null,
+    val reservedCommission: String? = null,
 )

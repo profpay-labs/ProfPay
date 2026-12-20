@@ -1,6 +1,7 @@
 package com.profpay.data.transfer.service
 
 import androidx.room.withTransaction
+import com.profpay.core.common.converter.toTokenAmount
 import com.profpay.core.database.AppDatabase
 import com.profpay.core.database.entities.wallet.BalanceRefresh
 import com.profpay.core.database.entities.wallet.PendingTransactionEntity
@@ -20,6 +21,7 @@ import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.time.Duration.Companion.milliseconds
 
 internal fun TransferAttempt.resolve(response: TransferRequestStatus): TransferOutcome {
     if (response.requestId != requestId) return TransferOutcome.PENDING
@@ -91,54 +93,92 @@ internal class TransferRecovery @Inject constructor(
         return available
     }
 
-    suspend fun begin(attempt: TransferAttempt, amount: BigInteger, commission: BigInteger): Boolean =
-        db.withTransaction {
-            if (attempt.owner != auth.getWalletAddress()) throw TransferError.WalletUnavailable
-            if (attempts.claim(attempt) == -1L) return@withTransaction false
-
-            val sender = checkNotNull(db.getAddressDao().getAddressEntityByAddress(attempt.sender))
-            if (db.getAddressDao().getGeneralAddressByWalletId(sender.walletId) != attempt.owner) {
-                throw TransferError.WalletUnavailable
-            }
-
-            val receiver = db.getAddressDao().getAddressEntityByAddress(attempt.recipient)
-            val tokenId = db.getTokenDao().getTokenIdByAddressIdAndTokenName(
-                checkNotNull(sender.addressId), attempt.token,
-            )
-            val pending = PendingTransactionEntity(tokenId = tokenId, txid = attempt.txId, amount = amount)
-            check(db.getPendingTransactionDao().insert(pending) != -1L)
-
-            val row = TransactionEntity(
-                txId = attempt.txId, walletId = sender.walletId, tokenName = attempt.token,
-                senderAddressId = sender.addressId, receiverAddressId = receiver?.addressId,
-                senderAddress = attempt.sender, receiverAddress = attempt.recipient,
-                amount = amount, commission = commission, timestamp = pending.timestamp,
-                type = if (receiver == null) TransactionType.SEND.code else TransactionType.BETWEEN_YOURSELF.code,
-                status = "Pending", statusCode = TransactionStatusCode.PENDING.code,
-            )
-            check(db.getTransactionsDao().insertIfMissing(row))
-            if (attempt.owner != auth.getWalletAddress()) throw TransferError.WalletUnavailable
-            true
+    suspend fun begin(
+        attempt: TransferAttempt,
+        amount: BigInteger,
+        commission: BigInteger,
+        commissionBalance: BigInteger? = null,
+    ): Boolean = db.withTransaction {
+        if (attempt.owner != auth.getWalletAddress()) throw TransferError.WalletUnavailable
+        val sender = checkNotNull(db.getAddressDao().getAddressEntityByAddress(attempt.sender))
+        if (db.getAddressDao().getGeneralAddressByWalletId(sender.walletId) != attempt.owner) {
+            throw TransferError.WalletUnavailable
         }
+
+        if (attempts.find(attempt.owner, attempt.sender, attempt.recipient, attempt.token, attempt.amount) != null) {
+            return@withTransaction false
+        }
+
+        val receiver = db.getAddressDao().getAddressEntityByAddress(attempt.recipient)
+        val tokenId = db.getTokenDao().getTokenIdByAddressIdAndTokenName(
+            checkNotNull(sender.addressId), attempt.token,
+        )
+        attempt.sourceTransactionId?.let { id ->
+            val source = db.getTransactionsDao().transactionForReceipt(id)
+            if (source == null || source.isProcessed || source.walletId != sender.walletId ||
+                source.receiverAddress != attempt.sender || source.tokenName != attempt.token ||
+                source.amount.toString() != attempt.amount ||
+                source.statusCode != TransactionStatusCode.SUCCESS.code
+            ) {
+                throw TransferError.ValidationError("receipt", "Поступление уже обработано или недоступно")
+            }
+            if (attempts.hasPendingReceipt(id)) return@withTransaction false
+        }
+
+        val debit = attempt.amount.toBigInteger()
+        val tokens = db.getTokenDao()
+        val remaining = (tokens.balance(tokenId) ?: throw TransferError.TokenNotFound) -
+            tokens.reservedAmounts(tokenId).sumOf { it }
+        if (remaining < debit) {
+            throw TransferError.AmountExceedsBalance(debit.toTokenAmount().toPlainString(), remaining.toTokenAmount().toPlainString())
+        }
+
+        val payer = attempt.commissionPayer
+        if (payer != null && commissionBalance != null) {
+            val reserved = attempts.reservedCommissions(payer).sumOf { it.toBigInteger() }
+            val payerToken = db.getAddressDao().getAddressEntityByAddress(payer)?.addressId?.let {
+                tokens.findTokenId(it, "TRX")
+            }
+            val heldTrx = payerToken?.let { tokens.reservedAmounts(it).sumOf { value -> value } } ?: BigInteger.ZERO
+            val activation = db.getAddressActivationDao().find(payer)?.cost?.toBigInteger() ?: BigInteger.ZERO
+            val available = (commissionBalance - reserved - heldTrx - activation).max(BigInteger.ZERO)
+            val required = if (attempt.token == "TRX") debit else commission
+            if (available < required) {
+                throw TransferError.InsufficientFeeBalance(
+                    payer,
+                    required.toTokenAmount().toPlainString(),
+                    available.toTokenAmount().toPlainString(),
+                )
+            }
+        }
+
+        if (attempts.claim(attempt) == -1L) return@withTransaction false
+
+        val pending = PendingTransactionEntity(tokenId = tokenId, txid = attempt.txId, amount = debit)
+        check(db.getPendingTransactionDao().insert(pending) != -1L)
+
+        val row = TransactionEntity(
+            txId = attempt.txId, walletId = sender.walletId, tokenName = attempt.token,
+            senderAddressId = sender.addressId, receiverAddressId = receiver?.addressId,
+            senderAddress = attempt.sender, receiverAddress = attempt.recipient,
+            amount = amount, commission = commission, timestamp = pending.timestamp,
+            type = if (receiver == null) TransactionType.SEND.code else TransactionType.BETWEEN_YOURSELF.code,
+            status = "Pending", statusCode = TransactionStatusCode.PENDING.code,
+        )
+        check(db.getTransactionsDao().insertIfMissing(row))
+        if (attempt.owner != auth.getWalletAddress()) throw TransferError.WalletUnavailable
+        true
+    }
 
     suspend fun accepted(attempt: TransferAttempt, responseId: String?): TransferAttempt {
-        attempts.accepted(attempt.requestId)
-        val accepted = attempt.copy(accepted = true)
-        if (responseId.isNullOrBlank() || responseId == attempt.requestId) return accepted
+        val canonicalId = responseId?.takeIf { it.isNotBlank() && it != attempt.requestId }
+        attempts.rememberAcceptance(attempt.requestId, canonicalId)
 
-        // При повторной регистрации сервер может вернуть исходную заявку. Сверяем её с подписанным переводом.
-        if (auth.getWalletAddress() != attempt.owner) return accepted
-        val status = fetchStatus(responseId) ?: return accepted
-        if (status.requestId != responseId || status.txId != attempt.txId || auth.getWalletAddress() != attempt.owner) {
-            return accepted
-        }
-
-        val updated = attempts.adoptCanonicalId(attempt.requestId, attempt.txId, responseId)
-        return if (updated == 1) accepted.copy(requestId = responseId) else accepted
+        return attempt.copy(accepted = true, canonicalId = canonicalId)
     }
 
     suspend fun awaitStatus(attempt: TransferAttempt, rejected: Boolean): TransferUiResult =
-        withTimeoutOrNull(75_000L) {
+        withTimeoutOrNull(75_000L.milliseconds) {
             var result: TransferUiResult? = null
             while (result == null) {
                 if (auth.getWalletAddress() != attempt.owner) return@withTimeoutOrNull TransferUiResult.Pending(attempt.requestId)
@@ -153,7 +193,7 @@ internal class TransferRecovery @Inject constructor(
                     TransferOutcome.ONLY_COMMISSION -> TransferUiResult.Partial(attempt.requestId, transferConfirmed = false)
                     TransferOutcome.PENDING, null -> null
                 }
-                if (result == null) delay(4_000L)
+                if (result == null) delay(4_000L.milliseconds)
             }
             result
         } ?: TransferUiResult.Pending(attempt.requestId)
@@ -165,9 +205,17 @@ internal class TransferRecovery @Inject constructor(
         }
 
     private suspend fun checkStatus(attempt: TransferAttempt, rejected: Boolean = false): TransferOutcome? {
-        val status = fetchStatus(attempt.requestId) ?: return null
-        if (auth.getWalletAddress() != attempt.owner) return null
-        if (status.requestId != attempt.requestId || (status.txId != null && status.txId != attempt.txId)) return null
+        val saved = attempts.byId(attempt.requestId) ?: return null
+        saved.outcome?.let { return TransferOutcome.valueOf(it) }
+
+        val canonical = saved.canonicalId?.let { fetchStatus(it) }
+        val status = if (canonical != null && canonical.requestId == saved.canonicalId && canonical.txId == saved.txId) {
+            canonical.copy(requestId = saved.requestId)
+        } else {
+            fetchStatus(saved.requestId) ?: return null
+        }
+        if (auth.getWalletAddress() != saved.owner) return null
+        if (status.requestId != saved.requestId || (status.txId != null && status.txId != saved.txId)) return null
 
         return db.withTransaction {
             // Между запросом и ответом фоновая сверка могла уже завершить заявку.
@@ -194,6 +242,8 @@ internal class TransferRecovery @Inject constructor(
         if (attempts.finish(attempt.requestId, result.name) == 0) return
 
         val sent = result == TransferOutcome.CONFIRMED || result == TransferOutcome.ONLY_MAIN
+        if (sent) attempt.sourceTransactionId?.let { db.getTransactionsDao().transactionSetProcessedUpdateTrueById(it) }
+
         val code = if (sent) TransactionStatusCode.SUCCESS else TransactionStatusCode.FAILED
         if (result == TransferOutcome.ONLY_MAIN || result == TransferOutcome.ONLY_COMMISSION) {
             attempts.recordPartial(attempt.requestId, code.code, result.name)

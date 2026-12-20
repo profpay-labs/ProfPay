@@ -53,11 +53,18 @@ interface WalletSyncDao {
     @Query("""SELECT a.address FROM addresses a WHERE a.wallet_id = :walletId AND a.blockchain_name = 'Tron'""")
     suspend fun addresses(walletId: Long): List<String>
 
-    @Query("SELECT address FROM central_address LIMIT 1")
+    // На старых установках может быть несколько строк. Берём тот же резерв, что и CentralAddressDao.
+    @Query("SELECT address FROM central_address ORDER BY central_id LIMIT 1")
     suspend fun central(): String?
+
+    @Query("SELECT address FROM central_address ORDER BY central_id LIMIT 1")
+    fun observeCentral(): Flow<String?>
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun claim(notification: ShownNotification): Long
+
+    @Query("SELECT EXISTS(SELECT 1 FROM shown_notifications WHERE eventId = :key)")
+    suspend fun wasShown(key: String): Boolean
 
     @Query("DELETE FROM shown_notifications WHERE eventId = :key")
     suspend fun release(key: String)

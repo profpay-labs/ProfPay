@@ -9,8 +9,11 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
 
+internal fun sendAssetBaseColor(dark: Boolean): Color =
+    if (dark) Color(0xFF0D2B2B) else Color(0xFF143AAF)
+
 internal fun Modifier.sendAssetBackdrop(dark: Boolean) = drawWithCache {
-    val deep = if (dark) Color(0xFF0D2B2B) else Color(0xFF143AAF)
+    val deep = sendAssetBaseColor(dark)
     val mid = if (dark) Color(0xFF104C42) else Color(0xFF1D50D7)
     val light = if (dark) Color(0xFF48B392) else Color(0xFF659AFF)
     val line = if (dark) Color(0xFF87FFE2) else Color(0xFFB4EDFF)

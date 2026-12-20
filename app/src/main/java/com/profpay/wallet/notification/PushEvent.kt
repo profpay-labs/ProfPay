@@ -2,17 +2,25 @@ package com.profpay.wallet.notification
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 
 sealed interface PushEvent {
-    @Serializable data class AmlPaymentSuccess(
+    data class WalletLogin(val id: String) : PushEvent
+
+    @Serializable
+    data class AmlPaymentSuccess(
         @SerialName("txid")
         val transactionId: String,
     ) : PushEvent
-    @Serializable data class AmlPaymentError(
+
+    @Serializable
+    data class AmlPaymentError(
         @SerialName("txid")
         val transactionId: String,
     ) : PushEvent
-    @Serializable data class TransferError(
+
+    @Serializable
+    data class TransferError(
         @SerialName("address")
         val senderAddress: String,
         @SerialName("amount")
@@ -22,7 +30,9 @@ sealed interface PushEvent {
         @SerialName("tx_id")
         val transactionId: String,
     ) : PushEvent
-    @Serializable data class TransferSuccess(
+
+    @Serializable
+    data class TransferSuccess(
         @SerialName("txid")
         val txid: String,
         @SerialName("sender_address")
@@ -31,9 +41,26 @@ sealed interface PushEvent {
         val amount: Long,
         @SerialName("transaction_type")
         val transactionType: String,
+        @Transient val recipient: String? = null,
     ) : PushEvent
-    @Serializable data class DeployContractSuccess(val contractAddress: String, val address: String) : PushEvent
-    @Serializable data class NewTransaction(
+
+    data class DeployContractError(val notificationId: String?) : PushEvent
+
+    data class DealUpdate(val id: Long, val status: String, val notificationId: String?) : PushEvent
+
+    data class OperationError(
+        val id: Long,
+        val type: String,
+        val txId: String?,
+        val commission: Boolean,
+        val amlStatus: String? = null,
+    ) : PushEvent
+
+    @Serializable
+    data class DeployContractSuccess(val contractAddress: String, val address: String) : PushEvent
+
+    @Serializable
+    data class NewTransaction(
         val txid: String,
         @SerialName("target_address") val targetAddress: String,
         val from: String,
@@ -42,6 +69,7 @@ sealed interface PushEvent {
         val token: TransactionToken,
         val type: RestTransactionType,
         @SerialName("block_timestamp") val blockTimestamp: Long,
+        @Transient val eventKey: String? = null,
     ) : PushEvent
 }
 

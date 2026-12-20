@@ -94,6 +94,7 @@ internal fun ConnectionHost(
     state: ConnectionState,
     onRetry: () -> Unit,
     profileRestore: ProfileRestoreState? = null,
+    openProfileFile: (() -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
     val profile = profileRestore?.takeIf { state.profilePending && it != ProfileRestoreState.Restored }
@@ -195,6 +196,7 @@ internal fun ConnectionHost(
             state = profileRestore,
             onRetry = onRetry,
             onDismiss = { details = null },
+            openProfileFile = openProfileFile,
         )
     }
 }

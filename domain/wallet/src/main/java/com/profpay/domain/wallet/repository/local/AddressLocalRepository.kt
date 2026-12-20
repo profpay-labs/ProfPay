@@ -115,6 +115,8 @@ interface AddressLocalRepository {
     /**
      * Получить general address с токенами.
      */
+    suspend fun findAddressWithTokens(addressId: Long, blockchainName: String): AddressWithTokensLocal?
+
     suspend fun getGeneralAddressWithTokens(
         addressId: Long,
         blockchainName: String,

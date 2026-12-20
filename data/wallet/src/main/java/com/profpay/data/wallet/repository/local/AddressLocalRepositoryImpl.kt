@@ -108,6 +108,9 @@ class AddressLocalRepositoryImpl @Inject constructor(
             .map { it.toLocal() }
     }
 
+    override suspend fun findAddressWithTokens(addressId: Long, blockchainName: String): AddressWithTokensLocal? =
+        addressDao.findAddressWithTokens(addressId, blockchainName)?.toLocal()
+
     override suspend fun getGeneralAddressWithTokens(
         addressId: Long,
         blockchainName: String,

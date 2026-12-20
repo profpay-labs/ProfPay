@@ -1,5 +1,6 @@
 package com.profpay.data.aml.api
 
+import com.profpay.data.aml.dto.AmlPaymentQuoteDto
 import com.profpay.data.aml.dto.AmlPaymentResponseDto
 import com.profpay.data.aml.dto.AmlReportDto
 import com.profpay.data.aml.dto.CreateAmlPaymentRequest
@@ -17,6 +18,9 @@ import retrofit2.http.Streaming
  * API для работы с AML сервисом
  */
 interface AmlApi {
+    @GET("aml/payments/quote")
+    suspend fun quoteAmlPayment(@Query("payerAddress") payerAddress: String): Response<AmlPaymentQuoteDto>
+
 
     /**
      * Получить AML отчёт по транзакции

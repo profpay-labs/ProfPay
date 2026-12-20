@@ -66,7 +66,7 @@ import kotlinx.coroutines.launch
 
 private const val confirmThreshold = 0.87f
 
-internal enum class SwipeStyle { Standard, OnGradient, Primary, Frosted }
+internal enum class SwipeStyle { Standard, OnGradient, Primary, CompactPrimary, Frosted }
 
 @Composable
 internal fun swipeGradient(): Brush = if (MaterialTheme.colorScheme.isGraphite) {
@@ -87,6 +87,7 @@ internal fun SwipeToConfirm(
 ) {
     val colors = MaterialTheme.colorScheme
     val primary = style == SwipeStyle.Primary
+    val compactPrimary = style == SwipeStyle.CompactPrimary
     val inverted = style == SwipeStyle.OnGradient && colors.isGraphite
     val frosted = style == SwipeStyle.Frosted
 
@@ -95,7 +96,7 @@ internal fun SwipeToConfirm(
 
     val ink = when {
         frosted && colors.isGraphite -> Color(0xFF086454)
-        primary || inverted -> colors.onPrimary
+        primary || compactPrimary || inverted -> colors.onPrimary
         else -> colors.primary
     }
 
@@ -103,17 +104,19 @@ internal fun SwipeToConfirm(
     val track = when (style) {
         SwipeStyle.Frosted -> SolidColor(Color.White)
         SwipeStyle.Primary -> gradient
+        SwipeStyle.CompactPrimary -> SolidColor(colors.primary)
         SwipeStyle.OnGradient -> SolidColor(if (inverted) Color(0xFF95F4CE) else Color(0xFFF7FAFF))
         SwipeStyle.Standard -> SolidColor(colors.primaryContainer)
     }
 
     val thumb = when {
         primary -> SolidColor(Color.White)
-        inverted -> SolidColor(ink)
+        compactPrimary || inverted -> SolidColor(ink)
         else -> gradient
     }
 
     val arrow = when {
+        compactPrimary -> colors.primary
         primary -> if (colors.isGraphite) colors.onPrimary else colors.primary
         inverted -> Color(0xFF95F4CE)
         else -> colors.onPrimary
@@ -137,10 +140,14 @@ internal fun SwipeToConfirm(
             .semantics(mergeDescendants = true) {
                 role = Role.Button
                 contentDescription = actionDescription
-                if (!enabled) disabled()
-                else onClick(label = if (primary || frosted) actionDescription else "Открыть подтверждение") {
-                    onAccessibleConfirm()
-                    true
+                if (!enabled) {
+                    disabled()
+                } else {
+                    val action = if (primary || compactPrimary || frosted) actionDescription else "Открыть подтверждение"
+                    onClick(label = action) {
+                        onAccessibleConfirm()
+                        true
+                    }
                 }
             }.onKeyEvent {
                 if (enabled &&
@@ -208,8 +215,8 @@ internal fun SwipeToConfirm(
         contentAlignment = Alignment.Center,
     ) {
         val travel = maxWidth - thumbSize
-        val short = maxWidth < 276.dp && enabled && !primary
-        val showHandle = enabled || style == SwipeStyle.Standard
+        val short = maxWidth < 276.dp && enabled && !primary && !compactPrimary
+        val showHandle = enabled || compactPrimary || style == SwipeStyle.Standard
 
         BasicText(
             text = if (short) "Сдвиньте вправо" else label,
@@ -222,6 +229,7 @@ internal fun SwipeToConfirm(
                         when {
                             frosted -> Modifier.padding(start = thumbSize + 12.dp, end = 50.dp)
                             primary -> Modifier.padding(start = thumbSize + 6.dp, end = 55.dp)
+                            compactPrimary -> Modifier.padding(start = thumbSize + 6.dp, end = 48.dp)
                             else -> Modifier.padding(start = thumbSize + 6.dp, end = 39.dp)
                         }
                     } else Modifier,

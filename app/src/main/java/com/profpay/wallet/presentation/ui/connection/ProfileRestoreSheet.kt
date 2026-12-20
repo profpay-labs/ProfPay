@@ -46,7 +46,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
@@ -62,6 +63,7 @@ import com.profpay.wallet.presentation.ui.theme.isGraphite
 import com.profpay.wallet.presentation.viewmodel.ProfileRestoreState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.time.Duration.Companion.milliseconds
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -69,12 +71,14 @@ internal fun ProfileRestoreSheet(
     state: ProfileRestoreState,
     onRetry: () -> Unit,
     onDismiss: () -> Unit,
+    openProfileFile: (() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
     val topInset = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
-    val availableHeight = LocalConfiguration.current.screenHeightDp.dp - topInset
+    val windowHeight = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
+    val availableHeight = windowHeight - topInset
 
     val close: () -> Unit = {
         scope.launch {
@@ -119,21 +123,26 @@ internal fun ProfileRestoreSheet(
                 },
                 label = "Восстановление профиля",
             ) { phase ->
-                ProfileRestoreContent(phase, onRetry, close)
+                ProfileRestoreContent(phase, onRetry, close, openProfileFile)
             }
         }
     }
 }
 
 @Composable
-private fun ProfileRestoreContent(state: ProfileRestoreState, onRetry: () -> Unit, onClose: () -> Unit) {
+private fun ProfileRestoreContent(
+    state: ProfileRestoreState,
+    onRetry: () -> Unit,
+    onClose: () -> Unit,
+    openProfileFile: (() -> Unit)?,
+) {
     val colors = MaterialTheme.colorScheme
     val styles = MaterialTheme.typography
     var checkedOffline by remember { mutableStateOf(false) }
 
     if (checkedOffline) {
         LaunchedEffect(Unit) {
-            delay(2200)
+            delay(2200.milliseconds)
             checkedOffline = false
         }
     }
@@ -143,6 +152,9 @@ private fun ProfileRestoreContent(state: ProfileRestoreState, onRetry: () -> Uni
         ProfileRestoreState.Offline -> "Нет интернета"
         ProfileRestoreState.Failed -> "Не удалось восстановить профиль"
         ProfileRestoreState.Restored -> "Профиль восстановлен"
+        ProfileRestoreState.DeviceApproval -> "Подтвердите это устройство"
+        ProfileRestoreState.DeviceDenied -> "Вход отклонён"
+        ProfileRestoreState.InvalidFile -> "Не удалось открыть доступ"
     }
     val message = when (state) {
         ProfileRestoreState.Restoring -> "Подтверждаем ваши адреса. Можно закрыть окно и продолжить работу с кошельком."
@@ -153,6 +165,9 @@ private fun ProfileRestoreContent(state: ProfileRestoreState, onRetry: () -> Uni
         }
         ProfileRestoreState.Failed -> "Кошельки по-прежнему доступны. Попробуйте ещё раз чуть позже."
         ProfileRestoreState.Restored -> "Адреса подтверждены. Балансы и история обновятся в кошельке."
+        ProfileRestoreState.DeviceApproval -> "Разрешите вход в «Активных устройствах» на доверенном телефоне или откройте резервный файл."
+        ProfileRestoreState.DeviceDenied -> "Доверенный телефон отклонил запрос. Новый запрос можно отправить после истечения текущего."
+        ProfileRestoreState.InvalidFile -> "Проверьте пароль, резервный файл и подключение к ProfPay."
     }
 
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -185,12 +200,13 @@ private fun ProfileRestoreContent(state: ProfileRestoreState, onRetry: () -> Uni
             Text("Сид-фраза не нужна", style = styles.bodySmall, fontSize = 15.sp, color = colors.onSurface)
         }
 
-        val retry = state == ProfileRestoreState.Offline || state == ProfileRestoreState.Failed
+        val retry = state != ProfileRestoreState.Restoring && state != ProfileRestoreState.Restored
         val label = when (state) {
             ProfileRestoreState.Restoring -> "К кошельку"
             ProfileRestoreState.Offline -> "Проверить связь"
             ProfileRestoreState.Failed -> "Повторить"
             ProfileRestoreState.Restored -> "Открыть кошелёк"
+            ProfileRestoreState.DeviceApproval, ProfileRestoreState.DeviceDenied, ProfileRestoreState.InvalidFile -> "Проверить подтверждение"
         }
         val shape = RoundedCornerShape(18.dp)
 
@@ -211,6 +227,12 @@ private fun ProfileRestoreContent(state: ProfileRestoreState, onRetry: () -> Uni
             if (retry) Icon(painterResource(R.drawable.pp_sync), null, Modifier.size(20.dp))
             Text(label, Modifier.padding(horizontal = 8.dp), style = styles.bodyLarge, textAlign = TextAlign.Center)
             if (!retry) Icon(painterResource(R.drawable.pp_forward), null, Modifier.size(20.dp))
+        }
+
+        if (openProfileFile != null && (state == ProfileRestoreState.DeviceApproval || state == ProfileRestoreState.InvalidFile)) {
+            TextButton(onClick = openProfileFile, modifier = Modifier.fillMaxWidth()) {
+                Text("Открыть резервный файл", style = styles.bodyLarge)
+            }
         }
 
         if (retry) {

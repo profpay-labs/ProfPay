@@ -3,8 +3,11 @@ package com.profpay.data.wallet.security
 import com.profpay.core.crypto.EcdsaSigner
 import com.profpay.core.crypto.util.ByteUtils
 import com.profpay.core.database.dao.wallet.AddressDao
+import com.profpay.core.database.dao.ProfileDao
 import com.profpay.core.network.auth.SignedWalletRequest
 import com.profpay.core.network.auth.WalletAuthProvider
+import com.profpay.core.network.auth.WalletInstallation
+import com.profpay.core.security.InstallationSecret
 import com.profpay.core.security.lock.AppLockManager
 import com.profpay.data.wallet.mapper.AddressMapper.toLocal
 import com.profpay.domain.security.PrivateKeyProvider
@@ -31,11 +34,22 @@ class WalletAuthProviderImpl @Inject constructor(
     private val active: ActiveWalletManager,
     private val keys: PrivateKeyProvider,
     private val lock: AppLockManager,
+    private val profiles: ProfileDao,
+    private val installationSecret: InstallationSecret,
 ) : WalletAuthProvider {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val root = active.activeWalletIdFlow
         .flatMapLatest(addresses::observeRoot)
         .stateIn(scope, SharingStarted.Eagerly, null)
+
+    private val profile = profiles.observeProfile().stateIn(scope, SharingStarted.Eagerly, null)
+
+    override fun installation(): WalletInstallation? {
+        val appId = profile.value?.appId ?: return null
+        val secret = installationSecret.read() ?: return null
+
+        return WalletInstallation(appId, secret)
+    }
 
     override fun getWalletAddress(): String? = root.value?.takeIf { it.walletId == active.activeWalletId }?.address
 

@@ -155,7 +155,7 @@ internal fun AddressSheet(
 private fun AddressLine(
     label: String,
     value: String,
-    interaction: Modifier = Modifier,
+    modifier: Modifier = Modifier,
     selectable: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -163,7 +163,7 @@ private fun AddressLine(
 
     FlowRow(
         modifier = Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).background(colors.surface)
-            .then(interaction).heightIn(min = 53.dp).padding(horizontal = 14.dp, vertical = 12.dp),
+            .then(modifier).heightIn(min = 53.dp).padding(horizontal = 14.dp, vertical = 12.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
         itemVerticalAlignment = Alignment.CenterVertically,

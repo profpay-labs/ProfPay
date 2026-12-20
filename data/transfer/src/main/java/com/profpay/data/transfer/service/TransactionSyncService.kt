@@ -274,7 +274,7 @@ class TransactionSyncService @Inject constructor(
                     transactions.forEach { transaction ->
                         val contract = transaction.rawData?.contract?.getOrNull(0)
                         if (contract?.type == CONTRACT_TYPE_TRANSFER && transaction.ret.firstOrNull()?.contractRet == "SUCCESS") {
-                            processCentralTrxTransfer(centralAddress, transaction, TOKEN_TRX)
+                            processCentralTrxTransfer(transaction, TOKEN_TRX)
                         }
                     }
                 }
@@ -286,7 +286,6 @@ class TransactionSyncService @Inject constructor(
     }
 
     private suspend fun processCentralTrxTransfer(
-        centralAddress: String,
         transaction: TrxTransactionData,
         tokenName: String,
     ) = coroutineScope {
@@ -311,7 +310,7 @@ class TransactionSyncService @Inject constructor(
             isCentralAddress = true,
         )
 
-        val inserted = transactionLocalRepository.insertIfMissing(
+        transactionLocalRepository.insertIfMissing(
             Transaction(
                 id = 0L,
                 txId = transaction.txId,
@@ -330,10 +329,6 @@ class TransactionSyncService @Inject constructor(
                 commission = BigInteger.ZERO,
             ),
         )
-        if (!inserted) return@coroutineScope
-
-        // Автоактивация неактивированных адресов
-        activateInactiveAddressesIfNeeded(centralAddress)
     }
 
     // ══════════════════════════════════════════════════════════════════════
@@ -365,28 +360,6 @@ class TransactionSyncService @Inject constructor(
         }
     }
 
-    private suspend fun activateInactiveAddressesIfNeeded(centralAddress: String) {
-        val centralAddressEntity = centralAddressLocalRepository.get() ?: return
-        val balance = tron.addressUtilities.getTrxBalance(centralAddressEntity.address)
-
-        if (balance < MIN_BALANCE_FOR_ACTIVATION) return
-
-        val addresses = addressLocalRepository.getAllSotsWithTokensByBlockchain(BLOCKCHAIN_TRON)
-        for (addressData in addresses) {
-            val currentBalance = tron.addressUtilities.getTrxBalance(centralAddressEntity.address)
-            if (currentBalance < ACTIVATION_THRESHOLD) break
-
-            if (!tron.addressUtilities.isAddressActivated(addressData.address.address)) {
-                tron.transactions.trxTransfer(
-                    fromAddress = centralAddressEntity.address,
-                    toAddress = addressData.address.address,
-                    privateKey = centralAddressEntity.privateKey,
-                    amount = ACTIVATION_AMOUNT,
-                )
-            }
-        }
-    }
-
     private fun resolveTransactionType(
         senderId: Long?,
         receiverId: Long?,
@@ -412,8 +385,5 @@ class TransactionSyncService @Inject constructor(
         private const val SYNC_DELAY_MS = 3000L
         private const val AML_WINDOW_MINUTES = 10L
         private const val MIN_AML_AMOUNT_SUN = 1_000_000L // 1 TRX
-        private val MIN_BALANCE_FOR_ACTIVATION = BigInteger.valueOf(1_500_000)
-        private val ACTIVATION_THRESHOLD = BigInteger.valueOf(1_000_000)
-        private const val ACTIVATION_AMOUNT = 1_000L
     }
 }

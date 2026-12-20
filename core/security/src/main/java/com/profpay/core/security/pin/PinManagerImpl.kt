@@ -1,92 +1,177 @@
 package com.profpay.core.security.pin
 
-import android.util.Base64
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import com.profpay.core.common.WalletSpace
 import com.profpay.core.security.CryptoManager
-import com.profpay.core.security.model.CipherData
 import com.profpay.domain.security.repository.PinManager
+import com.profpay.domain.security.repository.PinMatch
+import com.profpay.domain.security.repository.PinRetryAfter
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
 import java.security.MessageDigest
+import java.util.Base64
 import javax.inject.Inject
+import javax.inject.Named
 import javax.inject.Singleton
 
-/**
- * Реализация менеджера PIN-кода.
- *
- * PIN шифруется через Android Keystore (CryptoManager) и хранится в DataStore.
- * При валидации расшифровываем и сравниваем через constant-time comparison.
- */
 @Singleton
 class PinManagerImpl @Inject constructor(
-    private val dataStore: DataStore<Preferences>,
+    @param:Named("access") private val dataStore: DataStore<Preferences>,
     private val cryptoManager: CryptoManager,
 ) : PinManager {
+    private val secondary get() = WalletSpace.current == WalletSpace.Secondary
 
-    override suspend fun hasPin(): Boolean =
-        dataStore.data.map { it[PIN_KEY] }.first() != null
+    override suspend fun hasPin(): Boolean {
+        val prefs = dataStore.data.first()
+        if (prefs[SECONDARY_PIN] != null) check(prefs[PIN_KEY] != null)
+        if (secondary) check(prefs[ENABLED] == true && prefs[SECONDARY_PIN] != null)
 
-    override suspend fun savePin(pin: String) {
-        val pinBytes = pin.toByteArray()
-        val cipherData = cryptoManager.encrypt(PIN_ALIAS, pinBytes)
-        val encoded = encodeForStorage(cipherData)
-
-        dataStore.edit { prefs ->
-            prefs[PIN_KEY] = encoded
-        }
-
-        // Очистка sensitive данных
-        pinBytes.fill(0)
+        return prefs[PIN_KEY] != null
     }
 
-    override suspend fun validatePin(pin: String): Boolean {
-        val saved = dataStore.data.map { it[PIN_KEY] }.first() ?: return false
+    suspend fun configured(): Boolean = dataStore.data.first()[SECONDARY_PIN] != null
+
+    suspend fun enabled(): Boolean = dataStore.data.first()[ENABLED] == true
+
+    override suspend fun savePin(pin: String) = store(pin, secondary, setup = false)
+
+    suspend fun configure(pin: String) {
+        check(!secondary)
+        store(pin, other = true, setup = true)
+    }
+
+    suspend fun reactivate(pin: String): Boolean {
+        check(!secondary && !enabled())
+        return verify(pin, allowSwitch = false, reactivate = true) == PinMatch.Other
+    }
+
+    suspend fun disable() {
+        check(!secondary)
+        dataStore.edit { it.remove(ENABLED) }
+    }
+
+    private suspend fun store(pin: String, other: Boolean, setup: Boolean) {
+        require(pin.length == 4 && pin.all { it in '0'..'9' })
+
+        val bytes = pin.toByteArray()
+        try {
+            val alias = if (other) SECONDARY_ALIAS else PIN_ALIAS
+            val key = if (other) SECONDARY_PIN else PIN_KEY
+            val encrypted = cryptoManager.encrypt(alias, bytes)
+            val encoded = Base64.getEncoder().encodeToString(encrypted.iv + encrypted.cipherText)
+
+            dataStore.edit { prefs ->
+                if (other) check(prefs[PIN_KEY] != null)
+                if (setup) check(prefs[SECONDARY_PIN] == null)
+
+                val opposite = if (other) prefs[PIN_KEY] else prefs[SECONDARY_PIN]
+                val oppositeAlias = if (other) PIN_ALIAS else SECONDARY_ALIAS
+                require(opposite == null || !matches(opposite, pin, oppositeAlias)) { "PIN conflict" }
+
+                prefs[key] = encoded
+                if (setup) prefs[ENABLED] = true
+
+                prefs.remove(FAILURES)
+                prefs.remove(RETRY_AT)
+            }
+        } finally {
+            bytes.fill(0)
+        }
+    }
+
+    override suspend fun validatePin(pin: String): Boolean = verify(pin, allowSwitch = false) == PinMatch.Current
+
+    override suspend fun login(pin: String): PinMatch = verify(pin, allowSwitch = true)
+
+    private suspend fun verify(pin: String, allowSwitch: Boolean, reactivate: Boolean = false): PinMatch {
+        var match = PinMatch.Denied
+        var waitMillis = 0L
+
+        // DataStore сериализует попытки из входа и настроек, в том числе после перезапуска.
+        dataStore.edit { prefs ->
+            val saved = checkNotNull(prefs[PIN_KEY])
+            val now = System.currentTimeMillis()
+            val retryAt = prefs[RETRY_AT] ?: 0L
+            if (retryAt > now) {
+                waitMillis = (retryAt - now).coerceAtMost(MAX_DELAY_MS)
+                if (retryAt - now > MAX_DELAY_MS) prefs[RETRY_AT] = now + waitMillis
+                return@edit
+            }
+
+            val primaryMatch = matches(saved, pin, PIN_ALIAS)
+            val secondaryMatch = !primaryMatch &&
+                (prefs[ENABLED] == true || reactivate) &&
+                matches(checkNotNull(prefs[SECONDARY_PIN]), pin, SECONDARY_ALIAS)
+
+            match = when {
+                reactivate && secondaryMatch -> PinMatch.Other
+                reactivate -> PinMatch.Denied
+                (if (secondary) secondaryMatch else primaryMatch) -> PinMatch.Current
+                allowSwitch && (primaryMatch || secondaryMatch) -> PinMatch.Other
+                else -> PinMatch.Denied
+            }
+
+            if (match != PinMatch.Denied) {
+                if (reactivate) prefs[ENABLED] = true
+                prefs.remove(FAILURES)
+                prefs.remove(RETRY_AT)
+                return@edit
+            }
+
+            val failures = ((prefs[FAILURES] ?: 0) + 1).coerceAtMost(MAX_FAILURES)
+            prefs[FAILURES] = failures
+
+            if (failures >= FREE_ATTEMPTS) {
+                waitMillis = (30_000L shl (failures - FREE_ATTEMPTS)).coerceAtMost(MAX_DELAY_MS)
+                prefs[RETRY_AT] = now + waitMillis
+            }
+        }
+
+        if (waitMillis > 0) throw PinRetryAfter(((waitMillis + 999) / 1_000).toInt())
+
+        return match
+    }
+
+    private fun matches(encoded: String, pin: String, alias: String): Boolean {
+        val data = Base64.getDecoder().decode(encoded)
+        val iv = data.copyOfRange(0, GCM_IV_SIZE)
+        val decrypted = cryptoManager.decrypt(alias, iv, data.copyOfRange(GCM_IV_SIZE, data.size))
+        val entered = pin.toByteArray()
 
         return try {
-            val cipherData = decodeFromStorage(saved)
-            val decrypted = cryptoManager.decrypt(PIN_ALIAS, cipherData.iv, cipherData.cipherText)
-            val pinBytes = pin.toByteArray()
-
-            // Constant-time comparison для защиты от timing attacks
-            val match = MessageDigest.isEqual(decrypted, pinBytes)
-
-            // Очистка sensitive данных
+            MessageDigest.isEqual(decrypted, entered)
+        } finally {
             decrypted.fill(0)
-            pinBytes.fill(0)
-
-            match
-        } catch (_: Exception) {
-            false
+            entered.fill(0)
         }
     }
 
     override suspend fun clearPin() {
         dataStore.edit { prefs ->
+            check(!secondary && prefs[SECONDARY_PIN] == null)
             prefs.remove(PIN_KEY)
+            prefs.remove(FAILURES)
+            prefs.remove(RETRY_AT)
         }
         cryptoManager.deleteKey(PIN_ALIAS)
     }
 
-    private fun encodeForStorage(cipherData: CipherData): String {
-        // IV (12 bytes) + CipherText в Base64
-        val combined = cipherData.iv + cipherData.cipherText
-        return Base64.encodeToString(combined, Base64.NO_WRAP)
-    }
-
-    private fun decodeFromStorage(encoded: String): CipherData {
-        val combined = Base64.decode(encoded, Base64.NO_WRAP)
-        return CipherData(
-            iv = combined.copyOfRange(0, GCM_IV_SIZE),
-            cipherText = combined.copyOfRange(GCM_IV_SIZE, combined.size),
-        )
-    }
-
-    companion object {
-        private val PIN_KEY = stringPreferencesKey("pin_encrypted")
-        private const val PIN_ALIAS = "pin_encryption_key"
-        private const val GCM_IV_SIZE = 12 // GCM IV = 12 bytes
+    private companion object {
+        val SECONDARY_PIN = stringPreferencesKey("secondary_pin_encrypted")
+        val ENABLED = booleanPreferencesKey("secondary_enabled")
+        const val SECONDARY_ALIAS = "secondary_pin_key"
+        val PIN_KEY = stringPreferencesKey("pin_encrypted")
+        val FAILURES = intPreferencesKey("pin_failures")
+        val RETRY_AT = longPreferencesKey("pin_retry_at")
+        const val PIN_ALIAS = "pin_encryption_key"
+        const val GCM_IV_SIZE = 12
+        const val FREE_ATTEMPTS = 5
+        const val MAX_FAILURES = 9
+        const val MAX_DELAY_MS = 300_000L
     }
 }

@@ -29,6 +29,7 @@ kotlin {
 }
 
 dependencies {
+    implementation(project(":core:common"))
     // Domain
     implementation(project(":domain:security"))
 

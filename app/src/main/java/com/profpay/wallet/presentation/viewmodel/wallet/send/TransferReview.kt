@@ -8,6 +8,7 @@ internal data class RecipientStatus(
     val isContract: Boolean,
     val isActivated: Boolean,
     val activationFee: BigDecimal?,
+    val feePayer: String? = null,
 )
 
 internal data class TransferReview(

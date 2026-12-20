@@ -1,8 +1,5 @@
 package com.profpay.wallet.presentation.ui.screens.createOrRecoveryWallet
 
-import android.content.ClipData
-import android.content.ClipDescription
-import android.os.PersistableBundle
 import android.view.WindowManager.LayoutParams.FLAG_SECURE
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.Box
@@ -29,6 +26,7 @@ import com.profpay.wallet.presentation.ui.widgets.CreateNewWalletWidget
 import com.profpay.wallet.presentation.viewmodel.createorrecovery.CreateNewWalletState
 import com.profpay.wallet.presentation.viewmodel.createorrecovery.CreateNewWalletViewModel
 import kotlinx.coroutines.launch
+import com.profpay.wallet.presentation.ui.shared.utils.sensitiveTextClip
 
 @Composable
 fun CreateNewWalletScreen(
@@ -54,10 +52,7 @@ fun CreateNewWalletScreen(
                     goToSeedPhraseConfirmation = goToSeedPhraseConfirmation,
                     onCopy = {
                         scope.launch {
-                            val clip = ClipData.newPlainText("", current.walletData.mnemonicPhrase)
-                            clip.description.extras = PersistableBundle().apply {
-                                putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
-                            }
+                            val clip = sensitiveTextClip(current.walletData.mnemonicPhrase)
 
                             messages.copy(clipboard, clip, "Скопировано")
                         }
@@ -72,6 +67,18 @@ fun CreateNewWalletScreen(
             contentAlignment = Alignment.Center,
         ) {
             CircularProgressIndicator()
+        }
+
+        CreateNewWalletState.Expired -> {
+            Box(Modifier.fillMaxSize().walletBackdrop(184.dp))
+            PrismError(
+                title = "Создание прервано",
+                message = "Приложение было перезапущено. Если вы сохранили слова, " +
+                    "выберите «Восстановить кошелёк» и введите их.",
+                actionLabel = "К выбору кошелька",
+                onAction = goToBack,
+                onDismiss = goToBack,
+            )
         }
 
         CreateNewWalletState.Failed -> {

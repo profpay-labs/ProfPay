@@ -16,6 +16,11 @@ class ReserveKeyStorage @Inject constructor(
     private val crypto: CryptoManager,
     private val tron: TronAddressApi,
 ) {
+    fun removeKey(address: String) {
+        crypto.deleteKey(PREFIX + address)
+        check(!crypto.hasKey(PREFIX + address))
+    }
+
     fun isEncrypted(value: String): Boolean = value.startsWith(PREFIX)
 
     fun encrypt(address: String, privateKey: String): String {

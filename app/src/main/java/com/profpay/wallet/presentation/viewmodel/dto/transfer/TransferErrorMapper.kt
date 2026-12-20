@@ -61,6 +61,7 @@ object TransferErrorMapper {
             "Сумма транзакции превышает доступную"
         is TransferError.InsufficientBalanceWithCommission ->
             "Недостаточно средств с учётом комиссии"
+        is TransferError.ValidationError -> error.reason
         is TransferError.InvalidCommission ->
             "Комиссия должна быть больше 0"
         is TransferError.FeeAddressUnavailable ->

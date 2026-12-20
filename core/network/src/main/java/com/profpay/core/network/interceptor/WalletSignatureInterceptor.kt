@@ -45,6 +45,16 @@ class WalletSignatureInterceptor @Inject constructor(
             .header(HEADER_WALLET_PUBLIC_KEY, signed.publicKey)
             .header(HEADER_WALLET_SIGNATURE, signed.signature)
             .header(HEADER_WALLET_TIMESTAMP, timestamp)
+            .apply {
+                removeHeader("X-ProfPay-Installation")
+                removeHeader("X-ProfPay-Device-Secret")
+
+                val installation = walletAuthProvider.installation()
+                if (installation != null) {
+                    header("X-ProfPay-Installation", installation.id)
+                    header("X-ProfPay-Device-Secret", installation.secret)
+                }
+            }
             .build()
 
         return chain.proceed(signedRequest)

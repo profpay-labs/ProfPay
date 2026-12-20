@@ -286,6 +286,8 @@ class WalletReimportTest {
                                 Mockito.mock(com.profpay.domain.wallet.repository.WalletEnrollment::class.java),
                                 creation,
                                 active,
+                                Mockito.mock(com.profpay.wallet.security.ProfileRecoveryFile::class.java),
+                                Mockito.mock(com.profpay.core.security.lock.AppLockManager::class.java),
                             )
                         }
 

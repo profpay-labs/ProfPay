@@ -2,6 +2,7 @@ package com.profpay.core.security
 
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import com.profpay.core.common.WalletSpace
 import com.profpay.core.security.exception.CryptoException
 import com.profpay.core.security.model.CipherData
 import java.security.KeyStore
@@ -23,6 +24,13 @@ class KeystoreCryptoManager @Inject constructor() : CryptoManager {
 
     private val keyStore: KeyStore = KeyStore.getInstance(KEYSTORE_PROVIDER).apply {
         load(null)
+    }
+
+    private fun scoped(alias: String): String {
+        // Только проверка входа общая. Ключи адресов и Системного TRX принадлежат конкретной базе.
+        if (alias == "pin_encryption_key" || alias == "secondary_pin_key") return alias
+
+        return WalletSpace.current.storageName(alias)
     }
 
     override fun encrypt(alias: String, plainText: ByteArray): CipherData {
@@ -51,12 +59,12 @@ class KeystoreCryptoManager @Inject constructor() : CryptoManager {
     }
 
     override fun hasKey(alias: String): Boolean {
-        return keyStore.containsAlias(alias)
+        return keyStore.containsAlias(scoped(alias))
     }
 
     override fun deleteKey(alias: String) {
-        if (keyStore.containsAlias(alias)) {
-            keyStore.deleteEntry(alias)
+        if (keyStore.containsAlias(scoped(alias))) {
+            keyStore.deleteEntry(scoped(alias))
         }
     }
 
@@ -65,7 +73,7 @@ class KeystoreCryptoManager @Inject constructor() : CryptoManager {
     }
 
     private fun getKey(alias: String): SecretKey? {
-        return keyStore.getKey(alias, null) as? SecretKey
+        return keyStore.getKey(scoped(alias), null) as? SecretKey
     }
 
     private fun createKey(alias: String): SecretKey {
@@ -75,7 +83,7 @@ class KeystoreCryptoManager @Inject constructor() : CryptoManager {
         )
 
         val keyGenSpec = KeyGenParameterSpec.Builder(
-            alias,
+            scoped(alias),
             KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
         )
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM)

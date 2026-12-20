@@ -15,6 +15,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -25,7 +26,9 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
+import com.profpay.core.network.monitor.ConnectionIssue
 import com.profpay.core.network.monitor.ConnectionState
+import com.profpay.domain.aml.model.AmlPaymentQuote
 import com.profpay.domain.aml.model.AmlReport
 import com.profpay.domain.aml.model.AmlSignal
 import com.profpay.domain.aml.model.AmlStatus
@@ -97,13 +100,14 @@ class TransactionDetailsTest {
         ),
     )
     private var state by mutableStateOf<AmlUiState>(AmlUiState.Success(report))
-    private var fee by mutableStateOf<AmlFeeState>(AmlFeeState.Ready(5_000_000))
+    private var fee by mutableStateOf<AmlFeeState>(AmlFeeState.Ready(AmlPaymentQuote(5_000_000, 0, 5_000_000, "collector", "central")))
     private var paying by mutableStateOf(false)
     private var connection by mutableStateOf(ConnectionState())
     private lateinit var messages: WalletMessages
     private var downloaded = 0
     private val paid = mutableListOf<Long>()
     private var refreshes = 0
+    private var renewals = 0
     private var copied = ""
     private var url = ""
 
@@ -201,23 +205,25 @@ class TransactionDetailsTest {
         render()
         saveScreen("missing", compose.onRoot().captureToImage().asAndroidBitmap())
         val offer = "Получить отчёт · 5 TRX"
-        compose.onNodeWithText(offer).performScrollTo().performClick()
-        compose.onNodeWithText("Оплатить 5 TRX").assertIsEnabled()
-        compose.onNodeWithText("5 TRX").assertIsDisplayed()
+        scrollToReport()
+        compose.onNodeWithText(offer).assertIsDisplayed().performClick()
+        compose.onNodeWithText("Подтвердить оплату").assertIsEnabled()
+        compose.onNodeWithText("Комиссия сервиса").assertIsDisplayed()
+        compose.onNodeWithText("К оплате").assertIsDisplayed()
         compose.onNodeWithText("Wallet 1").assertIsDisplayed()
         captureSheet("payment")
         compose.onNodeWithContentDescription("Закрыть").performClick()
         assertTrue(paid.isEmpty())
 
         compose.onNodeWithText(offer).performClick()
-        compose.onNodeWithText("Оплатить 5 TRX").performClick()
+        compose.onNodeWithText("Подтвердить оплату").performClick()
         compose.runOnIdle { assertEquals(listOf(5_000_000L), paid) }
         compose.onNodeWithText(offer).assertDoesNotExist()
         compose.onNodeWithText("Обрабатываем оплату").assertExists()
 
         compose.runOnIdle {
             paying = false
-            state = AmlUiState.Pending
+            state = AmlUiState.Pending()
         }
         compose.onNodeWithText(offer).assertDoesNotExist()
         compose.onNodeWithText("Проверить статус").performScrollTo().performClick()
@@ -229,16 +235,15 @@ class TransactionDetailsTest {
     }
 
     @Test
-    fun renewalWithoutSignalsStillRequiresConfirmation() {
+    fun renewalWithoutSignalsDoesNotOfferAnotherPayment() {
         state = AmlUiState.Success(report.copy(signals = emptyList()))
         render()
-        compose.onNodeWithText("Расшифровка").performScrollTo().performClick()
-        compose.onNodeWithText("Расшифровка отсутствует").assertIsDisplayed()
+        scrollToReport()
+        compose.onNodeWithText("Расшифровка").performClick()
         compose.onNodeWithText("Обновить").performScrollTo().performClick()
-        compose.onNodeWithText("Обновить отчёт AML").assertIsDisplayed()
+        compose.onNodeWithText("Подтвердить оплату").assertDoesNotExist()
+        assertEquals(1, renewals)
         assertTrue(paid.isEmpty())
-        compose.onNodeWithText("Оплатить 5 TRX").performClick()
-        compose.runOnIdle { assertEquals(listOf(5_000_000L), paid) }
     }
 
     @Test
@@ -256,6 +261,34 @@ class TransactionDetailsTest {
     }
 
     @Test
+    fun confirmsServiceAndBandwidthInOnePayment() = checkAmlConfirmation(dark = false)
+
+    @Test
+    fun darkConfirmationShowsTheSameBreakdownAndAmount() = checkAmlConfirmation(dark = true)
+
+    private fun checkAmlConfirmation(dark: Boolean) {
+        state = AmlUiState.Missing
+        fee = AmlFeeState.Ready(AmlPaymentQuote(1_000_000, 909_375, 1_909_375, "collector", "central"))
+        render(dark)
+
+        scrollToReport()
+        compose.onNodeWithText("Получить отчёт · 1,909375 TRX").assertIsDisplayed().performClick()
+        compose.waitUntil(5_000) { compose.onNodeWithText("Комиссия сервиса").isDisplayed() }
+        captureSheet(if (dark) "aml-payment-dark" else "aml-payment-light")
+        compose.onNodeWithText("Комиссия сервиса").assertIsDisplayed()
+        compose.onNodeWithText("1 TRX").assertIsDisplayed()
+        compose.onNodeWithText("Ресурс Bandwidth").assertIsDisplayed()
+        compose.onNodeWithText("0,909375 TRX").assertIsDisplayed()
+        compose.onNodeWithText("К оплате").assertIsDisplayed()
+        compose.onNodeWithText("1,909375 TRX").assertIsDisplayed()
+        compose.onNodeWithText("Оплата с центрального адреса").assertIsDisplayed()
+        assertTrue(paid.isEmpty())
+
+        compose.onNodeWithText("Подтвердить оплату").performClick()
+        compose.runOnIdle { assertEquals(listOf(1_909_375L), paid) }
+    }
+
+    @Test
     fun priceRetryNeverSubmitsPayment() {
         state = AmlUiState.Missing
         fee = AmlFeeState.Unavailable
@@ -268,14 +301,14 @@ class TransactionDetailsTest {
 
     @Test
     fun previousReportRemainsAvailableWhileRenewing() {
-        state = AmlUiState.Success(report.copy(riskScore = 12.4), renewing = true)
+        state = AmlUiState.Success(report.copy(riskScore = 12.4), refreshing = true)
         render(dark = true)
         compose.onNodeWithText("Низкий риск").assertExists()
-        compose.onNodeWithText("Проверить статус").assertExists()
+        compose.onNodeWithText("Обновляем отчёт").assertExists()
         scrollToReport()
         compose.onNodeWithText("Расшифровка").assertIsDisplayed().performClick()
         compose.onNodeWithText("Отчёт AML").assertIsDisplayed()
-        compose.onNodeWithText("Обновить").assertDoesNotExist()
+        compose.onNodeWithText("Обновляем").assertIsNotEnabled()
         compose.onNodeWithText("Скачать PDF").performScrollTo().performClick()
         compose.runOnIdle { assertEquals(1, downloaded) }
         assertTrue(paid.isEmpty())
@@ -373,10 +406,13 @@ class TransactionDetailsTest {
                                         fee = fee,
                                         paying = paying,
                                         downloading = false,
+                                        canLoadReport = connection.issue == null || connection.issue == ConnectionIssue.Tron,
+                                        canPay = connection.issue == null,
                                         onRefresh = { refreshes++ },
-                                        onRetryFee = { fee = AmlFeeState.Ready(5_000_000) },
+                                        onRenewReport = { renewals++ },
+                                        onRetryFee = { fee = AmlFeeState.Ready(AmlPaymentQuote(5_000_000, 0, 5_000_000, "collector", "central")) },
                                         onPay = {
-                                            paid.add(it)
+                                            paid.add(it.totalSun)
                                             paying = true
                                         },
                                         onPdf = { downloaded++ },

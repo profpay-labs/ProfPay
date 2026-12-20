@@ -29,8 +29,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
@@ -65,6 +65,10 @@ internal fun TransferBreakdown(review: TransferReview, rate: BigDecimal, modifie
 
         Column(Modifier.padding(horizontal = 3.dp, vertical = 4.dp).animateContentSize()) {
             FeeLine("Комиссия", transfer.commission, rate, R.drawable.pp_power)
+            val payer = review.recipient?.feePayer
+            if (payer != null && payer != transfer.addressSender) {
+                SummaryLine("Плательщик", "Системный TRX")
+            }
             review.recipient?.activationFee?.let { FeeLine("Активация адреса", it, rate, R.drawable.pp_plus) }
 
             if (isTrx && review.receivedAmount != null && review.canConfirm) {
@@ -105,7 +109,8 @@ internal fun TransferResultDetails(review: TransferReview, event: TransferUiEven
     val isTrx = transfer.tokenName == TokenName.TRX
     val colors = MaterialTheme.colorScheme
 
-    val gap = if (LocalConfiguration.current.screenHeightDp < 715) 2.dp else 4.dp
+    val windowHeight = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
+    val gap = if (windowHeight < 715.dp) 2.dp else 4.dp
     Column(Modifier.fillMaxWidth().padding(horizontal = 3.dp), verticalArrangement = Arrangement.spacedBy(gap)) {
         Text("Откуда", style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
         AddressText(transfer.addressSender, Modifier.padding(bottom = 7.dp))
@@ -244,7 +249,8 @@ private fun AddressText(
 @Composable
 private fun FeeLine(label: String, fee: BigDecimal, rate: BigDecimal, icon: Int) {
     val colors = MaterialTheme.colorScheme
-    val compact = LocalConfiguration.current.screenHeightDp < 715
+    val windowHeight = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
+    val compact = windowHeight < 715.dp
 
     FlowRow(
         modifier = Modifier
@@ -274,7 +280,8 @@ private fun FeeLine(label: String, fee: BigDecimal, rate: BigDecimal, icon: Int)
 @Composable
 private fun SummaryLine(label: String, value: String, highlighted: Boolean = false) {
     val colors = MaterialTheme.colorScheme
-    val compact = LocalConfiguration.current.screenHeightDp < 715
+    val windowHeight = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
+    val compact = windowHeight < 715.dp
     val rowHeight = if (highlighted) 49.dp else 40.dp
 
     FlowRow(

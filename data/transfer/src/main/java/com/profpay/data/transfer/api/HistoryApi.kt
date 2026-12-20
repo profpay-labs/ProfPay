@@ -10,10 +10,15 @@ interface HistoryApi {
 }
 
 @Serializable
-data class HistoryRequest(val after: Long, val limit: Int = 100)
+class HistoryRequest(val after: Long, val limit: Int = 100, val reserve: ReserveAccess? = null)
 
 @Serializable
-data class HistoryPage(val address: String, val transfers: List<ConfirmedTransfer>, val hasMore: Boolean)
+data class HistoryPage(
+    val address: String,
+    val transfers: List<ConfirmedTransfer>,
+    val hasMore: Boolean,
+    val derivedIndices: List<Int>? = null,
+)
 
 @Serializable
 data class ConfirmedTransfer(

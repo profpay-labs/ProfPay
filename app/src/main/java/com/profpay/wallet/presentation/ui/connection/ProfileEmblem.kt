@@ -84,7 +84,8 @@ internal fun ProfileEmblem(state: ProfileRestoreState, modifier: Modifier = Modi
             val fill = when (phase) {
                 ProfileRestoreState.Restoring -> if (dark) Color(0xFF086955) else Color(0xFF164AD6)
                 ProfileRestoreState.Offline -> Color(0xFF91500B)
-                ProfileRestoreState.Failed -> Color(0xFFC3344D)
+                ProfileRestoreState.Failed, ProfileRestoreState.DeviceDenied, ProfileRestoreState.InvalidFile -> Color(0xFFC3344D)
+                ProfileRestoreState.DeviceApproval -> Color(0xFF91500B)
                 ProfileRestoreState.Restored -> Color(0xFF087A55)
             }
 
@@ -108,7 +109,8 @@ internal fun ProfileStatusIcon(
     val icon = when (state) {
         ProfileRestoreState.Restoring -> R.drawable.pp_sync
         ProfileRestoreState.Offline -> R.drawable.pp_offline
-        ProfileRestoreState.Failed -> R.drawable.pp_profile_error
+        ProfileRestoreState.Failed, ProfileRestoreState.DeviceDenied, ProfileRestoreState.InvalidFile -> R.drawable.pp_profile_error
+        ProfileRestoreState.DeviceApproval -> R.drawable.pp_shield
         ProfileRestoreState.Restored -> R.drawable.pp_check
     }
     val motion = if (state == ProfileRestoreState.Restoring) {

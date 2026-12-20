@@ -86,6 +86,7 @@ object NetworkModule {
         loggingInterceptor: LoggingInterceptor,
     ): OkHttpClient = OkHttpClient.Builder()
         .addInterceptor(walletSignatureInterceptor)
+        .followRedirects(false)
         .addInterceptor(requestMetadataInterceptor)
         .apply {
             if (BuildConfig.DEBUG_LOGGING) {
@@ -110,6 +111,7 @@ object NetworkModule {
     fun providePublicOkHttpClient(
         loggingInterceptor: LoggingInterceptor,
     ): OkHttpClient = OkHttpClient.Builder()
+        .followRedirects(false)
         .apply {
             if (BuildConfig.DEBUG_LOGGING) {
                 addInterceptor(loggingInterceptor)
