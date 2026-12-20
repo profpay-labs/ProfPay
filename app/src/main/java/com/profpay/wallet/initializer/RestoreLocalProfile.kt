@@ -48,6 +48,7 @@ class RestoreLocalProfile @Inject constructor(
     private val prefs: SharedPreferences,
     @param:IoDispatcher private val io: CoroutineDispatcher,
     private val installationSecret: InstallationSecret,
+    private val mergeAttempts: ProfileMergeAttempts,
 ) : WalletEnrollment {
     private val mutex = Mutex()
     private var checkedAppId: String? = null
@@ -84,6 +85,8 @@ class RestoreLocalProfile @Inject constructor(
 
     override suspend fun merge(data: WalletAddressesData, mergeToken: String, recoveryCode: String?): UserProfile =
         enroll(data, importing = true, owner = null, recoveryCode = recoveryCode, mergeToken = mergeToken)
+
+    override fun completeMerge(attemptId: String) = mergeAttempts.complete(attemptId)
 
     private suspend fun enroll(
         data: WalletAddressesData,
@@ -184,7 +187,7 @@ class RestoreLocalProfile @Inject constructor(
             mergeToken = mergeToken,
         )
 
-        return remote.restore(profile) { address, message ->
+        return remote.restore(mergeAttempts.attach(profile)) { address, message ->
             check(!lockManager.requiresUnlock())
 
             val key = when {

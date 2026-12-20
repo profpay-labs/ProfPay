@@ -1,165 +1,132 @@
 package com.profpay.data.aml.service
 
-import com.profpay.core.common.converter.toSunAmount
-import com.profpay.core.common.converter.toTokenAmount
 import com.profpay.core.common.di.IoDispatcher
 import com.profpay.core.crypto.util.ByteUtils
 import com.profpay.core.crypto.util.toBase64
+import com.profpay.core.network.exception.ApiException
+import com.profpay.core.network.exception.NetworkError
+import com.profpay.core.network.monitor.NetworkMonitor
 import com.profpay.core.tron.Tron
 import com.profpay.domain.aml.exception.AmlError
+import com.profpay.domain.aml.model.AmlPaymentQuote
 import com.profpay.domain.aml.model.PaymentStatus
 import com.profpay.domain.aml.model.local.PendingAmlTransactionLocal
+import com.profpay.domain.aml.repository.AmlRepository
 import com.profpay.domain.aml.repository.PendingAmlTransactionLocalRepository
+import com.profpay.domain.aml.usecase.AmlPaymentOutcome
+import com.profpay.domain.aml.usecase.PayAmlReport
 import com.profpay.domain.aml.usecase.ProcessAmlPaymentUseCase
-import com.profpay.domain.config.repository.ConfigRepository
 import com.profpay.domain.user.repository.local.ProfileLocalRepository
 import com.profpay.domain.wallet.repository.local.CentralAddressLocalRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
 
-/**
- * Процессор AML-платежей.
- *
- * Отвечает за автоматическую обработку AML проверок входящих транзакций:
- * - Проверяет достаточность баланса для оплаты AML
- * - Подписывает транзакцию оплаты
- * - Отправляет запрос на сервер через UseCase
- * - Сохраняет pending транзакцию локально
- */
 @Singleton
 class AmlPaymentProcessor @Inject constructor(
     private val centralAddressLocalRepository: CentralAddressLocalRepository,
-    private val pendingAmlTransactionLocalRepository: PendingAmlTransactionLocalRepository,
+    private val pending: PendingAmlTransactionLocalRepository,
     private val tron: Tron,
-    private val profileLocalRepository: ProfileLocalRepository,
-    private val processAmlPaymentUseCase: ProcessAmlPaymentUseCase,
+    private val profiles: ProfileLocalRepository,
+    private val reports: AmlRepository,
+    private val submitPayment: ProcessAmlPaymentUseCase,
+    private val network: NetworkMonitor,
     @param:IoDispatcher private val ioDispatcher: CoroutineDispatcher,
-    private val configRepository: ConfigRepository,
-) {
+) : PayAmlReport {
+    private val payments = Mutex()
 
-    /**
-     * Результат обработки AML отчёта.
-     */
-    sealed class AmlProcessResult {
-        data object Success : AmlProcessResult()
-        data class Error(val message: String) : AmlProcessResult()
+    override suspend fun quote(): AmlPaymentQuote? = withContext(ioDispatcher) {
+        val payer = centralAddressLocalRepository.get() ?: return@withContext null
+        reports.quoteAmlPayment(payer.address).getOrThrow()
     }
 
-    /**
-     * Автоматически обрабатывает AML отчёт для входящей транзакции.
-     *
-     * @param address адрес получателя
-     * @param txid хэш транзакции
-     * @return результат операции
-     */
-    suspend fun processAmlReport(
+    override suspend fun pay(
         address: String,
-        txid: String,
-        tokenName: String? = null,
-    ): AmlProcessResult = withContext(ioDispatcher) {
-        if (pendingAmlTransactionLocalRepository.exists(txid)) return@withContext AmlProcessResult.Success
+        txId: String,
+        tokenName: String?,
+        confirmedQuote: AmlPaymentQuote?,
+        canSubmit: () -> Boolean,
+    ): AmlPaymentOutcome = withContext(ioDispatcher) {
+        payments.withLock {
+            if (pending.exists(txId)) return@withLock AmlPaymentOutcome.Pending
+            if (!canSubmit() || network.state.value.issue != null) return@withLock AmlPaymentOutcome.Unavailable
 
-        val centralAddress = centralAddressLocalRepository.get()
-            ?: return@withContext AmlProcessResult.Error("Не удалось получить central address")
+            val userId = profiles.getUserId()
+            val payer = centralAddressLocalRepository.get() ?: return@withLock AmlPaymentOutcome.Unavailable
+            val quote = confirmedQuote ?: reports.quoteAmlPayment(payer.address).getOrThrow()
+            val amount = quote.totalSun.toBigInteger()
 
-        val balance = tron.addressUtilities.getTrxBalance(centralAddress.address)
-        val userId = profileLocalRepository.getUserId()
+            if (quote.payerAddress != payer.address) return@withLock AmlPaymentOutcome.PayerChanged
+            if (amount.signum() <= 0) return@withLock AmlPaymentOutcome.Rejected(AmlError.QuoteChanged)
+            if (tron.addressUtilities.getTrxBalance(payer.address) < amount) {
+                return@withLock AmlPaymentOutcome.InsufficientBalance(amount)
+            }
 
-        val serverParameters = configRepository.getFeeConfiguration().fold(
-            onSuccess = { it },
-            onFailure = {
-                return@withContext AmlProcessResult.Error("Сервер недоступен")
-            },
-        )
+            val key = ByteUtils.parseHex(payer.privateKey)
+            val (payment, bandwidth) = try {
+                val signed = tron.transactions.getSignedTrxTransaction(payer.address, quote.paymentAddress, key, amount)
+                val bytes = signed.signedTxn?.toBase64() ?: return@withLock AmlPaymentOutcome.Rejected()
+                val estimate = tron.transactions.estimateBandwidthTrx(payer.address, quote.paymentAddress, key, amount)
 
-        val amlFeeValue = serverParameters.amlFee
-        val trxFeeAddress = serverParameters.trxFeeAddress
+                bytes to estimate.bandwidth
+            } finally {
+                key.fill(0)
+            }
 
-        val requiredAmount = amlFeeValue.toBigInteger().toTokenAmount()
-        if (balance.toTokenAmount() < requiredAmount) {
-            return@withContext AmlProcessResult.Error(
-                "Недостаточно средств на балансе.\nНеобходимо: $requiredAmount TRX",
-            )
-        }
+            if (!canSubmit() || network.state.value.issue != null || profiles.getUserId() != userId) {
+                return@withLock AmlPaymentOutcome.Unavailable
+            }
 
-        val privateKey = ByteUtils.parseHex(centralAddress.privateKey)
+            if (centralAddressLocalRepository.get()?.address != payer.address) return@withLock AmlPaymentOutcome.PayerChanged
 
-        try {
-            val paymentAmount = amlFeeValue.toBigInteger().toTokenAmount().toSunAmount()
-
-            val signedTxnBytes = tron.transactions.getSignedTrxTransaction(
-                fromAddress = centralAddress.address,
-                toAddress = trxFeeAddress,
-                privateKey = privateKey,
-                amount = paymentAmount,
-            )
-
-            val estimateBandwidth = tron.transactions.estimateBandwidthTrx(
-                fromAddress = centralAddress.address,
-                toAddress = trxFeeAddress,
-                privateKey = privateKey,
-                amount = paymentAmount,
-            )
-
-            val txnBytes = signedTxnBytes.signedTxn?.toBase64()
-                ?: return@withContext AmlProcessResult.Error("Не удалось подписать транзакцию")
-
-            processAmlPaymentUseCase(
+            // Сохраняем только отметку ожидания. После сбоя проверяем статус через API.
+            pending.insert(PendingAmlTransactionLocal(txId = txId))
+            val result = submitPayment(
                 ProcessAmlPaymentUseCase.Params(
                     userId = userId,
-                    txHash = txid,
+                    txHash = txId,
                     address = address,
-                    paymentAddress = trxFeeAddress,
-                    bandwidthRequired = estimateBandwidth.bandwidth,
-                    txnBytes = txnBytes,
+                    paymentAddress = quote.paymentAddress,
+                    bandwidthRequired = bandwidth,
+                    txnBytes = payment,
                     tokenName = tokenName,
+                    quotedServiceFeeSun = quote.serviceFeeSun,
                 ),
-            ).fold(
-                onSuccess = { payment ->
-                    if (payment.status == PaymentStatus.FAILED) {
-                        return@fold AmlProcessResult.Error("Оплата AML отклонена")
-                    }
+            )
 
-                    pendingAmlTransactionLocalRepository.insert(
-                        PendingAmlTransactionLocal(txId = txid),
-                    )
-                    AmlProcessResult.Success
+            result.fold(
+                onSuccess = { response ->
+                    if (response.status == PaymentStatus.FAILED) {
+                        pending.markAsError(txId)
+                        AmlPaymentOutcome.Rejected()
+                    } else {
+                        AmlPaymentOutcome.Accepted
+                    }
                 },
                 onFailure = { error ->
-                    when (error) {
-                        is CancellationException -> throw error
-                        is AmlError.PaymentPending, is AmlError.ReportAlreadyExists -> AmlProcessResult.Success
-                        is AmlError.QuoteChanged ->
-                            AmlProcessResult.Error("Подтвердите итоговую стоимость AML в карточке перевода.")
-                        is AmlError.BandwidthUnavailable ->
-                            AmlProcessResult.Error("Ресурс Bandwidth недоступен. Оплата не отправлена.")
-                        else -> AmlProcessResult.Error("Проверьте статус AML в карточке перевода")
+                    when {
+                        error is CancellationException -> throw error
+                        error.isDefinitiveRejection() -> {
+                            pending.markAsError(txId)
+                            AmlPaymentOutcome.Rejected(error)
+                        }
+                        else -> AmlPaymentOutcome.Pending
                     }
                 },
             )
-        } finally {
-            privateKey.fill(0) // Очищаем приватный ключ
         }
     }
 
-    /**
-     * Обрабатывает AML отчёт и возвращает Pair для обратной совместимости.
-     * @deprecated Используйте [processAmlReport] с [AmlProcessResult]
-     */
-    @Deprecated(
-        message = "Use processAmlReport with AmlProcessResult instead",
-        replaceWith = ReplaceWith("processAmlReport(address, txid)"),
-    )
-    suspend fun processAmlReportLegacy(
-        address: String,
-        txid: String,
-    ): Pair<Boolean, String> {
-        return when (val result = processAmlReport(address, txid)) {
-            is AmlProcessResult.Success -> true to "Успешное действие, ожидайте уведомление."
-            is AmlProcessResult.Error -> false to result.message
-        }
+    private fun Throwable.isDefinitiveRejection(): Boolean = when (this) {
+        AmlError.PaymentPending, AmlError.ReportAlreadyExists -> false
+        AmlError.QuoteChanged, AmlError.BandwidthUnavailable,
+        is AmlError.InvalidPaymentRequest, is AmlError.InvalidTransaction -> true
+        is NetworkError.HttpError -> code == 400 || code == 401 || code == 403
+        is ApiException -> httpCode == 400 || httpCode == 401 || httpCode == 403
+        else -> false
     }
 }

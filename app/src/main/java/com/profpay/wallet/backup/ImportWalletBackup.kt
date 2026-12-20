@@ -19,6 +19,7 @@ import com.profpay.domain.wallet.repository.WalletRepository
 import com.profpay.domain.wallet.repository.local.AddressLocalRepository
 import com.profpay.wallet.PrefKeys
 import com.profpay.wallet.initializer.AppInitializer
+import com.profpay.wallet.initializer.ProfileMergeAttempts
 import com.profpay.wallet.initializer.DeviceUnavailable
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -37,6 +38,7 @@ internal class ImportWalletBackup @Inject constructor(
     private val tron: TronAddressApi,
     private val remote: ProfileRestoreRepository,
     private val wallets: WalletRepository,
+    private val mergeAttempts: ProfileMergeAttempts,
 ) {
     private val imports = Mutex()
 
@@ -93,7 +95,7 @@ internal class ImportWalletBackup @Inject constructor(
         val signers = incoming.flatMap { wallet ->
             wallet.data.addresses.map { it.address to (wallet.entry to it.derivationIndex) }
         }.toMap()
-        val verified = remote.restore(request) { address, message ->
+        val verified = remote.restore(mergeAttempts.attach(request)) { address, message ->
             store.requireAccess()
             val key = when (address) {
                 anchor?.address -> privateKeys.resolveHex(checkNotNull(anchor))
@@ -109,6 +111,7 @@ internal class ImportWalletBackup @Inject constructor(
 
         check(verified.userId == owner && verified.appId == request.appId)
         store.commit(incoming, reserve, verified)
+        verified.mergeAttemptId?.let(mergeAttempts::complete)
     }
 
     private fun proofs(incoming: List<PreparedWallet>, anchor: WalletAddressLocal?): List<WalletForRestore> = buildList {

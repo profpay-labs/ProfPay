@@ -16,7 +16,6 @@ import okhttp3.CertificatePinner
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import retrofit2.Converter
-import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
 import java.util.concurrent.TimeUnit
 import javax.inject.Singleton
@@ -124,16 +123,6 @@ object NetworkModule {
         .writeTimeout(WRITE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
         .build()
-
-    /**
-     * Retrofit.Builder — базовый builder, который data модули используют для создания API
-     */
-    @Provides
-    @Singleton
-    fun provideRetrofitBuilder(
-        converterFactory: Converter.Factory,
-    ): Retrofit.Builder = Retrofit.Builder()
-        .addConverterFactory(converterFactory)
 
     /**
      * Base URL для API

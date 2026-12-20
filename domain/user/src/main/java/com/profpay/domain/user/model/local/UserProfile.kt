@@ -11,4 +11,5 @@ data class UserProfile(
     val deviceToken: String?,
     val isActive: Boolean,
     val replacedUserId: Long? = null,
+    val mergeAttemptId: String? = null,
 )

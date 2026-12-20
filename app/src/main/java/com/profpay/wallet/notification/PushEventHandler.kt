@@ -6,8 +6,9 @@ import com.profpay.core.database.AppDatabase
 import com.profpay.core.database.entities.wallet.ShownNotification
 import com.profpay.core.tron.impl.ConfirmedTransferVerifier
 import com.profpay.core.tron.impl.TransferClaim
-import com.profpay.data.aml.service.AmlPaymentProcessor
 import com.profpay.data.transfer.service.IncomingTransactionProcessor
+import com.profpay.domain.aml.usecase.AmlPaymentOutcome
+import com.profpay.domain.aml.usecase.PayAmlReport
 import com.profpay.domain.aml.repository.PendingAmlTransactionLocalRepository
 import com.profpay.domain.contract.model.local.SmartContractLocal
 import com.profpay.domain.contract.repository.SmartContractLocalRepository
@@ -34,7 +35,7 @@ class PushEventHandler @Inject constructor(
     private val addressLocalRepository: AddressLocalRepository,
     private val smartContractLocalRepository: SmartContractLocalRepository,
     private val incomingTransactionProcessor: IncomingTransactionProcessor,
-    private val amlPaymentProcessor: AmlPaymentProcessor,
+    private val amlPaymentProcessor: PayAmlReport,
 ) {
 
     suspend fun handle(context: Context, event: PushEvent) {
@@ -208,7 +209,9 @@ class PushEventHandler @Inject constructor(
         if (!autoCheckAml || result !is IncomingTransactionProcessor.ProcessResult.Received || !result.requiresAmlCheck) return
 
         val report = try {
-            amlPaymentProcessor.processAmlReport(result.toAddress, result.txid, event.token.symbol)
+            amlPaymentProcessor.pay(result.toAddress, result.txid, event.token.symbol) {
+                !EmergencyPrivacy.active(context) && sharedPrefs.getBoolean(PrefKeys.AUTO_CHECK_AML, true)
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
@@ -216,7 +219,7 @@ class PushEventHandler @Inject constructor(
             null
         }
 
-        if (report !is AmlPaymentProcessor.AmlProcessResult.Success) {
+        if (report != AmlPaymentOutcome.Accepted && report != AmlPaymentOutcome.Pending) {
             notifyOnce(
                 context,
                 WalletNotice(

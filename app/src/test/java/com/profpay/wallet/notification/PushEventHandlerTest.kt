@@ -6,7 +6,7 @@ import com.profpay.core.database.AppDatabase
 import com.profpay.core.database.dao.wallet.WalletProfileDao
 import com.profpay.core.database.dao.wallet.WalletSyncDao
 import com.profpay.core.tron.impl.ConfirmedTransferVerifier
-import com.profpay.data.aml.service.AmlPaymentProcessor
+import com.profpay.domain.aml.usecase.PayAmlReport
 import com.profpay.data.transfer.service.IncomingTransactionProcessor
 import com.profpay.domain.aml.repository.PendingAmlTransactionLocalRepository
 import com.profpay.domain.contract.repository.SmartContractLocalRepository
@@ -49,7 +49,7 @@ class PushEventHandlerTest {
         addressRepository,
         mockk<SmartContractLocalRepository>(),
         processor,
-        mockk<AmlPaymentProcessor>(),
+        mockk<PayAmlReport>(),
     )
 
     private val event = PushEvent.NewTransaction(

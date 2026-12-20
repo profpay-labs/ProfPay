@@ -28,6 +28,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient
@@ -54,6 +55,7 @@ class HistorySyncTest {
     private val queue = mockk<WalletSyncDao>()
     private val profiles = mockk<ProfileLocalRepository>()
     private val balances = mockk<TronAddressApi>()
+    private val rpcHistory = mockk<TransactionSyncService>(relaxUnitFun = true)
     private val trx = BalanceRefresh("owner", "first", "TRX", 1)
     private val usdt = BalanceRefresh("owner", "second", "USDT", 2)
     private val page = HistoryPage("owner", emptyList(), false)
@@ -96,7 +98,7 @@ class HistorySyncTest {
 
         sync = HistorySync(
             factory, client, "https://example.invalid/", auth, store, addresses, tron,
-            recovery, activation, network, wallets, profiles,
+            recovery, activation, network, wallets, profiles, rpcHistory,
         )
     }
 
@@ -196,6 +198,27 @@ class HistorySyncTest {
         runCurrent()
 
         verify(exactly = 2) { network.tronUnavailable(false) }
+    }
+
+    @Test
+    fun rpcFallbackRunsOnceDuringAnOutageAndDoesNotAdvanceTheApiCursor() = runTest {
+        coEvery { api.page(any()) } throws IOException()
+        backgroundScope.launch { sync.observe(1) }
+        runCurrent()
+
+        advanceTimeBy(120_000L)
+        runCurrent()
+
+        coVerify(exactly = 1) { rpcHistory.startSync(1) }
+        coVerify(exactly = 0) { store.save(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { activation.resume() }
+
+        coEvery { api.page(any()) } returns page
+        advanceTimeBy(60_000L)
+        runCurrent()
+
+        coVerify(exactly = 1) { store.save("owner", 0L, page) }
+        coVerify(exactly = 1) { rpcHistory.startSync(1) }
     }
 
     @Test

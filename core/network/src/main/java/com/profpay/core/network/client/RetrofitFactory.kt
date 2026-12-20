@@ -4,6 +4,7 @@ import com.profpay.core.network.qualifier.AuthenticatedClient
 import com.profpay.core.network.qualifier.BaseUrl
 import com.profpay.core.network.qualifier.PublicClient
 import okhttp3.OkHttpClient
+import retrofit2.Converter
 import retrofit2.Retrofit
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -14,10 +15,10 @@ import javax.inject.Singleton
  */
 @Singleton
 class RetrofitFactory @Inject constructor(
-    private val retrofitBuilder: Retrofit.Builder,
-    @AuthenticatedClient private val authenticatedClient: OkHttpClient,
-    @PublicClient private val publicClient: OkHttpClient,
-    @BaseUrl private val baseUrl: String,
+    private val converterFactory: Converter.Factory,
+    @param:AuthenticatedClient private val authenticatedClient: OkHttpClient,
+    @param:PublicClient private val publicClient: OkHttpClient,
+    @param:BaseUrl private val baseUrl: String,
 ) {
 
     /**
@@ -25,12 +26,6 @@ class RetrofitFactory @Inject constructor(
      */
     fun <T> createAuthenticatedApi(apiClass: Class<T>): T =
         createApi(apiClass, authenticatedClient, baseUrl)
-
-    /**
-     * Создаёт API с авторизацией и кастомным base URL
-     */
-    fun <T> createAuthenticatedApi(apiClass: Class<T>, customBaseUrl: String): T =
-        createApi(apiClass, authenticatedClient, customBaseUrl)
 
     /**
      * Создаёт публичный API (без авторизации)
@@ -48,9 +43,14 @@ class RetrofitFactory @Inject constructor(
         apiClass: Class<T>,
         client: OkHttpClient,
         url: String,
-    ): T = retrofitBuilder
-        .baseUrl(url)
-        .client(client)
-        .build()
-        .create(apiClass)
+    ): T {
+        val builder = Retrofit.Builder()
+        val retrofit = builder
+            .baseUrl(url)
+            .client(client)
+            .addConverterFactory(converterFactory)
+            .build()
+
+        return retrofit.create(apiClass)
+    }
 }

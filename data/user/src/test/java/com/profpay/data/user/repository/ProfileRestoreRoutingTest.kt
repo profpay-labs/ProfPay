@@ -102,6 +102,41 @@ class ProfileRestoreRoutingTest {
     }
 
     @Test
+    fun resumedBackupMergeRequiresAnAcknowledgementOfTheSameAttemptAndOwner() = runTest {
+        val app = UUID.randomUUID().toString()
+        val attempt = UUID.randomUUID().toString()
+        val backupId = UUID.randomUUID().toString()
+        val pending = profile.copy(
+            appId = app,
+            expectedUserId = 7L,
+            backup = BackupProof(backupId) { "test-proof" },
+            mergeAttemptId = attempt,
+        )
+        val accepted = ProfileRestoreResponse(7, app, backupId = backupId, mergeAttemptId = attempt)
+        val requests = mutableListOf<ProfileRestoreRequest>()
+        coEvery { api.restoreBackup(capture(requests)) } returnsMany listOf(
+            Response.success(accepted.copy(mergeAttemptId = UUID.randomUUID().toString())),
+            Response.success(accepted.copy(appId = UUID.randomUUID().toString())),
+            Response.success(accepted.copy(userId = 8L)),
+            Response.success(accepted),
+        )
+
+        repeat(3) {
+            val result = runCatching { repository.restore(pending) { _, _ -> "test-proof" } }
+            assertTrue(result.exceptionOrNull() is IllegalStateException)
+        }
+
+        val restored = repository.restore(pending) { _, _ -> "test-proof" }
+        val payload = Json.parseToJsonElement(requests.last().payload).jsonObject
+
+        assertEquals(attempt, payload.getValue("mergeAttemptId").jsonPrimitive.content)
+        assertEquals(attempt, restored.mergeAttemptId)
+        assertEquals(app, restored.appId)
+        assertEquals(7L, restored.userId)
+        coVerify(exactly = 0) { api.enroll(any()) }
+    }
+
+    @Test
     fun bothLocalRoutesStaySeparateFromPushEnrollment() = runTest {
         val result = Response.success(ProfileRestoreResponse(7, installation))
         coEvery { api.enrollLocal(any()) } returns result

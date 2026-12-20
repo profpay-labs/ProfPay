@@ -35,8 +35,6 @@ dependencies {
     implementation(project(":core:security"))
     implementation(project(":core:tron"))
     implementation(project(":core:crypto"))
-    implementation(project(":core:network"))
-    implementation(project(":core:security"))
 
     implementation(project(":domain:user"))
     implementation(project(":domain:wallet"))

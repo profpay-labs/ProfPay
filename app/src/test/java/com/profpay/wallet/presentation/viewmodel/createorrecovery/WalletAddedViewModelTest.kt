@@ -19,6 +19,7 @@ import com.profpay.wallet.initializer.DeviceUnavailable
 import com.profpay.wallet.security.ProfileRecoveryFile
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.coVerifyOrder
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
@@ -57,6 +58,7 @@ class WalletAddedViewModelTest {
         model = WalletAddedViewModel(registration, storage, active, file, lock)
 
         every { wallet.entropy } returns byteArrayOf()
+        every { profile.mergeAttemptId } returns null
         every { wallet.addresses } returns listOf(GeneratedWalletData.GeneratedAddress("address", "public", 0, 0))
 
         coEvery { registration.enroll(any(), false, null) } returns profile
@@ -227,6 +229,31 @@ class WalletAddedViewModelTest {
         model.confirmMerge(recovery, offer).join()
 
         assertEquals(WalletCreationState.Saved(needsSelection = false, offerRecoveryFile = false), model.creation.value)
+    }
+
+    @Test
+    fun seedImportKeepsTheMergeAttemptUntilRoomCommits() = runTest {
+        val recovery = pendingImport()
+        val offer = requestMerge(recovery)
+        val attempt = UUID.randomUUID().toString()
+        every { active.hasActiveWallet() } returns true
+        every { profile.mergeAttemptId } returns attempt
+        every { registration.completeMerge(attempt) } returns Unit
+        coEvery { registration.merge(any(), offer.offer.token, null) } returns profile
+        coEvery { storage.insertNewCryptoAddresses(any(), profile) } throws IOException() andThen 42L
+
+        model.confirmMerge(recovery, offer).join()
+        assertInstanceOf(WalletCreationState.Failed::class.java, model.creation.value)
+        coVerify(exactly = 0) { registration.completeMerge(attempt) }
+
+        model.onWalletRecoveryClicked(recovery).join()
+
+        assertInstanceOf(WalletCreationState.Saved::class.java, model.creation.value)
+        coVerify(exactly = 1) { registration.merge(any(), offer.offer.token, null) }
+        coVerifyOrder {
+            storage.insertNewCryptoAddresses(any(), profile)
+            registration.completeMerge(attempt)
+        }
     }
 
     @Test

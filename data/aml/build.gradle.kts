@@ -40,7 +40,6 @@ dependencies {
     implementation(project(":domain:aml"))
     implementation(project(":domain:wallet"))
     implementation(project(":domain:user"))
-    implementation(project(":domain:config"))
 
     // Hilt
     implementation(libs.hilt.android)

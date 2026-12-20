@@ -1,12 +1,10 @@
 package com.profpay.wallet.presentation.viewmodel.wallet
+
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.profpay.core.common.converter.toSunAmount
-import com.profpay.core.common.converter.toTokenAmount
 import com.profpay.core.common.di.IoDispatcher
 import com.profpay.data.transfer.service.HistorySync
-import com.profpay.data.transfer.service.TransactionSyncService
 import com.profpay.data.transfer.service.WalletHistoryStatus
 import com.profpay.domain.market.model.BinanceSymbol
 import com.profpay.domain.market.model.CoinSymbol
@@ -23,23 +21,22 @@ import com.profpay.wallet.presentation.viewmodel.dto.TokenName
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.math.BigDecimal
-import java.math.BigInteger
-import java.math.RoundingMode
 import java.time.Instant
 import java.time.ZoneId
 import javax.inject.Inject
 
+@OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class WalletInfoViewModel @Inject constructor(
     private val walletProfileLocalRepository: WalletProfileLocalRepository,
@@ -49,13 +46,9 @@ class WalletInfoViewModel @Inject constructor(
     private val tradingInsightsLocalRepository: TradingInsightsLocalRepository,
     private val history: HistorySync,
     market: MarketSync,
-    private val transactionSync: TransactionSyncService,
     private val activeWalletManager: ActiveWalletManager,
-    @param:IoDispatcher private val ioDispatcher: CoroutineDispatcher
+    @param:IoDispatcher private val ioDispatcher: CoroutineDispatcher,
 ) : ViewModel() {
-    val marketRevision = market.revision
-
-    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     val syncStatus = activeWalletManager.activeWalletIdFlow
         .flatMapLatest { history.status(it) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), WalletHistoryStatus())
@@ -66,42 +59,22 @@ class WalletInfoViewModel @Inject constructor(
 
     fun refreshBalances(): Boolean = history.requestBalanceRefresh(activeWalletManager.activeWalletId)
 
-    private val _walletName = MutableStateFlow<String?>(null)
-    val walletName: StateFlow<String?> = _walletName.asStateFlow()
+    internal val portfolio = activeWalletManager.activeWalletIdFlow
+        .flatMapLatest { walletId ->
+            val name = walletProfileLocalRepository
+                .observeAll()
+                .map { wallets -> wallets.firstOrNull { it.id == walletId }?.name.orEmpty() }
+                .distinctUntilChanged()
+            val tokens = addressLocalRepository.observeAllSotsWithTokens(walletId).map(::sumTokens)
 
-    private val _tokensWithTotalBalance = MutableStateFlow<List<TokenLocal>>(emptyList())
-    val tokensWithTotalBalance: StateFlow<List<TokenLocal>> = _tokensWithTotalBalance.asStateFlow()
+            val snapshot = combine(name, tokens, market.revision) { walletName, assets, _ ->
+                loadPortfolio(walletName, assets)
+            }
 
-    private val _totalBalance = MutableStateFlow<BigInteger>(BigInteger.ZERO)
-    val totalBalance: StateFlow<BigInteger> = _totalBalance.asStateFlow()
+            snapshot.onStart { emit(WalletPortfolio()) }
+        }.flowOn(ioDispatcher)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000, replayExpirationMillis = 0), WalletPortfolio())
 
-    private val _totalPercentage24h = MutableStateFlow(0.0)
-    val totalPercentage24h: StateFlow<Double> = _totalPercentage24h.asStateFlow()
-
-    private val _trxUsdtRate = MutableStateFlow(BigDecimal.ZERO)
-    val trxUsdtRate: StateFlow<BigDecimal> = _trxUsdtRate.asStateFlow()
-
-    private val _changes24h = MutableStateFlow<Map<String, Double>>(emptyMap())
-    val changes24h = _changes24h.asStateFlow()
-
-    fun syncTransactions() = viewModelScope.launch(ioDispatcher) {
-        val walletId = activeWalletManager.activeWalletId
-        transactionSync.startSync(walletId)
-    }
-
-    fun getWalletNameById() =
-        viewModelScope.launch(ioDispatcher) {
-            val walletId = activeWalletManager.activeWalletId
-            val name = walletProfileLocalRepository.getNameById(walletId)
-            _walletName.emit(name)
-        }
-
-    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-    val addresses = activeWalletManager.activeWalletIdFlow
-        .flatMapLatest(addressLocalRepository::observeAllSotsWithTokens)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
-
-    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     val transactionsByDate = activeWalletManager.activeWalletIdFlow
         .flatMapLatest(transactionLocalRepository::observeAllByWalletId)
         .map { transactions ->
@@ -114,137 +87,51 @@ class WalletInfoViewModel @Inject constructor(
         .flowOn(ioDispatcher)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    fun loadTokensWithTotalBalance(listAddressWithTokens: List<AddressWithTokensLocal>) =
-        viewModelScope.launch(ioDispatcher) {
-            if (listAddressWithTokens.isEmpty()) {
-                _tokensWithTotalBalance.value = emptyList()
-                return@launch
-            }
+    private fun sumTokens(addresses: List<AddressWithTokensLocal>): List<TokenLocal> {
+        if (addresses.isEmpty()) return emptyList()
 
-            val tokensWithBalance =
-                TokenName.entries.map { token ->
-                    val generalAddress =
-                        listAddressWithTokens
-                            .firstOrNull { address ->
-                                address.address.isGeneralAddress &&
-                                    address.tokens.any { it.tokenName == token.tokenName }
-                            } ?: listAddressWithTokens.first()
+        val tokens = addresses.flatMap { it.tokens }.groupBy { it.tokenName }
+        val root = addresses.firstOrNull { it.address.isGeneralAddress }
 
-                    val totalBalance =
-                        listAddressWithTokens
-                            .flatMap { it.tokens }
-                            .filter { it.tokenName == token.tokenName }
-                            .sumOf { it.availableBalance }
+        return TokenName.entries.map { token ->
+            val displayAddress = root?.takeIf { address -> address.tokens.any { it.tokenName == token.tokenName } }
+                ?: addresses.first()
+            val available = tokens[token.tokenName].orEmpty().sumOf { it.availableBalance }
 
-                    TokenLocal(
-                        addressId = generalAddress.address.id,
-                        tokenName = token.tokenName,
-                        balance = totalBalance,
-                    )
-                }
+            TokenLocal(addressId = displayAddress.address.id, tokenName = token.tokenName, balance = available)
+        }
+    }
 
-            _tokensWithTotalBalance.emit(tokensWithBalance)
+    private suspend fun loadPortfolio(walletName: String, tokens: List<TokenLocal>): WalletPortfolio {
+        if (tokens.isEmpty()) return WalletPortfolio(walletName = walletName)
+
+        val rate = readQuote {
+            val current = exchangeRatesLocalRepository.getRate(BinanceSymbol.TRX_USDT.symbol)
+            current.takeIf { it.isFinite() && it > 0 }?.toBigDecimal()
+        } ?: BigDecimal.ZERO
+
+        val changes = buildMap {
+            readChange(CoinSymbol.USDT_TRC20)?.let { put("USDT", it) }
+            readChange(CoinSymbol.TRON)?.let { put("TRX", it) }
         }
 
-    suspend fun calculateTotalBalance(listTokensWithTotalBalance: List<TokenLocal>) =
-        withContext(ioDispatcher) {
-            if (listTokensWithTotalBalance.isEmpty()) {
-                _totalBalance.value = BigInteger.ZERO
-                return@withContext
-            }
+        return valuePortfolio(walletName, tokens, rate, changes)
+    }
 
-            try {
-                val trxToUsdtRate =
-                    exchangeRatesLocalRepository.getRate(BinanceSymbol.TRX_USDT.symbol)
-
-                _trxUsdtRate.value = trxToUsdtRate.toBigDecimal()
-                val total =
-                    listTokensWithTotalBalance.sumOf { token ->
-                        if (token.tokenName == "TRX") {
-                            val balanceInSun = token.balance.toTokenAmount()
-                            val totalValue = balanceInSun.multiply(trxToUsdtRate.toBigDecimal())
-                            totalValue.toSunAmount()
-                        } else {
-                            token.balance
-                        }
-                    }
-
-                _totalBalance.value = total
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (e: Exception) {
-                _trxUsdtRate.value = BigDecimal.ZERO
-                Log.e("WalletViewModel", "Failed to calculate total balance", e)
-            }
+    private suspend fun readChange(symbol: CoinSymbol): Double? = readQuote {
+        if (tradingInsightsLocalRepository.exists(symbol.id)) {
+            tradingInsightsLocalRepository.getPriceChange24h(symbol.id).takeIf(Double::isFinite)
+        } else {
+            null
         }
+    }
 
-    suspend fun calculateTotalPercentage24h(listTokensWithTotalBalance: List<TokenLocal>) =
-        withContext(ioDispatcher) {
-            if (listTokensWithTotalBalance.isEmpty()) {
-                _totalPercentage24h.value = 0.0
-                return@withContext
-            }
-
-            try {
-                val trxToUsdtRate =
-                    exchangeRatesLocalRepository
-                        .getRate(BinanceSymbol.TRX_USDT.symbol)
-                        .toBigDecimal()
-
-                suspend fun change(symbol: CoinSymbol): Double? {
-                    if (!tradingInsightsLocalRepository.exists(symbol.id)) return null
-                    return tradingInsightsLocalRepository.getPriceChange24h(symbol.id)
-                }
-
-                val usdt = change(CoinSymbol.USDT_TRC20)
-                val trx = change(CoinSymbol.TRON)
-                _changes24h.value = buildMap {
-                    if (usdt != null) put("USDT", usdt)
-                    if (trx != null) put("TRX", trx)
-                }
-
-                val priceChangeUsdt = usdt ?: 0.0
-                val priceChangeTrx = trx ?: 0.0
-
-                val totalValue =
-                    listTokensWithTotalBalance.sumOf { token ->
-                        when (token.tokenName) {
-                            "TRX" -> token.balance.toTokenAmount().multiply(trxToUsdtRate)
-                            "USDT" -> token.balance.toBigDecimal()
-                            else -> BigDecimal.ZERO
-                        }
-                    }
-
-                val weightedSum =
-                    listTokensWithTotalBalance.sumOf { token ->
-                        when (token.tokenName) {
-                            "TRX" ->
-                                token.balance
-                                    .toTokenAmount()
-                                    .multiply(trxToUsdtRate)
-                                    .multiply(priceChangeTrx.toBigDecimal())
-                            "USDT" ->
-                                token.balance
-                                    .toBigDecimal()
-                                    .multiply(priceChangeUsdt.toBigDecimal())
-                            else -> BigDecimal.ZERO
-                        }
-                    }
-
-                val result =
-                    if (totalValue.compareTo(BigDecimal.ZERO) == 0) {
-                        BigDecimal.ZERO
-                    } else {
-                        weightedSum.divide(totalValue, 8, RoundingMode.HALF_UP)
-                    }
-
-                _totalPercentage24h.value = result.toDouble().coerceIn(-100.0, 100.0)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (e: Exception) {
-                _changes24h.value = emptyMap()
-                Log.e("WalletViewModel", "Failed to calculate 24h percentage", e)
-                _totalPercentage24h.value = 0.0
-            }
-        }
+    private suspend fun <T> readQuote(read: suspend () -> T?): T? = try {
+        read()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        Log.w("WalletViewModel", "Котировка недоступна (${error.javaClass.simpleName})")
+        null
+    }
 }

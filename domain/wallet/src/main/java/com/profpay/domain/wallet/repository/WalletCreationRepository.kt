@@ -10,6 +10,8 @@ interface WalletEnrollment {
     suspend fun recover(data: WalletAddressesData, owner: Long?, recoveryCode: String): UserProfile
 
     suspend fun merge(data: WalletAddressesData, mergeToken: String, recoveryCode: String?): UserProfile
+
+    fun completeMerge(attemptId: String)
 }
 
 /**

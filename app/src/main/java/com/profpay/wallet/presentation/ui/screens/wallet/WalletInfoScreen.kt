@@ -5,7 +5,6 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -39,35 +38,9 @@ fun WalletInfoScreen(
     goToTXDetailsScreen: () -> Unit,
 ) {
     val syncStatus by viewModel.syncStatus.collectAsStateWithLifecycle()
-    val walletName by viewModel.walletName.collectAsStateWithLifecycle()
-
-    val tokensWithTotalBalance by viewModel.tokensWithTotalBalance.collectAsStateWithLifecycle()
-    val totalBalance by viewModel.totalBalance.collectAsStateWithLifecycle()
-    val totalPercentage24h by viewModel.totalPercentage24h.collectAsStateWithLifecycle()
-
+    val portfolio by viewModel.portfolio.collectAsStateWithLifecycle()
     val transactionsByDate by viewModel.transactionsByDate.collectAsStateWithLifecycle()
-    val addresses by viewModel.addresses.collectAsStateWithLifecycle()
-
-    val rate by viewModel.trxUsdtRate.collectAsStateWithLifecycle()
-    val changes by viewModel.changes24h.collectAsStateWithLifecycle()
-
     val connection = LocalConnection.current
-    val quotes by viewModel.marketRevision.collectAsStateWithLifecycle()
-
-    // Восстановление сети запускает HistorySync. Старый импорт может активировать адреса за TRX.
-    LaunchedEffect(viewModel, connection.issue) {
-        if (connection.issue == null) viewModel.syncTransactions()
-    }
-
-    LaunchedEffect(addresses) {
-        viewModel.getWalletNameById()
-        viewModel.loadTokensWithTotalBalance(addresses)
-    }
-
-    LaunchedEffect(tokensWithTotalBalance, quotes) {
-        viewModel.calculateTotalBalance(tokensWithTotalBalance)
-        viewModel.calculateTotalPercentage24h(tokensWithTotalBalance)
-    }
 
     val preferences = sharedPref()
     val scope = rememberCoroutineScope()
@@ -83,8 +56,8 @@ fun WalletInfoScreen(
 
     if (showSendAssets) {
         SendAssetSheet(
-            tokens = tokensWithTotalBalance,
-            rate = rate,
+            tokens = portfolio.tokens,
+            rate = portfolio.rate,
             hidden = hidden,
             onDismiss = { showSendAssets = false },
             onSelect = { address, token -> connection.whenOnline { goToSendWalletInfo(address, token) } },
@@ -94,10 +67,10 @@ fun WalletInfoScreen(
     HorizontalPagerWalletInfoFeature(
         modifier = if (showSendAssets) Modifier.blur(1.7.dp) else Modifier,
         pagerState = pagerState,
-        walletName = walletName.orEmpty(),
-        tokens = tokensWithTotalBalance,
-        changes = changes,
-        rate = rate,
+        walletName = portfolio.walletName,
+        tokens = portfolio.tokens,
+        changes = portfolio.changes,
+        rate = portfolio.rate,
         transactions = transactionsByDate,
         hidden = hidden,
         refreshing = syncStatus.refreshing && connection.issue == null,
@@ -122,17 +95,9 @@ fun WalletInfoScreen(
     ) {
         WalletInfoCardInfoFeature(
             syncStatus = syncStatus,
-            totalBalance = totalBalance,
-            hasValuation = rate.signum() > 0 ||
-                tokensWithTotalBalance.none {
-                    it.tokenName == "TRX" && it.balance.signum() > 0
-                },
-            pricePercentage24h = totalPercentage24h.takeIf {
-                tokensWithTotalBalance.isNotEmpty() &&
-                    tokensWithTotalBalance.all { token ->
-                        token.balance.signum() == 0 || token.tokenName in changes
-                    }
-            },
+            totalBalance = portfolio.totalBalance,
+            hasValuation = portfolio.hasValuation,
+            pricePercentage24h = portfolio.change24h,
             setIsOpenSheetChoiceTokenToSend = { showSendAssets = true },
             goToWalletSystemTRX = goToWalletSystemTRX,
             hidden = hidden,

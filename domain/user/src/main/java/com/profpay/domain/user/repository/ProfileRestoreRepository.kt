@@ -21,6 +21,7 @@ data class LocalProfileForRestore(
     val recoveryCode: String? = null,
     val mergeToken: String? = null,
     val backup: BackupProof? = null,
+    val mergeAttemptId: String? = null,
 )
 
 class BackupProof(val id: String, val sign: (ByteArray) -> String)

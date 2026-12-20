@@ -4,27 +4,22 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.profpay.core.common.converter.toTokenAmount
 import com.profpay.core.common.di.IoDispatcher
-import com.profpay.core.crypto.util.ByteUtils
-import com.profpay.core.crypto.util.toBase64
 import com.profpay.core.network.exception.NetworkError
 import com.profpay.core.network.monitor.NetworkMonitor
-import com.profpay.core.tron.Tron
 import com.profpay.core.tron.network.TronUnavailableException
 import com.profpay.domain.aml.exception.AmlError
 import com.profpay.domain.aml.model.AmlPaymentQuote
 import com.profpay.domain.aml.model.AmlStatus
-import com.profpay.domain.aml.model.PaymentStatus
-import com.profpay.domain.aml.model.local.PendingAmlTransactionLocal
 import com.profpay.domain.aml.repository.PendingAmlTransactionLocalRepository
+import com.profpay.domain.aml.usecase.AmlPaymentOutcome
 import com.profpay.domain.aml.usecase.DownloadAmlPdfUseCase
 import com.profpay.domain.aml.usecase.GetAmlReportUseCase
-import com.profpay.domain.aml.usecase.ProcessAmlPaymentUseCase
+import com.profpay.domain.aml.usecase.PayAmlReport
 import com.profpay.domain.aml.repository.AmlRepository
 import com.profpay.domain.market.model.BinanceSymbol
 import com.profpay.domain.market.repository.ExchangeRatesLocalRepository
 import com.profpay.domain.user.repository.local.ProfileLocalRepository
 import com.profpay.domain.wallet.model.Transaction
-import com.profpay.domain.wallet.repository.local.CentralAddressLocalRepository
 import com.profpay.domain.wallet.repository.local.TransactionLocalRepository
 import com.profpay.domain.wallet.repository.local.WalletProfileLocalRepository
 import com.profpay.wallet.presentation.viewmodel.wallet.aml.AmlFeeState
@@ -46,15 +41,13 @@ import javax.inject.Inject
 @HiltViewModel
 class TXDetailsViewModel @Inject constructor(
     private val getAmlReportUseCase: GetAmlReportUseCase,
-    private val processAmlPaymentUseCase: ProcessAmlPaymentUseCase,
+    private val payment: PayAmlReport,
     private val amlRepository: AmlRepository,
     private val downloadAmlPdfUseCase: DownloadAmlPdfUseCase,
     private val walletProfileLocalRepository: WalletProfileLocalRepository,
     private val profileLocalRepository: ProfileLocalRepository,
     private val transactionLocalRepository: TransactionLocalRepository,
     private val exchangeRatesLocalRepository: ExchangeRatesLocalRepository,
-    private val tron: Tron,
-    private val centralAddressLocalRepository: CentralAddressLocalRepository,
     private val pendingAmlTransactionLocalRepository: PendingAmlTransactionLocalRepository,
     @param:IoDispatcher private val ioDispatcher: CoroutineDispatcher,
     private val network: NetworkMonitor,
@@ -95,8 +88,7 @@ class TXDetailsViewModel @Inject constructor(
             _amlFee.value = AmlFeeState.Loading
 
             val quote = try {
-                val centralAddress = centralAddressLocalRepository.get()
-                centralAddress?.let { amlRepository.quoteAmlPayment(it.address).getOrThrow() }
+                payment.quote()
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
@@ -187,107 +179,32 @@ class TXDetailsViewModel @Inject constructor(
     }
 
     private suspend fun submitAmlPayment(tx: Transaction, quote: AmlPaymentQuote) {
-        // Автопроверка могла начаться, пока пользователь читал подтверждение.
-        if (pendingAmlTransactionLocalRepository.exists(tx.txId)) {
-            _amlState.value = AmlUiState.Pending()
-            _amlPaymentEvent.value = AmlPaymentUiEvent.Idle
-            return
-        }
+        val outcome = payment.pay(tx.receiverAddress, tx.txId, tx.tokenName, confirmedQuote = quote)
 
-        val centralAddress = centralAddressLocalRepository.get()
-        if (centralAddress == null) {
-            _amlPaymentEvent.value = AmlPaymentUiEvent.Error("Оплата AML", "Не найден центральный адрес кошелька")
-            return
-        }
-
-        if (centralAddress.address != quote.payerAddress) {
-            loadAmlFee()
-            _amlPaymentEvent.value = AmlPaymentUiEvent.Error("Оплата AML", "Кошелёк изменился. Проверьте стоимость заново.")
-            return
-        }
-
-        val amount = quote.totalSun.toBigInteger()
-        val balance = tron.addressUtilities.getTrxBalance(centralAddress.address)
-        if (balance < amount) {
-            _amlPaymentEvent.value = AmlPaymentUiEvent.Error(
+        _amlPaymentEvent.value = when (outcome) {
+            AmlPaymentOutcome.Accepted -> {
+                _amlState.value = AmlUiState.Pending()
+                AmlPaymentUiEvent.Success("Статус обновится в карточке перевода.")
+            }
+            AmlPaymentOutcome.Pending -> {
+                _amlState.value = AmlUiState.Pending()
+                AmlPaymentUiEvent.Idle
+            }
+            AmlPaymentOutcome.Unavailable ->
+                AmlPaymentUiEvent.Error("Оплата AML", "Проверьте соединение и доступность Системного TRX.")
+            AmlPaymentOutcome.PayerChanged -> {
+                loadAmlFee()
+                AmlPaymentUiEvent.Error("Оплата AML", "Кошелёк изменился. Проверьте стоимость заново.")
+            }
+            is AmlPaymentOutcome.InsufficientBalance -> AmlPaymentUiEvent.Error(
                 title = "Недостаточно средств",
-                message = "Необходимо ${amount.toTokenAmount().toPlainString()} TRX",
+                message = "Необходимо ${outcome.requiredSun.toTokenAmount().toPlainString()} TRX",
             )
-            return
-        }
+            is AmlPaymentOutcome.Rejected -> {
+                if (outcome.error == AmlError.QuoteChanged) loadAmlFee()
 
-        val userId = profileLocalRepository.getUserId()
-        val trxFeeAddress = quote.paymentAddress
-        val privateKey = ByteUtils.parseHex(centralAddress.privateKey)
-
-        try {
-            val signedTxnBytes = tron.transactions.getSignedTrxTransaction(
-                fromAddress = centralAddress.address,
-                toAddress = trxFeeAddress,
-                privateKey = privateKey,
-                amount = amount,
-            )
-            val estimateBandwidth = tron.transactions.estimateBandwidthTrx(
-                fromAddress = centralAddress.address,
-                toAddress = trxFeeAddress,
-                privateKey = privateKey,
-                amount = amount,
-            )
-
-            val txnBytes = signedTxnBytes.signedTxn?.toBase64()
-            if (txnBytes == null) {
-                _amlPaymentEvent.value = AmlPaymentUiEvent.Error(
-                    title = "Ошибка",
-                    message = "Не удалось подписать транзакцию",
-                )
-                return
+                AmlPaymentUiEvent.Error("Оплата AML", outcome.error?.let(::mapAmlErrorToMessage) ?: "Платёж отклонён")
             }
-
-            if (network.state.value.issue != null) {
-                _amlPaymentEvent.value = AmlPaymentUiEvent.Error("Оплата AML", "Нет связи. Платёж не отправлен.")
-                return
-            }
-
-            processAmlPaymentUseCase(
-                ProcessAmlPaymentUseCase.Params(
-                    userId = userId,
-                    txHash = tx.txId,
-                    address = tx.receiverAddress,
-                    paymentAddress = trxFeeAddress,
-                    bandwidthRequired = estimateBandwidth.bandwidth,
-                    txnBytes = txnBytes,
-                    tokenName = tx.tokenName,
-                    quotedServiceFeeSun = quote.serviceFeeSun,
-                ),
-            ).fold(
-                onSuccess = { result ->
-                    if (result.status == PaymentStatus.FAILED) {
-                        _amlPaymentEvent.value = AmlPaymentUiEvent.Error("Оплата AML", "Платёж отклонён")
-                        return@fold
-                    }
-
-                    pendingAmlTransactionLocalRepository.insert(PendingAmlTransactionLocal(txId = tx.txId))
-                    _amlState.value = AmlUiState.Pending()
-                    _amlPaymentEvent.value = AmlPaymentUiEvent.Success("Статус обновится в карточке перевода.")
-                },
-                onFailure = { error ->
-                    if (error is CancellationException) throw error
-                    if (error == AmlError.QuoteChanged) loadAmlFee()
-
-                    if (error is AmlError.PaymentPending || error is AmlError.ReportAlreadyExists ||
-                        error is NetworkError.TimeoutError || error is NetworkError.ConnectionError ||
-                        error is NetworkError.ParseError || error is AmlError.ResourcePurchaseFailed
-                    ) {
-                        pendingAmlTransactionLocalRepository.insert(PendingAmlTransactionLocal(txId = tx.txId))
-                        _amlState.value = AmlUiState.Pending()
-                        _amlPaymentEvent.value = AmlPaymentUiEvent.Idle
-                    } else {
-                        _amlPaymentEvent.value = AmlPaymentUiEvent.Error("Оплата AML", mapAmlErrorToMessage(error))
-                    }
-                },
-            )
-        } finally {
-            privateKey.fill(0)
         }
     }
 

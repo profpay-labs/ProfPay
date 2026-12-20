@@ -25,6 +25,7 @@ data class ProfileRestoreResponse(
     val merge: MergeOfferDto? = null,
     val replacedUserId: Long? = null,
     val backupId: String? = null,
+    val mergeAttemptId: String? = null,
 )
 
 @Serializable
@@ -51,6 +52,7 @@ internal data class ProfileRestorePayload(
     val recoveryCode: String?,
     val mergeToken: String? = null,
     val backupId: String? = null,
+    val mergeAttemptId: String? = null,
 )
 
 @Serializable

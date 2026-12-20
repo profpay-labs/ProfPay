@@ -133,9 +133,10 @@ internal class WalletBackupViewModel @Inject constructor(
     }
 
     fun refresh() = execute {
-        val settings = withContext(Dispatchers.IO) { backups.enabled to backups.paused }
+        val (history, settings) = withContext(Dispatchers.IO) {
+            backups.history() to (backups.enabled to backups.paused)
+        }
         mutable.update { it.copy(autoEnabled = settings.first, paused = settings.second) }
-        val history = withContext(Dispatchers.IO) { backups.history() }
         mutable.update { it.copy(history = history) }
     }
 
@@ -315,8 +316,10 @@ internal class WalletBackupViewModel @Inject constructor(
 
         targets.add(uri)
         try {
-            val result = withContext(Dispatchers.IO) { backups.save(file, targets.toList(), current.drive) }
-            mutable.update { it.copy(history = result, autoEnabled = it.automatic || it.autoEnabled) }
+            val (history, enabled) = withContext(Dispatchers.IO) {
+                backups.save(file, targets.toList(), current.drive) to backups.enabled
+            }
+            mutable.update { it.copy(history = history, autoEnabled = enabled) }
             navigate(BackupPage.Saved)
         } finally {
             targets.clear()

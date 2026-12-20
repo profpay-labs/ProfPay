@@ -1,13 +1,16 @@
 package com.profpay.core.network.interceptor
 
 import com.profpay.core.network.auth.WalletAuthProvider
-import java.security.MessageDigest
-import javax.inject.Inject
-import javax.inject.Singleton
+import com.profpay.core.network.qualifier.BaseUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Interceptor
 import okhttp3.Request
 import okhttp3.Response
 import okio.Buffer
+import java.io.IOException
+import java.security.MessageDigest
+import javax.inject.Inject
+import javax.inject.Singleton
 
 /**
  * Interceptor для подписи запросов приватным ключом кошелька.
@@ -21,10 +24,17 @@ import okio.Buffer
 @Singleton
 class WalletSignatureInterceptor @Inject constructor(
     private val walletAuthProvider: WalletAuthProvider,
+    @BaseUrl baseUrl: String,
 ) : Interceptor {
+    private val origin = baseUrl.toHttpUrl()
 
     override fun intercept(chain: Interceptor.Chain): Response {
         val originalRequest = chain.request()
+        val url = originalRequest.url
+
+        if (url.scheme != origin.scheme || url.host != origin.host || url.port != origin.port) {
+            throw IOException("Wallet request destination differs from the configured API")
+        }
 
         // Пропускаем запросы без авторизации
         if (originalRequest.header(HEADER_NO_AUTH) != null) {

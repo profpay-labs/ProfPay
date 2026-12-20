@@ -318,7 +318,10 @@ class WalletAddedViewModel @Inject constructor(
         }
         verified = address to profile
 
-        return walletCreationRepository.insertNewCryptoAddresses(data, profile)
+        val id = walletCreationRepository.insertNewCryptoAddresses(data, profile)
+        profile.mergeAttemptId?.let(registration::completeMerge)
+
+        return id
     }
 
     private fun GeneratedWalletData.toWalletAddressesData(): WalletAddressesData = WalletAddressesData(

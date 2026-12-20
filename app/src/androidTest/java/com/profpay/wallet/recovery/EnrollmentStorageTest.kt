@@ -2,6 +2,8 @@ package com.profpay.wallet.recovery
 
 import android.content.ContentValues
 import android.content.Context
+import android.content.ContextWrapper
+import android.database.sqlite.SQLiteConstraintException
 import android.provider.MediaStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -21,6 +23,7 @@ import com.profpay.core.database.entities.wallet.CentralAddressEntity
 import com.profpay.core.database.entities.wallet.TransactionEntity
 import com.profpay.core.network.monitor.NetworkMonitor
 import com.profpay.core.security.CryptoManager
+import com.profpay.core.security.InstallationSecret
 import com.profpay.core.security.KeystoreCryptoManager
 import com.profpay.core.security.lock.AppLockManager
 import com.profpay.core.security.pin.PinManagerImpl
@@ -52,10 +55,13 @@ import com.profpay.domain.wallet.model.local.WalletAddressLocal
 import com.profpay.domain.wallet.repository.WalletRepository
 import com.profpay.wallet.PrefKeys
 import com.profpay.wallet.backup.BackupDocuments
+import com.profpay.wallet.backup.ImportWalletBackup
 import com.profpay.wallet.backup.ReserveConflict
 import com.profpay.wallet.backup.WalletArchive
 import com.profpay.wallet.backup.WalletBackupStore
+import com.profpay.wallet.backup.WalletEntry
 import com.profpay.wallet.initializer.AppInitializer
+import com.profpay.wallet.initializer.ProfileMergeAttempts
 import com.profpay.wallet.initializer.RestoreLocalProfile
 import com.profpay.wallet.security.EmergencyProtection
 import kotlinx.coroutines.CoroutineScope
@@ -93,6 +99,7 @@ class EnrollmentStorageTest {
     private val aliases = mutableSetOf<String>()
     private val scope = CoroutineScope(Dispatchers.IO)
     private val file = File(context.cacheDir, "${UUID.randomUUID()}.preferences_pb")
+    private val installationName = "enrollment-test-${UUID.randomUUID()}"
 
     @get:Rule val migration = MigrationTestHelper(instrumentation, AppDatabase::class.java)
 
@@ -131,11 +138,28 @@ class EnrollmentStorageTest {
         keys,
     )
 
+    private fun installationSecret(): InstallationSecret {
+        val isolatedContext = object : ContextWrapper(context) {
+            override fun getSharedPreferences(name: String?, mode: Int) =
+                context.getSharedPreferences(installationName, mode)
+        }
+        val isolatedCrypto = object : CryptoManager by crypto {
+            override fun encrypt(alias: String, plainText: ByteArray) =
+                crypto.encrypt(installationName, plainText).also { aliases.add(installationName) }
+
+            override fun decrypt(alias: String, iv: ByteArray, cipherText: ByteArray) =
+                crypto.decrypt(installationName, iv, cipherText)
+        }
+
+        return InstallationSecret(isolatedContext, isolatedCrypto)
+    }
+
     @After
     fun close() {
         scope.cancel()
         db.close()
         file.delete()
+        context.deleteSharedPreferences(installationName)
         aliases.forEach(crypto::deleteKey)
     }
 
@@ -154,6 +178,114 @@ class EnrollmentStorageTest {
         assertEquals(merged.userId, profiles.getUserId())
         assertEquals(before, addresses.getWalletAddresses(id).map { it.address })
         assertEquals(1, db.getWalletProfileDao().getWalletsCount())
+    }
+
+    @Test
+    fun approvedBackupMergeResumesAfterLocalRollbackAndKeepsWalletReserveAndHistory() = runBlocking {
+        val name = "$installationName-merge"
+        val preferences = context.getSharedPreferences(name, Context.MODE_PRIVATE)
+        val first = storage.insertNewCryptoAddresses(wallet(), profile)
+        val original = addresses.getWalletAddresses(first)
+        val root = original.single { it.isGeneralAddress }
+        val walletSelection = PreferenceDataStoreFactory.create(scope = scope) { file }
+        val active = ActiveWalletManagerImpl(walletSelection, addresses)
+        active.setActiveWallet(first)
+
+        val pin = Mockito.mock(PinManager::class.java)
+        Mockito.`when`(pin.hasPin()).thenReturn(true)
+        val lock = AppLockManager(pin).also { it.unlock() }
+        val reserve = reserve(db)
+        val system = tron.generateSingleAddress()
+        aliases.add("profpay.reserve.v1:" + system.address)
+        reserve.insert(
+            CentralAddressLocal(address = system.address, publicKey = system.publicKey, privateKey = system.privateKey),
+        )
+        val transfer = TransactionEntity(
+            txId = UUID.randomUUID().toString(), senderAddressId = null, senderAddress = system.address,
+            receiverAddress = root.address,
+            receiverAddressId = root.addressId, walletId = first, tokenName = "TRX", amount = BigInteger.TEN,
+            timestamp = 1L, status = "SUCCESS", statusCode = 1, type = 0,
+        )
+        db.getTransactionsDao().insertRow(transfer)
+        val existingHistory = db.getTransactionsDao().events(transfer.txId, first)
+
+        val incoming = wallet()
+        val imported = incoming.addresses.single { it.derivationIndex == 0 }.address
+        val password = UUID.randomUUID().toString().toCharArray()
+        val entry = WalletEntry("Imported", imported, incoming.entropy, (1..6).toList(), emptyList())
+        val fileBytes = WalletArchive(99L, listOf(entry), null)
+            .use { archive -> WalletFile.derive(password).use(archive::seal) }
+        var approvedAttempt: String? = null
+        val api = object : ProfileRestoreRepository {
+            override suspend fun restore(
+                profile: LocalProfileForRestore,
+                sign: suspend (String, ByteArray) -> String,
+            ): UserProfile {
+                assertEquals(this@EnrollmentStorageTest.profile.userId, profile.expectedUserId)
+                assertEquals(listOf(root.address, imported), profile.wallets.map { it.general.address })
+                assertEquals(128, sign(root.address, "test merge".encodeToByteArray()).length)
+                assertEquals(128, sign(imported, "test merge".encodeToByteArray()).length)
+                val attempt = checkNotNull(profile.mergeAttemptId)
+                if (approvedAttempt == null) {
+                    assertEquals("approved", profile.mergeToken)
+                    approvedAttempt = attempt
+                } else {
+                    assertEquals(approvedAttempt, attempt)
+                    assertEquals(null, profile.mergeToken)
+                }
+
+                return this@EnrollmentStorageTest.profile.copy(appId = profile.appId, mergeAttemptId = attempt)
+            }
+        }
+
+        fun importer(): ImportWalletBackup {
+            val backups = WalletBackupStore(
+                db, crypto, ReserveKeyStorage(crypto, tron), reserve, profiles, storage, active, tron, lock,
+            )
+            val initializer = AppInitializer(context, state, preferences, profiles, reserve, Dispatchers.IO)
+
+            return ImportWalletBackup(
+                backups, state, initializer, installationSecret(), preferences, AddressLocalRepositoryImpl(addresses),
+                keys, tron, api, remote, ProfileMergeAttempts(preferences),
+            )
+        }
+
+        val sqlite = db.openHelper.writableDatabase
+        sqlite.execSQL("CREATE TRIGGER stop_import BEFORE INSERT ON wallet_profile BEGIN SELECT RAISE(ABORT, 'test stop'); END")
+        try {
+            WalletArchive.open(fileBytes, password).use { archive ->
+                val failed = runCatching { importer().restore(archive, setOf(imported), false, "approved") }
+                assertTrue(failed.exceptionOrNull() is SQLiteConstraintException)
+            }
+            assertTrue(approvedAttempt != null)
+            assertEquals(1, db.getWalletProfileDao().getWalletsCount())
+            assertEquals(null, addresses.getAddressEntityByAddress(imported))
+
+            sqlite.execSQL("DROP TRIGGER stop_import")
+            WalletArchive.open(fileBytes, password).use { archive ->
+                importer().restore(archive, setOf(imported), false, null)
+            }
+
+            assertEquals(2, db.getWalletProfileDao().getWalletsCount())
+            val savedWallet = checkNotNull(addresses.getAddressEntityByAddress(imported))
+            assertEquals("Imported", db.getWalletProfileDao().getWalletNameById(savedWallet.walletId))
+            assertEquals(first, active.activeWalletId)
+            assertEquals(profile.userId, profiles.getUserId())
+            assertEquals(profile.appId, profiles.getAppId())
+            assertEquals(original, addresses.getWalletAddresses(first))
+            assertEquals(existingHistory, db.getTransactionsDao().events(transfer.txId, first))
+            assertEquals(system.address, reserve.get()?.address)
+            assertTrue(reserve.get()?.privateKey == system.privateKey)
+            assertFalse(preferences.all.values.contains(approvedAttempt))
+
+            val auth = WalletAuthProviderImpl(addresses, active, keys, lock, db.getProfileDao(), installationSecret())
+            assertEquals(root.address, auth.signPayload("original test wallet").address)
+            active.setActiveWallet(savedWallet.walletId)
+            assertEquals(imported, auth.signPayload("imported test wallet").address)
+        } finally {
+            password.fill('\u0000')
+            context.deleteSharedPreferences(name)
+        }
     }
 
     @Test
@@ -244,7 +376,7 @@ class EnrollmentStorageTest {
 
         val auth = WalletAuthProviderImpl(
             addresses, selection, keys, lock, db.getProfileDao(),
-            Mockito.mock(com.profpay.core.security.InstallationSecret::class.java),
+            installationSecret(),
         )
         assertFalse(selection.hasActiveWallet())
         assertFalse(auth.hasWallet())
@@ -509,12 +641,20 @@ class EnrollmentStorageTest {
 
         check(prefs.edit().putString(PrefKeys.DEVICE_TOKEN, profile.deviceToken).commit())
         val attempts = mutableListOf<String>()
+        var firstSecret: String? = null
         val service = object : ProfileRestoreRepository {
             override suspend fun restore(
                 profile: LocalProfileForRestore,
                 sign: suspend (String, ByteArray) -> String,
             ): UserProfile {
                 attempts.add(profile.appId)
+                val sentSecret = checkNotNull(profile.installationSecret)
+                val previous = firstSecret
+                if (previous == null) {
+                    firstSecret = sentSecret
+                } else {
+                    assertTrue("Учётные данные установки изменились при повторе", sentSecret == previous)
+                }
                 val root = profile.wallets.single().general.address
                 assertEquals(addresses.getGeneralAddressByWalletId(id), root)
                 assertEquals(128, sign(root, "challenge".encodeToByteArray()).length)
@@ -531,9 +671,8 @@ class EnrollmentStorageTest {
             return RestoreLocalProfile(
                 init, state, storage, profiles, AddressLocalRepositoryImpl(addresses), reserve,
                 keys, service, tron, AppLockManager(pin), prefs, Dispatchers.IO,
-                Mockito.mock(com.profpay.core.security.InstallationSecret::class.java).also {
-                    Mockito.`when`(it.getOrCreate()).thenReturn("test-installation-secret")
-                },
+                installationSecret(),
+                ProfileMergeAttempts(prefs),
             )
         }
 

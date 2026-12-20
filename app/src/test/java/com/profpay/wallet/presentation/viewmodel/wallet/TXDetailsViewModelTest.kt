@@ -1,10 +1,13 @@
 package com.profpay.wallet.presentation.viewmodel.wallet
 
 import com.google.protobuf.ByteString
+import com.profpay.core.network.exception.NetworkError
 import com.profpay.core.network.monitor.ConnectionState
+import com.profpay.core.network.monitor.NetworkMonitor
 import com.profpay.core.tron.Tron
 import com.profpay.core.tron.model.BandwidthEstimate
 import com.profpay.core.tron.model.SignedTransactionData
+import com.profpay.data.aml.service.AmlPaymentProcessor
 import com.profpay.domain.aml.exception.AmlError
 import com.profpay.domain.aml.model.AmlPaymentQuote
 import com.profpay.domain.aml.model.AmlReport
@@ -13,6 +16,7 @@ import com.profpay.domain.aml.repository.AmlRepository
 import com.profpay.domain.aml.repository.PendingAmlTransactionLocalRepository
 import com.profpay.domain.aml.usecase.DownloadAmlPdfUseCase
 import com.profpay.domain.aml.usecase.GetAmlReportUseCase
+import com.profpay.domain.aml.usecase.AmlPaymentOutcome
 import com.profpay.domain.aml.usecase.ProcessAmlPaymentUseCase
 import com.profpay.domain.user.repository.local.ProfileLocalRepository
 import com.profpay.domain.wallet.model.Transaction
@@ -33,6 +37,7 @@ import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -44,6 +49,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import java.io.IOException
 import java.math.BigInteger
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -76,6 +82,7 @@ class TXDetailsViewModelTest {
     )
     private val report = AmlReport(1, "report", 0.0, AmlStatus.SUCCESS, emptyList(), 1L)
     private lateinit var model: TXDetailsViewModel
+    private lateinit var payments: AmlPaymentProcessor
 
     @BeforeEach
     fun setUp() {
@@ -84,25 +91,36 @@ class TXDetailsViewModelTest {
         coEvery { pending.exists(tx.txId) } returns false
         coEvery { pending.markAsSuccessful(tx.txId) } returns Unit
         coEvery { pending.markAsError(tx.txId) } returns Unit
+        coEvery { pending.insert(any()) } returns 1L
         coEvery { central.get() } returns mockk<CentralAddressLocal> { every { address } returns "central" }
         coEvery { reports.quoteAmlPayment("central") } returns Result.success(quote)
         coEvery { reports.getAmlReport(tx.txId, tx.receiverAddress, 1L, tx.tokenName) } returns
             Result.failure(AmlError.ReportNotFound(tx.txId))
 
+        val network = mockk<NetworkMonitor> { every { state } returns connection }
+        payments = AmlPaymentProcessor(
+            centralAddressLocalRepository = central,
+            pending = pending,
+            tron = tron,
+            profiles = profiles,
+            reports = reports,
+            submitPayment = ProcessAmlPaymentUseCase(reports),
+            network = network,
+            ioDispatcher = dispatcher,
+        )
+
         model = TXDetailsViewModel(
             getAmlReportUseCase = GetAmlReportUseCase(reports),
-            processAmlPaymentUseCase = ProcessAmlPaymentUseCase(reports),
+            payment = payments,
             amlRepository = reports,
             downloadAmlPdfUseCase = DownloadAmlPdfUseCase(reports),
             profileLocalRepository = profiles,
             walletProfileLocalRepository = mockk(),
             transactionLocalRepository = mockk(),
             exchangeRatesLocalRepository = mockk(),
-            tron = tron,
-            centralAddressLocalRepository = central,
             pendingAmlTransactionLocalRepository = pending,
             ioDispatcher = dispatcher,
-            network = mockk { every { state } returns connection },
+            network = network,
         )
     }
 
@@ -192,6 +210,45 @@ class TXDetailsViewModelTest {
         assertEquals(AmlUiState.Pending(), model.amlState.value)
         assertEquals(AmlPaymentUiEvent.Idle, model.amlPaymentEvent.value)
         coVerify(exactly = 1) { central.get() }
+    }
+
+    @Test
+    fun autoAndManualUseOneQuotedPaymentAndDoNotResubmitAfterLostResponse() = runTest(dispatcher) {
+        val amount = quote.totalSun.toBigInteger()
+        var saved = false
+        coEvery { pending.exists(tx.txId) } answers { saved }
+        coEvery { pending.insert(any()) } answers {
+            saved = true
+            1L
+        }
+        coEvery { central.get() } returns mockk<CentralAddressLocal> {
+            every { address } returns "central"
+            every { privateKey } returns "00"
+        }
+        every { tron.addressUtilities } returns mockk {
+            every { getTrxBalance("central") } returns 10_000_000L.toBigInteger()
+        }
+        every { tron.transactions } returns mockk {
+            every { getSignedTrxTransaction("central", "collector", any(), amount) } returns
+                SignedTransactionData("payment", ByteString.copyFromUtf8("signed-test"), 0)
+            every { estimateBandwidthTrx("central", "collector", any(), amount) } returns BandwidthEstimate(267)
+        }
+        coEvery {
+            reports.createAmlPayment(
+                1L, tx.txId, tx.receiverAddress, quote.paymentAddress, 267, any(), tx.tokenName, quote.serviceFeeSun,
+            )
+        } answers {
+            check(saved)
+            Result.failure(NetworkError.TimeoutError(IOException()))
+        }
+
+        val auto = async { payments.pay(tx.receiverAddress, tx.txId, tx.tokenName) }
+        val manual = async { payments.pay(tx.receiverAddress, tx.txId, tx.tokenName, confirmedQuote = quote) }
+        assertEquals(AmlPaymentOutcome.Pending, auto.await())
+        assertEquals(AmlPaymentOutcome.Pending, manual.await())
+        coVerify(exactly = 1) { reports.quoteAmlPayment("central") }
+        coVerify(exactly = 1) { reports.createAmlPayment(any(), any(), any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { pending.markAsError(tx.txId) }
     }
 
     @Test

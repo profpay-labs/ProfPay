@@ -70,6 +70,7 @@ class HistorySync @Inject internal constructor(
     private val network: NetworkMonitor,
     private val wallets: WalletCreationRepository,
     private val profiles: ProfileLocalRepository,
+    private val rpcHistory: TransactionSyncService,
 ) {
     private val api = factory.createAuthenticatedApi(HistoryApi::class.java)
     private val sockets = client.newBuilder().pingInterval(30, TimeUnit.SECONDS).build()
@@ -103,6 +104,7 @@ class HistorySync @Inject internal constructor(
 
     suspend fun observe(walletId: Long) {
         var initial = true
+        var fallbackUsed = false
         val periodic = flow {
             while (currentCoroutineContext().isActive) {
                 emit(Unit)
@@ -130,9 +132,19 @@ class HistorySync @Inject internal constructor(
                 refreshBalances(owner)
                 if (auth.getWalletAddress() == owner) {
                     reserveConflictWallet.value = walletId.takeIf { history == HistoryResult.ReserveConflict }
-                    store.finish(owner, history != HistoryResult.Failed)
+                    store.finish(owner, history == HistoryResult.Complete || history == HistoryResult.ReserveConflict)
 
                     if (history == HistoryResult.Complete) activation.resume()
+
+                    // При отказе API сверяем через TRON в том же цикле, не сдвигая серверный курсор.
+                    if (history == HistoryResult.ServerUnavailable) {
+                        if (!fallbackUsed || manual) {
+                            fallbackUsed = true
+                            rpcHistory.startSync(walletId)
+                        }
+                    } else {
+                        fallbackUsed = false
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -145,7 +157,7 @@ class HistorySync @Inject internal constructor(
         }
     }
 
-    private enum class HistoryResult { Complete, ReserveConflict, Failed }
+    private enum class HistoryResult { Complete, ReserveConflict, ServerUnavailable, Failed }
 
     private suspend fun synchronize(walletId: Long, address: String): HistoryResult {
         return try {
@@ -184,13 +196,16 @@ class HistorySync @Inject internal constructor(
             throw e
         } catch (e: Exception) {
             currentCoroutineContext().ensureActive()
-            if (e is IOException || e is HttpException && e.code() >= 500 ||
-                e is ApiException && (e.httpCode ?: 0) >= 500
-            ) {
-                network.serverUnavailable(true)
+            val serverUnavailable = when (e) {
+                is IOException -> true
+                is HttpException -> e.code() >= 500
+                is ApiException -> (e.httpCode ?: 0) >= 500
+                else -> false
             }
+            if (serverUnavailable) network.serverUnavailable(true)
+
             Log.w("HistorySync", "История недоступна (" + e.javaClass.simpleName + ")")
-            HistoryResult.Failed
+            if (serverUnavailable) HistoryResult.ServerUnavailable else HistoryResult.Failed
         }
     }
 

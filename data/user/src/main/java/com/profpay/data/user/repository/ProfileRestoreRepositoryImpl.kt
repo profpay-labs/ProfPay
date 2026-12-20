@@ -48,6 +48,7 @@ class ProfileRestoreRepositoryImpl @Inject constructor(
                 recoveryCode = profile.recoveryCode,
                 mergeToken = profile.mergeToken,
                 backupId = profile.backup?.id,
+                mergeAttemptId = profile.mergeAttemptId,
                 wallets = profile.wallets.map { wallet ->
                     RestoreWalletDto(
                         general = RestoreAddressDto(wallet.general.address, wallet.general.pubKey),
@@ -141,7 +142,9 @@ class ProfileRestoreRepositoryImpl @Inject constructor(
             check(profile.expectedUserId == null || profile.expectedUserId == userId)
         }
 
-        if (profile.mergeToken != null) {
+        if (result.mergeAttemptId != null) check(result.mergeAttemptId == profile.mergeAttemptId)
+
+        if (profile.mergeToken != null || result.mergeAttemptId != null) {
             check(userId == profile.expectedUserId && result.appId == profile.appId && replaced == null)
         }
 
@@ -154,6 +157,7 @@ class ProfileRestoreRepositoryImpl @Inject constructor(
             deviceToken = profile.deviceToken,
             isActive = false,
             replacedUserId = replaced,
+            mergeAttemptId = result.mergeAttemptId,
         )
     }
 }

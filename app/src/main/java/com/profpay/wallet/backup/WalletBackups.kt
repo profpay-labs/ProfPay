@@ -5,6 +5,7 @@ import android.net.Uri
 import com.profpay.core.common.WalletSpace
 import com.profpay.core.crypto.WalletFile
 import com.profpay.core.database.AppDatabase
+import com.profpay.core.network.exception.ApiException
 import com.profpay.core.network.exception.NetworkError
 import com.profpay.core.security.CryptoManager
 import com.profpay.data.user.dto.BackupCommand
@@ -28,6 +29,8 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import androidx.core.net.toUri
+import kotlin.time.Duration.Companion.milliseconds
+import androidx.core.content.edit
 
 internal const val AUTO_BACKUP_ALIAS = "profpay.drive.versions.v1"
 
@@ -44,6 +47,14 @@ internal data class DriveVersion(val uri: String, val digest: String, val backup
 
 @Serializable
 internal data class PendingDriveVersion(val registration: BackupCommand, val revision: String, val digest: String)
+
+@Serializable
+internal data class PendingBackupRegistration(
+    val owner: Long,
+    val command: BackupCommand,
+    val drive: Boolean,
+    val schedule: DriveSchedule?,
+)
 
 @Serializable
 internal data class DriveSchedule(
@@ -84,10 +95,10 @@ internal class WalletBackups @Inject constructor(
     val enabled: Boolean get() = prefs.contains("schedule") && crypto.hasKey(AUTO_BACKUP_ALIAS)
     val paused: Boolean get() = prefs.getBoolean("paused", false)
 
-    suspend fun history(): BackupHistory {
+    suspend fun history(): BackupHistory = writes.withLock {
         store.requireAccess()
 
-        return devices.backups(BackupCommand("LIST"))
+        finishRegistration() ?: devices.backups(BackupCommand("LIST"))
     }
 
     suspend fun revoke(id: String): BackupHistory = writes.withLock {
@@ -140,6 +151,8 @@ internal class WalletBackups @Inject constructor(
     suspend fun save(file: SealedBackup, targets: List<Uri>, requireDrive: Boolean): BackupHistory = writes.withLock {
         store.requireAccess()
         check(file.owner == profile.getUserId())
+        finishRegistration()
+
         val automatic = file.protectedKey != null
         require(targets.size == (if (automatic) 3 else 1) && targets.distinct().size == targets.size)
         if ((requireDrive || automatic) && targets.any { !documents.isDrive(it) }) throw WrongDrive()
@@ -154,24 +167,72 @@ internal class WalletBackups @Inject constructor(
                 documents.write(target, file.bytes)
             }
 
-            store.requireAccess()
-            val history = register(file.registration, documents.isDrive(targets.first()))
-
-            if (automatic) {
+            val initialSchedule = if (automatic) {
                 val digest = documents.fingerprint(file.bytes)
                 val versions = targets.map { DriveVersion(it.toString(), digest, checkNotNull(file.registration.id)) }
-                val schedule = DriveSchedule(
+                DriveSchedule(
                     file.owner, checkNotNull(file.registration.roots).toSet(), file.registration.reserve,
                     file.revision, checkNotNull(file.protectedKey), versions,
                 )
-                saveSchedule(schedule)
-                retained.clear()
+            } else {
+                null
             }
 
-            history
+            // Сохраняем тот же идентификатор после проверки записанных файлов и до HTTP-запроса.
+            store.requireAccess()
+            val pending = PendingBackupRegistration(
+                owner = file.owner,
+                command = file.registration,
+                drive = documents.isDrive(targets.first()),
+                schedule = initialSchedule,
+            )
+            check(prefs.edit().putString(registrationKey(file.owner), sealMetadata(Json.encodeToString(pending))).commit())
+            retained.clear()
+
+            checkNotNull(finishRegistration())
         } finally {
             retained.forEach(documents::release)
         }
+    }
+
+    private suspend fun finishRegistration(): BackupHistory? {
+        val owner = profile.getUserId()
+        val key = registrationKey(owner)
+        val pending = readRegistration(key) ?: return null
+        check(pending.owner == owner)
+
+        val history = try {
+            register(pending.command, pending.drive)
+        } catch (error: ApiException) {
+            if (error.errorCode == "BACKUP_CONFLICT") {
+                check(prefs.edit().remove(key).commit())
+                pending.schedule?.versions?.forEach { documents.release(it.uri.toUri()) }
+            }
+
+            throw error
+        }
+        store.requireAccess()
+        check(profile.getUserId() == owner)
+
+        val update = prefs.edit().remove(key)
+        val initial = pending.schedule
+        val current = if (initial != null && enabled) schedule() else null
+        val complete = initial?.versions?.all { version ->
+            documents.fingerprint(documents.read(version.uri.toUri())) == version.digest
+        } == true
+
+        if (complete) {
+            update.putString("schedule", sealMetadata(Json.encodeToString(checkNotNull(initial)))).remove("paused")
+        }
+        check(update.commit())
+
+        if (initial != null) {
+            val obsolete = if (complete) current?.versions.orEmpty() else initial.versions
+            val kept = if (complete) initial.versions else current?.versions.orEmpty()
+            obsolete.filter { old -> kept.none { it.uri == old.uri } }.forEach { documents.release(it.uri.toUri()) }
+        }
+
+        return history
     }
 
     private suspend fun register(request: BackupCommand, drive: Boolean): BackupHistory {
@@ -186,7 +247,7 @@ internal class WalletBackups @Inject constructor(
         } catch (error: NetworkError) {
             if (error !is NetworkError.TimeoutError && error !is NetworkError.ConnectionError) throw error
 
-            delay(1_000)
+            delay(1_000.milliseconds)
             store.requireAccess()
             devices.backups(command)
         }
@@ -197,19 +258,32 @@ internal class WalletBackups @Inject constructor(
 
     suspend fun disable() = writes.withLock { disableLocked() }
 
-    private fun disableLocked() {
-        val uris = if (enabled) schedule().versions.map { it.uri.toUri() } else emptyList()
-        crypto.deleteKey(AUTO_BACKUP_ALIAS)
-        check(prefs.edit().clear().commit())
+    private suspend fun disableLocked() {
+        val activeTargets = if (enabled) schedule().versions else emptyList()
+        val key = registrationKey(profile.getUserId())
+        val pending = readRegistration(key)
+        val uris = (activeTargets + pending?.schedule?.versions.orEmpty()).map { it.uri.toUri() }.distinct()
+        val settings = prefs.edit().remove("schedule").remove("paused")
+        if (pending == null && !hasPendingRegistration()) {
+            crypto.deleteKey(AUTO_BACKUP_ALIAS)
+        } else if (pending != null) {
+            settings.putString(key, sealMetadata(Json.encodeToString(pending.copy(schedule = null))))
+        }
+        check(settings.commit())
+
         uris.forEach(documents::release)
     }
 
     private fun saveSchedule(schedule: DriveSchedule) {
-        val data = Json.encodeToString(schedule).encodeToByteArray()
-        val cipher = crypto.encrypt(AUTO_BACKUP_ALIAS, data)
-        val encoded = Base64.getEncoder().encodeToString(cipher.iv + cipher.cipherText)
+        val encoded = sealMetadata(Json.encodeToString(schedule))
 
         check(prefs.edit().putString("schedule", encoded).remove("paused").commit())
+    }
+
+    private fun sealMetadata(json: String): String {
+        val cipher = crypto.encrypt(AUTO_BACKUP_ALIAS, json.encodeToByteArray())
+
+        return Base64.getEncoder().encodeToString(cipher.iv + cipher.cipherText)
     }
 
     private fun unseal(encoded: String): ByteArray {
@@ -227,10 +301,11 @@ internal class WalletBackups @Inject constructor(
         if (WalletSpace.current != WalletSpace.Primary) return@withContext
 
         db.invalidationTracker.createFlow("wallet_profile", "addresses", "central_address").conflate().collect {
-            if (!prefs.contains("schedule")) return@collect
+            if (!prefs.contains("schedule") && !hasPendingRegistration()) return@collect
 
             try {
                 writes.withLock {
+                    finishRegistration()
                     if (enabled) refresh(schedule())
                 }
             } catch (cancelled: CancellationException) {
@@ -259,11 +334,12 @@ internal class WalletBackups @Inject constructor(
         val selected = inventory.wallets.filter { it.address in plan.roots }
         check(selected.size == plan.roots.size && (plan.reserve == null || plan.reserve == inventory.reserve))
         if (revision(selected, plan.reserve) == plan.revision) {
-            if (paused) prefs.edit().remove("paused").apply()
+            if (paused) prefs.edit { remove("paused") }
             return
         }
 
-        val active = history().backups.filterNot { it.revoked }.map { it.id }
+        val history = devices.backups(BackupCommand("LIST"))
+        val active = history.backups.filterNot { it.revoked }.map { it.id }
         check(plan.versions.all { it.backupId in active })
 
         val oldest = plan.versions.first()
@@ -306,5 +382,28 @@ internal class WalletBackups @Inject constructor(
         saveSchedule(next)
 
         return next
+    }
+
+    private companion object {
+        const val REGISTRATION_PREFIX = "pending_registration/"
+    }
+
+    private fun registrationKey(owner: Long) = "$REGISTRATION_PREFIX$owner"
+
+    private fun hasPendingRegistration() = prefs.all.keys.any { it.startsWith(REGISTRATION_PREFIX) }
+
+    private fun readRegistration(key: String): PendingBackupRegistration? {
+        val encoded = prefs.getString(key, null) ?: return null
+        if (!crypto.hasKey(AUTO_BACKUP_ALIAS)) {
+            // После экстренного удаления прежние записи нельзя открыть новым ключом.
+            val settings = prefs.edit()
+            val registrations = prefs.all.keys.filter { it.startsWith(REGISTRATION_PREFIX) }
+            registrations.forEach { settings.remove(it) }
+            check(settings.commit())
+
+            return null
+        }
+
+        return Json.decodeFromString<PendingBackupRegistration>(unseal(encoded).decodeToString())
     }
 }

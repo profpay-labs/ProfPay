@@ -106,7 +106,7 @@ class WalletSystemViewModelTest {
         every { manager.hasActiveWallet() } returns false
         val creation = mockk<WalletCreationRepository>()
         val registration = mockk<RestoreLocalProfile>()
-        val profile = mockk<UserProfile>()
+        val profile = mockk<UserProfile> { every { mergeAttemptId } returns null }
         coEvery { registration.enroll(any(), true, 1L) } returns profile
         coEvery { creation.insertNewCryptoAddresses(any(), profile) } returns 7L
 
