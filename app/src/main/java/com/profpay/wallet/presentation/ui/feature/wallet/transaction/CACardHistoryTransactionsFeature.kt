@@ -171,7 +171,7 @@ internal fun CentralTransferDetails(
             }
 
             Button(onClick = onDismiss, modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp), shape = RoundedCornerShape(17.dp)) {
-                Text("К истории", style = MaterialTheme.typography.bodyLarge)
+                Text("К истории", style = MaterialTheme.typography.titleSmall)
             }
         }
     }

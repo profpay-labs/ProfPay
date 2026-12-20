@@ -51,7 +51,7 @@ internal fun SettingsBotWidget(onLink: () -> Unit) {
         ) {
             Icon(painterResource(R.drawable.pp_settings_telegram), null, Modifier.size(19.dp))
             Spacer(Modifier.width(9.dp))
-            Text("Привязать Telegram", style = MaterialTheme.typography.bodySmall)
+            Text("Привязать Telegram", style = MaterialTheme.typography.labelLarge)
         }
     }
 }

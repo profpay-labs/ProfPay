@@ -1,11 +1,14 @@
 package com.profpay.data.user.repository
 
+import com.profpay.core.network.exception.ApiException
 import com.profpay.data.user.api.PublicUserApi
 import com.profpay.data.user.dto.MergeOfferDto
 import com.profpay.data.user.dto.ProfileChallengeResponse
 import com.profpay.data.user.dto.ProfileRestoreRequest
 import com.profpay.data.user.dto.ProfileRestoreResponse
 import com.profpay.domain.user.repository.AddressForRestore
+import com.profpay.domain.user.repository.BackupAccessDenied
+import com.profpay.domain.user.repository.BackupProof
 import com.profpay.domain.user.repository.LocalProfileForRestore
 import com.profpay.domain.user.repository.ProfileMergeRequired
 import com.profpay.domain.user.repository.WalletForRestore
@@ -16,7 +19,9 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import retrofit2.Response
@@ -40,6 +45,60 @@ class ProfileRestoreRoutingTest {
         coEvery { api.requestProfileChallenge(any()) } returns Response.success(
             ProfileChallengeResponse(UUID.randomUUID().toString(), UUID.randomUUID().toString()),
         )
+    }
+
+    @Test
+    fun walletBackupRequiresExplicitServerConfirmationAndNeverUsesThePrivateRoute() = runTest {
+        val current = UUID.randomUUID().toString()
+        val id = UUID.randomUUID().toString()
+        val proof = BackupProof(id) { it.size.toString() }
+        val pending = profile.copy(appId = current, expectedUserId = 7L, backup = proof)
+        val requests = mutableListOf<ProfileRestoreRequest>()
+        coEvery { api.restoreBackup(capture(requests)) } returns Response.success(ProfileRestoreResponse(7, current)) andThen
+            Response.success(ProfileRestoreResponse(7, current, backupId = id))
+
+        val unsupported = runCatching { repository.restore(pending) { _, _ -> UUID.randomUUID().toString() } }
+        assertTrue(unsupported.exceptionOrNull() is IllegalStateException)
+        val invalid = runCatching {
+            repository.restore(pending.copy(appId = installation)) { _, _ -> UUID.randomUUID().toString() }
+        }
+        assertTrue(invalid.exceptionOrNull() is IllegalArgumentException)
+
+        val restored = repository.restore(pending) { _, _ -> UUID.randomUUID().toString() }
+        val payload = Json.parseToJsonElement(requests.last().payload).jsonObject
+
+        assertEquals(7L, restored.userId)
+        assertEquals(id, payload.getValue("backupId").jsonPrimitive.content)
+        assertTrue(requests.last().backupSignature != null)
+        coVerify(exactly = 0) { api.enroll(any()) }
+        coVerify(exactly = 0) { api.enrollLocal(any()) }
+    }
+
+    @Test
+    fun onlyAConfirmedRevocationIsReportedAsRevoked() = runTest {
+        val pending = profile.copy(
+            appId = UUID.randomUUID().toString(),
+            expectedUserId = 7L,
+            backup = BackupProof(UUID.randomUUID().toString()) { it.size.toString() },
+        )
+
+        suspend fun refusal(status: Int, code: String): Throwable {
+            val body = """{"code":"$code","message":"Access denied"}""".toResponseBody()
+            coEvery { api.restoreBackup(any()) } returns Response.error(status, body)
+
+            val result = runCatching { repository.restore(pending) { _, _ -> UUID.randomUUID().toString() } }
+
+            return checkNotNull(result.exceptionOrNull())
+        }
+
+        val revoked = refusal(403, "WALLET_BACKUP_REVOKED") as BackupAccessDenied
+        val legacy = refusal(403, "WALLET_BACKUP_DENIED") as BackupAccessDenied
+
+        assertTrue(revoked.revocationConfirmed)
+        assertFalse(legacy.revocationConfirmed)
+        assertTrue(refusal(403, "INSTALLATION_DENIED") is ApiException)
+        assertTrue(refusal(500, "WALLET_BACKUP_REVOKED") is ApiException)
+        coVerify(exactly = 0) { api.enroll(any()) }
     }
 
     @Test

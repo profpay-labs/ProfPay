@@ -11,8 +11,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalConfiguration
 
 private val graphite = Color(0xFF111417)
+
+internal val compactScreenHeight: Boolean
+    @Composable get() = LocalConfiguration.current.screenHeightDp < 730
 
 val ColorScheme.isGraphite get() = background == graphite
 val ColorScheme.greenColor get() = if (isGraphite) Color(0xFF74E6BD) else Color(0xFF007957)

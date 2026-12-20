@@ -28,7 +28,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -47,6 +46,7 @@ import com.profpay.wallet.presentation.ui.feature.settings.SettingsRow
 import com.profpay.wallet.presentation.ui.feature.settings.ThemeSelector
 import com.profpay.wallet.presentation.ui.shared.getTextValueTheme
 import com.profpay.wallet.presentation.ui.shared.sharedPref
+import com.profpay.wallet.presentation.ui.theme.detail
 import com.profpay.wallet.presentation.ui.theme.greenColor
 import com.profpay.wallet.presentation.ui.theme.isGraphite
 import com.profpay.wallet.presentation.viewmodel.settings.ProfileState
@@ -230,9 +230,8 @@ private fun ProfileHeader(state: ProfileState, onClick: () -> Unit) {
             Text(
                 text = profile?.title ?: "Аккаунт ProfPay",
                 style = MaterialTheme.typography.titleMedium,
-                fontSize = 19.sp,
                 color = Color.White,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
 
@@ -243,8 +242,7 @@ private fun ProfileHeader(state: ProfileState, onClick: () -> Unit) {
             }
             Text(
                 text = subtitle,
-                style = MaterialTheme.typography.bodyMedium,
-                fontSize = 13.sp,
+                style = MaterialTheme.typography.detail,
                 color = Color.White.copy(alpha = 0.88f),
             )
         }

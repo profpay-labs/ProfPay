@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -33,6 +34,7 @@ import com.profpay.wallet.R
 import com.profpay.wallet.presentation.ui.connection.ConnectionCapsule
 import com.profpay.wallet.presentation.ui.connection.LocalConnection
 import com.profpay.wallet.presentation.ui.shared.utils.tokenAmount
+import com.profpay.wallet.presentation.ui.theme.PreferSingleLine
 import com.profpay.wallet.presentation.ui.theme.isGraphite
 import com.profpay.wallet.presentation.viewmodel.dto.TokenName
 
@@ -53,8 +55,7 @@ internal fun TransactionTitle(onBack: () -> Unit) {
             text = "Детали операции",
             modifier = Modifier.padding(start = 55.dp, end = if (LocalConnection.current.issue == null) 55.dp else 66.dp),
             color = foreground,
-            style = MaterialTheme.typography.bodyLarge,
-            fontSize = 17.sp,
+            style = MaterialTheme.typography.titleSmall,
             textAlign = TextAlign.Center,
         )
         ConnectionCapsule(Modifier.align(Alignment.CenterEnd).padding(end = 12.dp), compact = true)
@@ -104,13 +105,11 @@ internal fun TransactionHeader(tx: Transaction, trxRate: Double) {
         }
 
         val quantity = "$sign${amount.tokenAmount()} ${tx.tokenName}"
-        Text(
+        BasicText(
             text = quantity,
             modifier = Modifier.padding(top = 8.dp),
-            style = if (quantity.length > 16) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.displayMedium,
-            letterSpacing = (-0.9).sp,
-            textAlign = TextAlign.Center,
-            color = foreground,
+            style = MaterialTheme.typography.displayMedium.copy(color = foreground, textAlign = TextAlign.Center),
+            autoSize = PreferSingleLine(maxFontSize = 32.sp, minFontSize = 16.sp),
         )
 
         Text(

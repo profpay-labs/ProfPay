@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -41,10 +42,13 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.profpay.wallet.R
 import com.profpay.wallet.presentation.ui.shared.utils.asDollars
 import com.profpay.wallet.presentation.ui.shared.utils.tokenAmount
+import com.profpay.wallet.presentation.ui.theme.PreferSingleLine
+import com.profpay.wallet.presentation.ui.theme.detail
 import com.profpay.wallet.presentation.ui.theme.isGraphite
 import com.profpay.wallet.presentation.viewmodel.dto.transfer.TransferUiEvent
 import com.profpay.wallet.presentation.viewmodel.wallet.send.TransferReview
@@ -145,8 +149,7 @@ private fun TransferStatusHeader(
     ) {
         Text(
             text = result?.title ?: "Перевод в обработке",
-            style = MaterialTheme.typography.headlineSmall,
-            fontSize = if (expanded) 19.sp else 22.sp,
+            style = if (expanded) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
             color = Color.White,
             textAlign = TextAlign.Center,
         )
@@ -154,17 +157,13 @@ private fun TransferStatusHeader(
         if (result != null && result.message == null) {
             // Для TRX показываем сумму получателя. Полное списание остаётся в деталях.
             val received = review.receivedAmount?.tokenAmount() ?: amount
-            val large = !expanded && received.length <= 11
-            Text(
+            BasicText(
                 text = buildAnnotatedString {
                     append(received)
-                    withStyle(SpanStyle(fontSize = if (large) 20.sp else 16.sp)) { append(" $symbol") }
+                    withStyle(SpanStyle(fontSize = 0.7.em)) { append(" $symbol") }
                 },
-                style = MaterialTheme.typography.headlineSmall,
-                color = Color.White,
-                fontSize = if (large) 31.sp else 21.sp,
-                lineHeight = if (large) 38.sp else 27.sp,
-                textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.displayMedium.copy(color = Color.White, textAlign = TextAlign.Center),
+                autoSize = PreferSingleLine(maxFontSize = if (expanded) 21.sp else 31.sp, minFontSize = 16.sp),
                 modifier = Modifier.padding(top = if (compact) 4.dp else 9.dp),
             )
             if (compact) return@Column
@@ -172,8 +171,7 @@ private fun TransferStatusHeader(
             Text(
                 text = "Получатель  ·  ${transfer.addressReceiver.shortAddress()}",
                 color = subtitle,
-                style = MaterialTheme.typography.bodyMedium,
-                fontSize = 13.sp,
+                style = MaterialTheme.typography.detail,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.padding(top = 6.dp),
             )
@@ -183,9 +181,7 @@ private fun TransferStatusHeader(
         AnimatedVisibility(result != null || !expanded) {
             Text(
                 text = result?.message ?: "Дождитесь результата.\nНе отправляйте перевод повторно.",
-                style = MaterialTheme.typography.bodyMedium,
-                fontSize = 13.sp,
-                lineHeight = 19.sp,
+                style = MaterialTheme.typography.detail,
                 color = if (result == null) subtitle else Color.White,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.padding(top = 8.dp),
@@ -211,8 +207,7 @@ private fun TransferStatusHeader(
                 Text(
                     text = detail,
                     color = subtitle,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontSize = 13.sp,
+                    style = MaterialTheme.typography.detail,
                     modifier = Modifier.alignByBaseline(),
                 )
             }
@@ -241,7 +236,7 @@ private fun DetailsButton(expanded: Boolean, onClick: () -> Unit) {
         Icon(painterResource(R.drawable.pp_receipt), null, Modifier.size(19.dp))
         Text(
             text = if (expanded) "Скрыть детали" else "Детали перевода",
-            style = MaterialTheme.typography.bodySmall,
+            style = MaterialTheme.typography.labelLarge,
             modifier = Modifier.padding(horizontal = 8.dp),
         )
         Icon(painterResource(R.drawable.pp_down), null, Modifier.size(17.dp).graphicsLayer { rotationZ = angle })
@@ -266,6 +261,6 @@ private fun ResultButton(label: String, expanded: Boolean, onClick: () -> Unit) 
             .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 16.dp)
             .heightIn(min = 51.dp),
     ) {
-        Text(label, style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
+        Text(label, style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.Center)
     }
 }

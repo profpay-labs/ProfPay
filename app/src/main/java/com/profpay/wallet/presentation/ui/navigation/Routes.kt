@@ -22,6 +22,12 @@ sealed interface Route {
     data object OnboardingChoice : Route
 
     @Serializable
+    data object RestoreFromBackup : Route
+
+    @Serializable
+    data object WalletBackups : Route
+
+    @Serializable
     data object CreateWallet : Route
 
     @Serializable

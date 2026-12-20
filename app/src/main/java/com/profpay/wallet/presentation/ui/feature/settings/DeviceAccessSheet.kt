@@ -38,9 +38,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.SecureFlagPolicy
 import com.profpay.wallet.R
+import com.profpay.wallet.presentation.ui.theme.detail
 import com.profpay.wallet.presentation.ui.theme.isGraphite
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -50,6 +50,7 @@ internal fun DeviceAccessSheet(
     onDismiss: () -> Unit,
     illustration: (@Composable () -> Unit)? = null,
     securePolicy: SecureFlagPolicy = SecureFlagPolicy.Inherit,
+    titleAlign: TextAlign = TextAlign.Start,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -81,7 +82,13 @@ internal fun DeviceAccessSheet(
             )
 
             val heading: @Composable (Modifier) -> Unit = { modifier ->
-                Text(title, modifier, style = MaterialTheme.typography.titleMedium, fontSize = 21.sp, color = colors.onSurface)
+                Text(
+                    title,
+                    modifier = modifier,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = colors.onSurface,
+                    textAlign = titleAlign,
+                )
             }
 
             Box(Modifier.fillMaxWidth()) {
@@ -96,7 +103,7 @@ internal fun DeviceAccessSheet(
                 }
             }
 
-            if (illustration != null) heading(Modifier)
+            if (illustration != null) heading(Modifier.fillMaxWidth())
             content()
         }
     }
@@ -136,9 +143,7 @@ internal fun DeviceNote(text: String, warning: Boolean = false) {
         Text(
             text,
             color = if (warning) tone else colors.onSurfaceVariant,
-            style = MaterialTheme.typography.bodyMedium,
-            fontSize = 12.5.sp,
-            lineHeight = 18.sp,
+            style = MaterialTheme.typography.detail,
         )
     }
 }
@@ -151,6 +156,6 @@ internal fun DeviceAction(label: String, enabled: Boolean = true, onClick: () ->
         enabled = enabled,
         shape = RoundedCornerShape(16.dp),
     ) {
-        Text(label, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
+        Text(label, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center)
     }
 }

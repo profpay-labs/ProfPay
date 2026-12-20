@@ -18,7 +18,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.profpay.wallet.presentation.ui.feature.wallet.walletAddress.AddressSheet
 
 @Composable
@@ -69,7 +68,6 @@ private fun SystemAddressConfirmation(
             Text(
                 text = message,
                 style = MaterialTheme.typography.bodyMedium,
-                lineHeight = 21.sp,
                 color = colors.onSurfaceVariant,
             )
 
@@ -77,7 +75,6 @@ private fun SystemAddressConfirmation(
                 text = warning,
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.error,
-                lineHeight = 21.sp,
             )
 
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -88,7 +85,7 @@ private fun SystemAddressConfirmation(
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
                     colors = ButtonDefaults.textButtonColors(containerColor = colors.primaryContainer),
                 ) {
-                    Text("Отмена", style = MaterialTheme.typography.bodySmall)
+                    Text("Отмена", style = MaterialTheme.typography.labelLarge)
                 }
 
                 Button(
@@ -101,7 +98,7 @@ private fun SystemAddressConfirmation(
                         contentColor = contentColorFor(confirmColor),
                     ),
                 ) {
-                    Text(confirmLabel, style = MaterialTheme.typography.bodySmall)
+                    Text(confirmLabel, style = MaterialTheme.typography.labelLarge)
                 }
             }
         }

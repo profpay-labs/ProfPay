@@ -157,7 +157,6 @@ private fun RecoveryMessage(local: Boolean, state: WalletCreationState, compact:
                 modifier = Modifier.semantics { heading() },
                 style = MaterialTheme.typography.displayMedium.copy(lineBreak = LineBreak.Heading),
                 fontSize = if (compact) 26.sp else 31.sp,
-                lineHeight = 1.16.em,
                 letterSpacing = (-0.045).em,
                 textAlign = TextAlign.Center,
                 color = Color.White,
@@ -165,10 +164,9 @@ private fun RecoveryMessage(local: Boolean, state: WalletCreationState, compact:
             Text(
                 text = message,
                 modifier = Modifier.widthIn(max = 320.dp),
-                style = MaterialTheme.typography.titleSmall.copy(lineBreak = LineBreak.Heading),
+                style = MaterialTheme.typography.bodyMedium.copy(lineBreak = LineBreak.Heading),
                 fontSize = if (compact) 15.sp else 17.sp,
                 minLines = 2,
-                lineHeight = 1.38.em,
                 color = Color.White.copy(alpha = 0.9f),
                 textAlign = TextAlign.Center,
             )

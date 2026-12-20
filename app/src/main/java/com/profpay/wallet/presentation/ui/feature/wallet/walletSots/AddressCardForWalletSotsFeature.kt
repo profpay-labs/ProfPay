@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.text.BasicText
-import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -39,7 +38,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.profpay.wallet.presentation.ui.shared.utils.formatAddress
+import com.profpay.wallet.presentation.ui.theme.PreferSingleLine
+import com.profpay.wallet.presentation.ui.theme.detailStrong
 import com.profpay.wallet.presentation.ui.theme.isGraphite
+import com.profpay.wallet.presentation.ui.theme.listTitle
 import com.profpay.wallet.presentation.ui.widgets.dialog.AlertDialogWidget
 import com.profpay.wallet.presentation.viewmodel.dto.TokenName
 
@@ -86,13 +88,12 @@ internal fun AddressCardForWalletSotsFeature(
             ) {
                 Text(
                     text = cell.title,
-                    style = styles.bodyLarge,
-                    fontSize = if (compact) 13.sp else 15.sp,
+                    style = if (compact) styles.detailStrong else styles.listTitle,
                     color = colors.onSurface,
                 )
                 Text(
                     text = formatAddress(cell.address.address, if (compact) 5 else 7),
-                    style = styles.labelLarge,
+                    style = styles.labelSmall,
                     color = colors.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.MiddleEllipsis,
@@ -103,8 +104,7 @@ internal fun AddressCardForWalletSotsFeature(
                 text = cell.amount,
                 modifier = Modifier.widthIn(max = amountWidth),
                 style = styles.bodySmall.copy(color = amountColor, textAlign = TextAlign.End),
-                autoSize = TextAutoSize.StepBased(minFontSize = 11.sp, maxFontSize = if (compact) 13.sp else 15.sp),
-                maxLines = if (cell.amount.length > 12 || LocalDensity.current.fontScale > 1.15f) 2 else 1,
+                autoSize = PreferSingleLine(maxFontSize = if (compact) 13.sp else 15.sp, minFontSize = 11.sp),
             )
 
             Box {

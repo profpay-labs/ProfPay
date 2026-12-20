@@ -138,7 +138,7 @@ private fun ClosedSafe(onReveal: () -> Unit, rowHeight: Dp) {
             Text(
                 "Показать слова",
                 modifier = Modifier.padding(start = 10.dp),
-                style = MaterialTheme.typography.bodyLarge,
+                style = MaterialTheme.typography.titleSmall,
                 textAlign = TextAlign.Center,
             )
         }
@@ -225,7 +225,7 @@ private fun SeedTool(label: String, @DrawableRes icon: Int, onClick: () -> Unit,
         Icon(painterResource(icon), null, Modifier.size(20.dp), primary)
         BasicText(
             text = label,
-            style = MaterialTheme.typography.bodySmall.copy(color = primary),
+            style = MaterialTheme.typography.labelLarge.copy(color = primary),
             autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = 14.sp),
             maxLines = 1,
         )

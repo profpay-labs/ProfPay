@@ -7,7 +7,9 @@ import androidx.navigation.NavController
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.navigation
+import com.profpay.core.common.WalletSpace
 import com.profpay.wallet.presentation.ui.navigation.Route
+import com.profpay.wallet.presentation.ui.screens.settings.WalletBackupScreen
 import com.profpay.wallet.presentation.ui.screens.createOrRecoveryWallet.CreateNewWalletScreen
 import com.profpay.wallet.presentation.ui.screens.createOrRecoveryWallet.CreateOrRecoverWalletScreen
 import com.profpay.wallet.presentation.ui.screens.createOrRecoveryWallet.CreatedWalletAddingScreen
@@ -25,7 +27,11 @@ fun NavGraphBuilder.onboardingNavGraph(navController: NavController, onWalletAdd
                     navController.navigate(Route.CreateWallet)
                 },
                 goToRecoverWallet = {
-                    navController.navigate(Route.RecoverWallet)
+                    if (WalletSpace.current == WalletSpace.Primary) {
+                        navController.navigate(Route.RestoreFromBackup)
+                    } else {
+                        navController.navigate(Route.RecoverWallet)
+                    }
                 },
                 goToBack = {},
             )
@@ -39,6 +45,22 @@ fun NavGraphBuilder.onboardingNavGraph(navController: NavController, onWalletAdd
                 },
                 goToBack = { navController.navigateUp() },
             )
+        }
+
+        if (WalletSpace.current == WalletSpace.Primary) {
+            composable<Route.RestoreFromBackup> {
+                WalletBackupScreen(
+                    restoreOnly = true,
+                    onBack = { navController.navigateUp() },
+                    onSeed = { navController.navigate(Route.RecoverWallet) },
+                    onRestored = {
+                        onWalletAdded()
+                        navController.navigate(Route.MainGraph) {
+                            popUpTo<Route.OnboardingGraph> { inclusive = true }
+                        }
+                    },
+                )
+            }
         }
 
         composable<Route.RecoverWallet> {

@@ -23,7 +23,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.profpay.data.user.dto.LinkedDevice
 import com.profpay.data.user.dto.LoginAlert
 import com.profpay.wallet.R
@@ -31,6 +30,7 @@ import com.profpay.wallet.presentation.ui.feature.settings.DeviceAccessSheet
 import com.profpay.wallet.presentation.ui.feature.settings.DeviceAction
 import com.profpay.wallet.presentation.ui.feature.settings.DeviceNote
 import com.profpay.wallet.presentation.ui.feature.settings.DeviceSheetIcon
+import com.profpay.wallet.presentation.ui.theme.detail
 
 internal fun devicePlace(city: String?, country: String?): String =
     listOfNotNull(city?.takeIf(String::isNotBlank), country?.takeIf(String::isNotBlank))
@@ -60,17 +60,13 @@ internal fun FactRow(label: String, value: String) {
             label,
             modifier = Modifier.weight(.42f),
             color = colors.onSurfaceVariant,
-            style = MaterialTheme.typography.labelLarge,
-            fontSize = 12.5.sp,
-            lineHeight = 17.sp,
+            style = MaterialTheme.typography.labelSmall,
         )
         Text(
             value,
             modifier = Modifier.weight(.58f),
             color = colors.onSurface,
             style = MaterialTheme.typography.labelMedium,
-            fontSize = 12.5.sp,
-            lineHeight = 17.sp,
             textAlign = TextAlign.End,
         )
     }
@@ -178,7 +174,7 @@ private fun AttributionLink() {
                 unavailable = true
             }
         }) {
-            Text("Геолокация · DB-IP", fontSize = 12.sp)
+            Text("Геолокация · DB-IP", style = MaterialTheme.typography.labelSmall)
         }
     }
 }
@@ -223,7 +219,7 @@ internal fun DeviceHelpSheet(onDismiss: () -> Unit, openReserve: () -> Unit) {
 @Composable
 internal fun SheetParagraph(title: String, text: String) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(title, style = MaterialTheme.typography.bodySmall, fontSize = 14.5.sp)
+        Text(title, style = MaterialTheme.typography.bodySmall)
         SheetText(text)
     }
 }
@@ -232,9 +228,7 @@ internal fun SheetParagraph(title: String, text: String) {
 internal fun SheetText(text: String) {
     Text(
         text,
-        style = MaterialTheme.typography.bodyMedium,
-        fontSize = 13.sp,
-        lineHeight = 19.sp,
+        style = MaterialTheme.typography.detail,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
 }

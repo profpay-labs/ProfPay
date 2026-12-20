@@ -27,7 +27,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
-import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Info
@@ -68,6 +67,7 @@ import com.profpay.wallet.R
 import com.profpay.wallet.presentation.ui.components.custom.SwipeStyle
 import com.profpay.wallet.presentation.ui.components.custom.SwipeToConfirm
 import com.profpay.wallet.presentation.ui.shared.utils.tokenAmount
+import com.profpay.wallet.presentation.ui.theme.PreferSingleLine
 import com.profpay.wallet.presentation.ui.theme.isGraphite
 import com.profpay.wallet.presentation.ui.widgets.dialog.AlertDialogWidget
 import java.math.BigDecimal
@@ -149,7 +149,7 @@ internal fun CreateContractContent(
                     Text(
                         text = "За что комиссия?",
                         modifier = Modifier.weight(1f),
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.labelLarge,
                         color = Color.White,
                     )
                     Icon(
@@ -208,8 +208,7 @@ private fun ContractHeader(onClose: () -> Unit) {
         BasicText(
             text = "Создание контракта",
             style = MaterialTheme.typography.titleMedium.copy(color = Color.White),
-            autoSize = TextAutoSize.StepBased(minFontSize = 16.sp, maxFontSize = 22.sp),
-            maxLines = if (LocalDensity.current.fontScale <= 1.15f) 1 else 2,
+            autoSize = PreferSingleLine(maxFontSize = 22.sp, minFontSize = 16.sp),
             modifier = Modifier.weight(1f).padding(start = 2.dp),
         )
         IconButton(onClick = onClose) {
@@ -244,14 +243,13 @@ private fun ContractFee(amount: String?, loading: Boolean, onRetry: () -> Unit) 
                     withStyle(SpanStyle(fontSize = 0.65.em)) { append(" TRX") }
                 },
                 style = MaterialTheme.typography.displayMedium.copy(color = Color.White),
-                maxLines = 1,
-                autoSize = TextAutoSize.StepBased(minFontSize = 12.sp, maxFontSize = 34.sp),
+                autoSize = PreferSingleLine(maxFontSize = 34.sp),
             )
             loading -> Text("Рассчитываем…", style = MaterialTheme.typography.titleMedium, color = Color.White)
             else -> {
                 Text("Не удалось рассчитать комиссию", color = Color.White, textAlign = TextAlign.Center)
                 TextButton(onClick = onRetry) {
-                    Text("Повторить расчёт", color = Color.White, style = MaterialTheme.typography.bodySmall)
+                    Text("Повторить расчёт", color = Color.White, style = MaterialTheme.typography.labelLarge)
                 }
             }
         }
@@ -275,7 +273,7 @@ private fun ResourceRow(@DrawableRes icon: Int, name: String, description: Strin
         )
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(name, color = Color.White, style = MaterialTheme.typography.bodySmall)
-            Text(description, color = Color.White.copy(alpha = 0.9f), style = MaterialTheme.typography.labelLarge)
+            Text(description, color = Color.White.copy(alpha = 0.9f), style = MaterialTheme.typography.labelSmall)
         }
     }
 }

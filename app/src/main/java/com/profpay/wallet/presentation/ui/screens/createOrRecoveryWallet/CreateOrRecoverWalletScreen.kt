@@ -185,7 +185,6 @@ private fun WalletChoiceHeader(onBack: (() -> Unit)?, modifier: Modifier = Modif
             modifier = Modifier.weight(1f).semantics { heading() },
             style = MaterialTheme.typography.displayMedium.copy(
                 color = Color.White,
-                lineHeight = 1.12.em,
                 letterSpacing = (-0.035).em,
             ),
             autoSize = TextAutoSize.StepBased(minFontSize = 16.sp, maxFontSize = 33.sp),
@@ -271,7 +270,6 @@ private fun WalletChoiceCard(
                         text = title,
                         style = MaterialTheme.typography.headlineSmall.copy(
                             color = colors.onSurface,
-                            lineHeight = 1.1.em,
                             letterSpacing = (-0.034).em,
                         ),
                         autoSize = TextAutoSize.StepBased(
@@ -285,7 +283,6 @@ private fun WalletChoiceCard(
                         text = description,
                         style = MaterialTheme.typography.bodyMedium,
                         fontSize = if (compact) 14.sp else 15.sp,
-                        lineHeight = 1.34.em,
                         color = colors.onSurfaceVariant,
                     )
                 }

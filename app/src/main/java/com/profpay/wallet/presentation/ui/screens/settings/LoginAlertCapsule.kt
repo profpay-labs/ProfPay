@@ -47,7 +47,6 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.profpay.data.user.dto.LoginAlert
 import com.profpay.wallet.R
 import com.profpay.wallet.presentation.ui.theme.isGraphite
@@ -127,7 +126,7 @@ private fun CapsuleBody(alert: LoginAlert, onReview: () -> Unit) {
         ) {
             Icon(painterResource(R.drawable.pp_signin_login), null, Modifier.size(17.dp), tint = colors.primary)
             Text("Вход выполнен", color = colors.primary, style = MaterialTheme.typography.labelMedium)
-            Text("· ${alert.at.loginTimeLabel()}", color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
+            Text("· ${alert.at.loginTimeLabel()}", color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
         }
 
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -136,9 +135,7 @@ private fun CapsuleBody(alert: LoginAlert, onReview: () -> Unit) {
             Column(Modifier.weight(1f)) {
                 Text(
                     alert.model?.takeIf(String::isNotBlank) ?: "Устройство Android",
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontSize = 17.sp,
-                    lineHeight = 20.sp,
+                    style = MaterialTheme.typography.titleSmall,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -146,18 +143,14 @@ private fun CapsuleBody(alert: LoginAlert, onReview: () -> Unit) {
                     devicePlace(alert.city, alert.country),
                     modifier = Modifier.padding(top = 2.dp),
                     color = colors.onSurfaceVariant,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontSize = 12.5.sp,
-                    lineHeight = 16.sp,
+                    style = MaterialTheme.typography.labelSmall,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     "Устройство уже подключено",
                     color = colors.onSurfaceVariant,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontSize = 12.5.sp,
-                    lineHeight = 16.sp,
+                    style = MaterialTheme.typography.labelSmall,
                 )
             }
         }
@@ -171,7 +164,7 @@ private fun CapsuleBody(alert: LoginAlert, onReview: () -> Unit) {
                 contentColor = colors.primary,
             ),
         ) {
-            Text("Проверить вход", style = MaterialTheme.typography.bodySmall)
+            Text("Проверить вход", style = MaterialTheme.typography.labelLarge)
             Icon(painterResource(R.drawable.pp_forward), null, Modifier.padding(start = 9.dp).size(20.dp))
         }
     }

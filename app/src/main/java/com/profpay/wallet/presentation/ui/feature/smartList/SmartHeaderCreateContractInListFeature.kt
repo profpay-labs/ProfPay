@@ -24,8 +24,9 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.profpay.wallet.R
+import com.profpay.wallet.presentation.ui.theme.compactAction
+import com.profpay.wallet.presentation.ui.theme.detail
 import com.profpay.wallet.presentation.ui.theme.isGraphite
 
 @Composable
@@ -48,8 +49,7 @@ internal fun SmartHeaderCreateContractInListFeature(
                         Icon(painterResource(R.drawable.pp_nav_wallet), null, Modifier.size(17.dp))
                         Text(
                             walletName.ifBlank { "Кошелёк" },
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontSize = 13.sp,
+                            style = MaterialTheme.typography.detail,
                             color = Color.White.copy(alpha = 0.9f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -58,10 +58,7 @@ internal fun SmartHeaderCreateContractInListFeature(
 
                     Text(
                         "Контракт\nне создан",
-                        style = MaterialTheme.typography.headlineLarge,
-                        fontSize = if (compact) 23.sp else 29.sp,
-                        lineHeight = if (compact) 28.sp else 33.sp,
-                        letterSpacing = (-1).sp,
+                        style = if (compact) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.headlineLarge,
                     )
                 }
 
@@ -97,7 +94,7 @@ internal fun ContractAction(
             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
         ) {
             icon()
-            Text(title, style = MaterialTheme.typography.bodySmall, fontSize = 15.sp, textAlign = TextAlign.Center)
+            Text(title, style = MaterialTheme.typography.compactAction, textAlign = TextAlign.Center)
         }
     }
 }

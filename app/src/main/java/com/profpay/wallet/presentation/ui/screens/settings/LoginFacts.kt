@@ -23,7 +23,6 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.profpay.data.user.dto.PendingProfileDevice
 import com.profpay.data.user.dto.ProfileProtectionStatus
 import com.profpay.wallet.R
@@ -67,7 +66,7 @@ internal fun LoginFacts(
 }
 
 @Composable
-private fun LoginFact(
+internal fun LoginFact(
     @DrawableRes icon: Int,
     label: String,
     value: String,
@@ -101,18 +100,14 @@ private fun LoginFact(
         Text(
             text = label,
             modifier = Modifier.weight(.42f),
-            style = MaterialTheme.typography.labelLarge,
+            style = MaterialTheme.typography.labelSmall,
             color = colors.onSurfaceVariant,
-            fontSize = 12.5.sp,
-            lineHeight = 17.sp,
         )
         Text(
             text = value,
             modifier = Modifier.weight(.58f),
             style = MaterialTheme.typography.labelMedium,
             color = colors.onSurface,
-            fontSize = 12.5.sp,
-            lineHeight = 17.sp,
             textAlign = TextAlign.End,
         )
 

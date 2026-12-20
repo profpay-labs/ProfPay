@@ -99,7 +99,7 @@ private fun ConnectionPanel(issue: ConnectionIssue, retry: () -> Unit) {
             Modifier.width(280.dp).verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text(issue.title, color = amber, style = MaterialTheme.typography.bodyLarge)
+            Text(issue.title, color = amber, style = MaterialTheme.typography.titleSmall)
             Text(
                 issue.message + " После подключения данные обновятся автоматически.",
                 color = Color(0xFFE3EAF7),

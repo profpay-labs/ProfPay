@@ -36,16 +36,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.profpay.domain.aml.model.AmlPaymentQuote
 import com.profpay.wallet.R
 import com.profpay.wallet.presentation.ui.components.custom.ErrorSignal
 import com.profpay.wallet.presentation.ui.components.custom.SignalAction
 import com.profpay.wallet.presentation.ui.extensions.protectFromTapjacking
 import com.profpay.wallet.presentation.ui.feature.wallet.txdetails.TransactionSheet
+import com.profpay.wallet.presentation.ui.theme.inlineAction
 import com.profpay.wallet.presentation.viewmodel.wallet.aml.AmlFeeState
 import com.profpay.wallet.presentation.viewmodel.wallet.aml.AmlUiState
 
@@ -109,7 +108,7 @@ internal fun AmlSection(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(painterResource(R.drawable.pp_shield), null, Modifier.size(20.dp), colors.primary)
-                Text("Проверка AML", style = MaterialTheme.typography.bodyLarge)
+                Text("Проверка AML", style = MaterialTheme.typography.titleSmall)
             }
             if (report != null) {
                 Row(Modifier.align(Alignment.CenterVertically)) { AmlTimestamp(report) }
@@ -182,7 +181,7 @@ internal fun AmlSection(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     TextButton(onClick = { sheet = AmlSheet.Report }, contentPadding = PaddingValues(0.dp)) {
-                        Text("Расшифровка", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Расшифровка", style = MaterialTheme.typography.inlineAction)
                         Icon(painterResource(R.drawable.pp_right), null, Modifier.padding(start = 5.dp).size(16.dp))
                     }
                     TextButton(onClick = onPdf, enabled = canLoadReport && !downloading, contentPadding = PaddingValues(0.dp)) {
@@ -222,7 +221,6 @@ internal fun AmlSection(
                             if (state.refreshing) "Обновляем" else "Обновить",
                             Modifier.padding(start = 6.dp),
                             textAlign = TextAlign.Center,
-                            fontWeight = FontWeight.SemiBold,
                         )
                     }
                 }
@@ -248,7 +246,7 @@ internal fun AmlSection(
                         modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).protectFromTapjacking(),
                         shape = RoundedCornerShape(16.dp),
                     ) {
-                        Text("Подтвердить оплату", style = MaterialTheme.typography.bodyLarge)
+                        Text("Подтвердить оплату", style = MaterialTheme.typography.titleSmall)
                     }
                 }
             }
@@ -264,7 +262,7 @@ private fun PdfLabel(downloading: Boolean, label: String) {
     } else {
         Icon(painterResource(R.drawable.pp_download), null, Modifier.size(17.dp))
     }
-    Text(label, Modifier.padding(start = 6.dp), fontSize = 13.sp, textAlign = TextAlign.Center, fontWeight = FontWeight.SemiBold)
+    Text(label, Modifier.padding(start = 6.dp), style = MaterialTheme.typography.inlineAction, textAlign = TextAlign.Center)
 }
 
 @Composable

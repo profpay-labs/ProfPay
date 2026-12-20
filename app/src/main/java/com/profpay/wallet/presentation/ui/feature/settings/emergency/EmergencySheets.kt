@@ -40,11 +40,13 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.SecureFlagPolicy
 import com.profpay.wallet.R
 import com.profpay.wallet.presentation.ui.feature.settings.SettingsDivider
+import com.profpay.wallet.presentation.ui.theme.detail
 import com.profpay.wallet.presentation.ui.theme.greenColor
+import com.profpay.wallet.presentation.ui.theme.listTitle
+import com.profpay.wallet.presentation.ui.theme.paragraph
 import com.profpay.wallet.presentation.viewmodel.settings.EmergencyMode
 import com.profpay.wallet.presentation.viewmodel.settings.EmergencyState
 import com.profpay.wallet.presentation.viewmodel.settings.EmergencyStep
@@ -174,7 +176,7 @@ internal fun EmergencySheet(
                     if (panel != EmergencyPanel.Help && panel != EmergencyPanel.Create) {
                         TextButton(onClick = ::close, modifier = Modifier.fillMaxWidth(), enabled = !state.busy) {
                             val keep = panel == EmergencyPanel.Confirm || panel == EmergencyPanel.Verify
-                            Text(if (keep) "Оставить только скрытие" else "Отмена", style = MaterialTheme.typography.bodySmall)
+                            Text(if (keep) "Оставить только скрытие" else "Отмена", style = MaterialTheme.typography.labelLarge)
                         }
                     }
                 }
@@ -331,7 +333,7 @@ private fun SecondPinChanges() {
 
 @Composable
 private fun Lead(text: String) {
-    Text(text, style = MaterialTheme.typography.bodyMedium, fontSize = 15.sp, lineHeight = 21.sp, color = MaterialTheme.colorScheme.onSurface)
+    Text(text, style = MaterialTheme.typography.paragraph, color = MaterialTheme.colorScheme.onSurface)
 }
 
 @Composable
@@ -368,8 +370,8 @@ internal fun EmergencyRow(
         )
 
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(title, style = styles.bodyLarge, fontSize = 15.sp, color = colors.onSurface)
-            Text(description, style = styles.bodyMedium, fontSize = 13.sp, lineHeight = 18.sp, color = colors.onSurfaceVariant)
+            Text(title, style = styles.listTitle, color = colors.onSurface)
+            Text(description, style = styles.detail, color = colors.onSurfaceVariant)
         }
 
         if (onClick != null) {
@@ -388,7 +390,7 @@ internal fun EmergencyNote(text: String, onClick: (() -> Unit)? = null) {
         horizontalArrangement = Arrangement.spacedBy(9.dp),
     ) {
         Icon(painterResource(R.drawable.pp_smart_help), null, Modifier.size(18.dp), tint = colors.onSurfaceVariant)
-        Text(text, style = MaterialTheme.typography.bodyMedium, fontSize = 13.sp, lineHeight = 18.sp, color = colors.onSurfaceVariant)
+        Text(text, style = MaterialTheme.typography.detail, color = colors.onSurfaceVariant)
     }
 }
 
@@ -418,14 +420,12 @@ internal fun DeletionWarning(onClick: (() -> Unit)? = null) {
         Text(
             "Переход по второму PIN удалит с телефона ключи основных кошельков и Системного TRX. " +
                 "Без копий можно потерять доступ к деньгам.",
-            style = MaterialTheme.typography.bodyMedium,
-            fontSize = 13.sp,
-            lineHeight = 18.sp,
+            style = MaterialTheme.typography.detail,
             color = colors.onSurface,
         )
 
         if (onClick != null) {
-            Text("Что останется и как вернуть доступ  ›", style = MaterialTheme.typography.bodySmall, color = colors.primary)
+            Text("Что останется и как вернуть доступ  ›", style = MaterialTheme.typography.labelLarge, color = colors.primary)
         }
     }
 }

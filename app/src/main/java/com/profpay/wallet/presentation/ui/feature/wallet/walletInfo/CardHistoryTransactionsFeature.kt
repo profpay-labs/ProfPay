@@ -216,10 +216,10 @@ internal fun WalletTransactionRow(
                         Text(
                             subtitle,
                             modifier = Modifier.padding(end = 8.dp),
-                            style = MaterialTheme.typography.labelLarge,
+                            style = MaterialTheme.typography.labelSmall,
                             color = colors.onSurfaceVariant,
                         )
-                        Text(fiat, style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
+                        Text(fiat, style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
                     }
                 }
             }

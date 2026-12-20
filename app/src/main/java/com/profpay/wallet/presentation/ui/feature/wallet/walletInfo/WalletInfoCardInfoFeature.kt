@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
-import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -37,8 +36,8 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.profpay.core.common.converter.toTokenAmount
 import com.profpay.data.transfer.service.WalletHistoryStatus
@@ -48,6 +47,8 @@ import com.profpay.wallet.presentation.ui.connection.OfflinePrism
 import com.profpay.wallet.presentation.ui.connection.StatusChip
 import com.profpay.wallet.presentation.ui.shared.utils.dollars
 import com.profpay.wallet.presentation.ui.shared.utils.percentChange
+import com.profpay.wallet.presentation.ui.theme.PreferSingleLine
+import com.profpay.wallet.presentation.ui.theme.compactScreenHeight
 import com.profpay.wallet.presentation.ui.theme.isGraphite
 import java.math.BigInteger
 
@@ -68,8 +69,9 @@ fun WalletInfoCardInfoFeature(
     val issue = connection.issue
     val foreground = if (dark) colors.onBackground else Color.White
     val muted = if (dark) Color(0xFFC2CED1) else Color.White.copy(alpha = 0.92f)
+    val compact = compactScreenHeight
 
-    Column(Modifier.fillMaxWidth().padding(start = 21.dp, end = 21.dp, bottom = 22.dp)) {
+    Column(Modifier.fillMaxWidth().padding(start = 21.dp, end = 21.dp, bottom = if (compact) 12.dp else 22.dp)) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val amount = when {
                 hidden -> "••••••"
@@ -95,18 +97,10 @@ fun WalletInfoCardInfoFeature(
                     )
                 }
 
-                val fontSize = when {
-                    amount.length > 16 -> 25.sp
-                    amount.length > 12 -> 33.sp
-                    else -> 42.sp
-                }
                 BasicText(
                     text = amount,
-                    style = MaterialTheme.typography.displayMedium.copy(
-                        fontSize = fontSize, letterSpacing = (-0.035).em, color = foreground,
-                    ),
-                    autoSize = TextAutoSize.StepBased(minFontSize = 14.sp, maxFontSize = fontSize),
-                    maxLines = 1,
+                    style = MaterialTheme.typography.displayMedium.copy(color = foreground),
+                    autoSize = PreferSingleLine(maxFontSize = 42.sp, minFontSize = 14.sp),
                 )
             }
 
@@ -127,7 +121,7 @@ fun WalletInfoCardInfoFeature(
 
         AnimatedContent(
             targetState = issue,
-            modifier = Modifier.padding(top = 8.dp, bottom = 18.dp),
+            modifier = Modifier.padding(top = if (compact) 4.dp else 8.dp, bottom = if (compact) 12.dp else 18.dp),
             transitionSpec = { fadeIn() togetherWith fadeOut() },
             label = "Состояние баланса",
         ) { problem ->
@@ -141,7 +135,7 @@ fun WalletInfoCardInfoFeature(
                     Text(
                         syncStatus.lastSyncLabel()?.let { "Данные на $it" } ?: "Нет данных об обновлении",
                         Modifier.align(Alignment.CenterVertically),
-                        style = MaterialTheme.typography.labelLarge,
+                        style = MaterialTheme.typography.labelSmall,
                         color = muted,
                     )
                 }
@@ -176,7 +170,7 @@ fun WalletInfoCardInfoFeature(
                             Text(pricePercentage24h?.percentChange() ?: "—", style = MaterialTheme.typography.labelMedium, color = changeColor)
                         }
 
-                        Text("за 24 ч", style = MaterialTheme.typography.labelLarge, color = muted)
+                        Text("за 24 ч", style = MaterialTheme.typography.labelSmall, color = muted)
                     }
 
                     WalletSyncStatus(
@@ -252,7 +246,7 @@ private fun BalanceAction(modifier: Modifier, title: String, icon: Int, primary:
             horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
         ) {
             Icon(painterResource(icon), null, Modifier.size(20.dp))
-            Text(title, style = MaterialTheme.typography.bodySmall)
+            Text(title, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center)
         }
     }
 }

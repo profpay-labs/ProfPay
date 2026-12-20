@@ -42,10 +42,10 @@ internal fun SmartCardWidget(
     Surface(modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), color = colors.surface) {
         Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 5.dp, bottom = 16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Сделка №$index", Modifier.weight(1f), style = typography.bodyLarge)
+                Text("Сделка №$index", Modifier.weight(1f), style = typography.titleSmall)
 
                 TextButton(onClick = onDetails) {
-                    Text("Детали", style = typography.bodySmall)
+                    Text("Детали", style = typography.labelLarge)
                     Icon(painterResource(R.drawable.pp_right), null, Modifier.size(16.dp))
                 }
             }

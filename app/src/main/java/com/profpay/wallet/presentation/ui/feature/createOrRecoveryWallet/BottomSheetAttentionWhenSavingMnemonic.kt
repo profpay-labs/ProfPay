@@ -43,10 +43,9 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.em
-import androidx.compose.ui.unit.sp
 import com.profpay.wallet.R
 import com.profpay.wallet.presentation.ui.theme.isGraphite
+import com.profpay.wallet.presentation.ui.theme.paragraph
 import kotlinx.coroutines.launch
 
 private val safetyRules = listOf(
@@ -108,7 +107,6 @@ internal fun SeedSafetySheet(
                 text = "Никому не сообщайте\nseed-фразу",
                 modifier = Modifier.padding(top = 12.dp, bottom = if (compact) 12.dp else 22.dp),
                 style = MaterialTheme.typography.headlineSmall,
-                lineHeight = 1.14.em,
                 color = colors.onBackground,
                 textAlign = TextAlign.Center,
             )
@@ -124,7 +122,7 @@ internal fun SeedSafetySheet(
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
                             SeedIndex(index + 1)
-                            Text(rule, style = MaterialTheme.typography.bodyMedium, fontSize = 15.sp, lineHeight = 1.4.em)
+                            Text(rule, style = MaterialTheme.typography.paragraph)
                         }
                     }
                 }
@@ -175,7 +173,7 @@ internal fun SeedActionButton(
             disabledContentColor = colors.onSurfaceVariant,
         ),
     ) {
-        Text(label, style = MaterialTheme.typography.bodyLarge, fontSize = 17.sp, textAlign = TextAlign.Center)
+        Text(label, style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.Center)
         Icon(painterResource(R.drawable.pp_forward), null, Modifier.padding(start = 10.dp).size(20.dp))
     }
 }

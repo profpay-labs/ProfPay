@@ -73,7 +73,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.SecureFlagPolicy
 import com.profpay.wallet.R
+import com.profpay.wallet.presentation.ui.theme.detail
+import com.profpay.wallet.presentation.ui.theme.detailStrong
 import com.profpay.wallet.presentation.ui.theme.greenColor
+import com.profpay.wallet.presentation.ui.theme.inlineAction
 import com.profpay.wallet.presentation.ui.theme.isGraphite
 import com.profpay.wallet.security.ProfileRecoveryFile.Companion.MAX_PASSWORD
 import com.profpay.wallet.security.ProfileRecoveryFile.Companion.MIN_PASSWORD
@@ -241,13 +244,13 @@ internal fun ProfileRecoveryFileContent(
             Spacer(Modifier.width(9.dp))
             Text(
                 text = if (creating) "Сохранить файл" else "Восстановить доступ",
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.labelLarge,
                 textAlign = TextAlign.Center,
             )
         }
 
         TextButton(onClick = dismiss, modifier = Modifier.fillMaxWidth()) {
-            Text("Отмена", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            Text("Отмена", style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
         }
     }
 }
@@ -292,8 +295,7 @@ private fun RecoveryFileHeader(fileName: String?, compact: Boolean, dismiss: () 
                 Icon(painterResource(R.drawable.pp_device_recovery_file), null, Modifier.size(17.dp), tint = colors.primary)
                 Text(
                     fileName,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontSize = 13.sp,
+                    style = MaterialTheme.typography.detailStrong,
                     color = colors.primary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -310,7 +312,6 @@ private fun RecoveryFileHeader(fileName: String?, compact: Boolean, dismiss: () 
             modifier = Modifier.padding(top = 9.dp, bottom = if (compact) 11.dp else 17.dp),
             style = MaterialTheme.typography.bodyMedium.copy(lineBreak = LineBreak.Heading),
             color = colors.onSurfaceVariant,
-            lineHeight = 20.sp,
             textAlign = TextAlign.Center,
         )
     }
@@ -333,10 +334,10 @@ private fun PasswordStatus(error: String?, length: Int? = null) {
     ) {
         val icon = if (error == null && length != 0) R.drawable.pp_check else R.drawable.pp_profile_error
         Icon(painterResource(icon), null, Modifier.size(15.dp), tint = color)
-        Text(message, Modifier.weight(1f), color = color, style = MaterialTheme.typography.labelLarge, lineHeight = 17.sp)
+        Text(message, Modifier.weight(1f), color = color, style = MaterialTheme.typography.labelSmall)
 
         if (length != null) {
-            Text("$length / $MAX_PASSWORD", style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
+            Text("$length / $MAX_PASSWORD", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
         }
     }
 }
@@ -353,7 +354,7 @@ private fun ForgotPasswordHint() {
         contentPadding = PaddingValues(horizontal = 2.dp),
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("Забыли пароль?", style = MaterialTheme.typography.bodySmall, fontSize = 13.sp)
+            Text("Забыли пароль?", style = MaterialTheme.typography.inlineAction)
             Icon(painterResource(R.drawable.pp_down), null, Modifier.size(19.dp).graphicsLayer { rotationZ = angle })
         }
     }
@@ -366,10 +367,8 @@ private fun ForgotPasswordHint() {
         Text(
             text = "Если у вас остался доверенный телефон, закройте это окно и подтвердите запрос на нём в разделе «Активные устройства».",
             modifier = Modifier.fillMaxWidth().padding(start = 2.dp, end = 2.dp, bottom = 13.dp),
-            style = MaterialTheme.typography.bodyMedium,
+            style = MaterialTheme.typography.detail,
             color = colors.onSurfaceVariant,
-            fontSize = 13.sp,
-            lineHeight = 19.sp,
         )
     }
 }
@@ -385,10 +384,8 @@ private fun StorageReminder() {
         Icon(painterResource(R.drawable.pp_shield), null, Modifier.size(18.dp), tint = colors.primary)
         Text(
             "Храните файл, пароль и seed-фразу отдельно друг от друга.",
-            style = MaterialTheme.typography.bodyMedium,
+            style = MaterialTheme.typography.detail,
             color = colors.onPrimaryContainer,
-            fontSize = 13.sp,
-            lineHeight = 19.sp,
         )
     }
 }

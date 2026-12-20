@@ -48,7 +48,7 @@ fun AlertDialogWidget(
         },
         title = {
             if (isSmallDialogTitle) {
-                Text(text = dialogTitle, style = MaterialTheme.typography.bodyLarge)
+                Text(text = dialogTitle, style = MaterialTheme.typography.titleSmall)
             } else {
                 Text(text = dialogTitle)
             }

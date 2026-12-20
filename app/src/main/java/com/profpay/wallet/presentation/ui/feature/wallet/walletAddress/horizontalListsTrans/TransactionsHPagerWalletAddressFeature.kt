@@ -15,7 +15,6 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
-import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -26,12 +25,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.profpay.wallet.presentation.ui.components.custom.getBottomPadding
 import com.profpay.wallet.presentation.ui.components.feature.transaction.TransactionCardType
 import com.profpay.wallet.presentation.ui.components.feature.transaction.TransactionHistoryList
 import com.profpay.wallet.presentation.ui.feature.wallet.walletAddress.model.GroupedTransactions
+import com.profpay.wallet.presentation.ui.theme.PreferSingleLine
 import com.profpay.wallet.presentation.ui.theme.isGraphite
 import kotlinx.coroutines.launch
 
@@ -76,11 +77,11 @@ internal fun TransactionsHPagerWalletAddressFeature(
                 ) {
                     BasicText(
                         text = label,
-                        style = MaterialTheme.typography.bodySmall.copy(
+                        style = MaterialTheme.typography.labelLarge.copy(
                             color = if (selected) colors.primary else colors.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
                         ),
-                        autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = 13.sp),
-                        maxLines = 1,
+                        autoSize = PreferSingleLine(maxFontSize = 13.sp, minFontSize = 10.sp),
                     )
                 }
             }

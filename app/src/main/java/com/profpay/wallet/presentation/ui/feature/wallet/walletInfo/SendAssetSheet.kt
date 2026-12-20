@@ -27,7 +27,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
-import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -54,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.profpay.domain.wallet.model.local.TokenLocal
 import com.profpay.wallet.R
+import com.profpay.wallet.presentation.ui.theme.PreferSingleLine
 import com.profpay.wallet.presentation.ui.theme.isGraphite
 import com.profpay.wallet.presentation.viewmodel.dto.TokenName
 import java.math.BigDecimal
@@ -162,8 +162,7 @@ private fun SendAssetHeader(hasAssets: Boolean, onClose: () -> Unit) {
                 BasicText(
                     text = "Отправить",
                     style = MaterialTheme.typography.headlineSmall.copy(color = Color.White),
-                    autoSize = TextAutoSize.StepBased(minFontSize = 14.sp, maxFontSize = 25.sp),
-                    maxLines = 1,
+                    autoSize = PreferSingleLine(maxFontSize = 25.sp, minFontSize = 14.sp),
                 )
                 if (hasAssets) {
                     BasicText(
@@ -171,8 +170,7 @@ private fun SendAssetHeader(hasAssets: Boolean, onClose: () -> Unit) {
                         style = MaterialTheme.typography.bodyMedium.copy(
                             color = if (dark) Color(0xFFCCF9EC) else Color(0xFFDAE9FF),
                         ),
-                        autoSize = TextAutoSize.StepBased(minFontSize = 11.sp, maxFontSize = 14.sp),
-                        maxLines = 1,
+                        autoSize = PreferSingleLine(maxFontSize = 14.sp, minFontSize = 11.sp),
                     )
                 }
             }
@@ -226,8 +224,7 @@ private fun EmptyAssets() {
             text = "Нет доступных средств",
             modifier = Modifier.padding(top = 15.dp),
             color = Color.White,
-            style = MaterialTheme.typography.bodyLarge,
-            fontSize = 17.sp,
+            style = MaterialTheme.typography.titleSmall,
             textAlign = TextAlign.Center,
         )
         Text(

@@ -33,6 +33,7 @@ import com.profpay.wallet.presentation.ui.components.custom.CustomBottomCard
 import com.profpay.wallet.presentation.ui.components.custom.CustomTopAppBar
 import com.profpay.wallet.presentation.ui.components.custom.getBottomPadding
 import com.profpay.wallet.presentation.ui.connection.LocalConnection
+import com.profpay.wallet.presentation.ui.theme.compactScreenHeight
 import com.profpay.wallet.presentation.ui.theme.walletBackdrop
 import java.math.BigDecimal
 
@@ -56,6 +57,7 @@ internal fun HorizontalPagerWalletInfoFeature(
     balance: @Composable () -> Unit,
 ) {
     val bottom = getBottomPadding().dp
+    val compact = compactScreenHeight
     val colors = MaterialTheme.colorScheme
     val recent = remember(transactions) { transactions.asSequence().flatten().take(3).toList() }
 
@@ -75,11 +77,16 @@ internal fun HorizontalPagerWalletInfoFeature(
                             Column(
                                 Modifier.fillMaxWidth()
                                     .background(colors.background, RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp))
-                                    .padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 20.dp + bottom),
+                                    .padding(
+                                        start = 16.dp,
+                                        end = 16.dp,
+                                        top = if (compact) 12.dp else 20.dp,
+                                        bottom = 20.dp + bottom,
+                                    ),
                             ) {
                                 Text(
                                     "Активы",
-                                    Modifier.padding(start = 4.dp, bottom = 14.dp),
+                                    Modifier.padding(start = 4.dp, bottom = if (compact) 8.dp else 14.dp),
                                     style = MaterialTheme.typography.titleMedium,
                                 )
                                 WalletAssets(tokens, changes, rate, hidden, onTokenClick)
@@ -113,7 +120,7 @@ private fun RecentTransactions(
     onTransactionClick: (Long) -> Unit,
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(start = 4.dp, top = 14.dp, bottom = 2.dp),
+        modifier = Modifier.fillMaxWidth().padding(start = 4.dp, top = if (compactScreenHeight) 6.dp else 14.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text("Последние операции", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)

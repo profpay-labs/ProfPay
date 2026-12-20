@@ -39,7 +39,7 @@ fun CustomTabRow(
                 text = {
                     Text(
                         text = title,
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.labelLarge,
                         maxLines = 2,
                     )
                 },

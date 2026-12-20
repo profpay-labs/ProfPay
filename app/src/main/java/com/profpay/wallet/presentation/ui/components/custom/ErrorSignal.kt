@@ -28,9 +28,10 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.profpay.wallet.R
 import com.profpay.wallet.presentation.ui.theme.isGraphite
+import com.profpay.wallet.presentation.ui.theme.paragraph
+import com.profpay.wallet.presentation.ui.theme.sectionTitle
 
 internal class SignalAction(val label: String, val onClick: () -> Unit, val retry: Boolean = false)
 
@@ -78,17 +79,13 @@ internal fun ErrorSignal(
                     Text(
                         text = title,
                         modifier = Modifier.padding(end = 32.dp),
-                        style = MaterialTheme.typography.bodyLarge,
-                        fontSize = 18.sp,
-                        lineHeight = 21.sp,
+                        style = MaterialTheme.typography.sectionTitle,
                         color = colors.onSurface,
                     )
                     Text(
                         text = message,
                         modifier = Modifier.padding(top = 5.dp, end = 10.dp),
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontSize = 15.sp,
-                        lineHeight = 20.sp,
+                        style = MaterialTheme.typography.paragraph,
                         color = colors.onSurfaceVariant,
                     )
                     if (action != null) {
@@ -96,7 +93,7 @@ internal fun ErrorSignal(
                             if (action.retry) {
                                 Icon(painterResource(R.drawable.pp_sync), null, Modifier.padding(end = 7.dp).size(19.dp))
                             }
-                            Text(action.label, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.bodyLarge, fontSize = 16.sp)
+                            Text(action.label, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleSmall)
                             if (!action.retry) {
                                 Icon(painterResource(R.drawable.pp_forward), null, Modifier.padding(start = 7.dp).size(19.dp))
                             }

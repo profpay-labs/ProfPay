@@ -27,11 +27,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.profpay.wallet.R
+import com.profpay.wallet.presentation.ui.theme.detail
 import com.profpay.wallet.presentation.ui.theme.greenColor
+import com.profpay.wallet.presentation.ui.theme.listTitle
 
 @Composable
 internal fun SettingsDivider() {
@@ -91,8 +91,7 @@ private fun SettingsValue(value: String, active: Boolean) {
         if (active) Box(Modifier.size(6.dp).background(colors.greenColor, CircleShape))
         Text(
             text = value,
-            style = MaterialTheme.typography.bodyMedium,
-            fontSize = 13.sp,
+            style = MaterialTheme.typography.detail,
             color = if (active) colors.greenColor else colors.onSurfaceVariant,
         )
     }
@@ -121,8 +120,7 @@ internal fun SettingsSwitch(
             if (subtitle != null) {
                 Text(
                     text = subtitle,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontSize = 13.sp,
+                    style = MaterialTheme.typography.detail,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -147,9 +145,7 @@ private fun SettingsTitle(title: String, modifier: Modifier = Modifier) {
     Text(
         text = title,
         modifier = modifier,
-        style = MaterialTheme.typography.bodyMedium,
-        fontSize = 15.sp,
-        fontWeight = FontWeight.Medium,
+        style = MaterialTheme.typography.listTitle,
         color = MaterialTheme.colorScheme.onSurface,
     )
 }

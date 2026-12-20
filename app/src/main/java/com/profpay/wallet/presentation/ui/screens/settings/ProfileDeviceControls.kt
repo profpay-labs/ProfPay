@@ -23,12 +23,12 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.profpay.data.user.dto.PendingProfileDevice
 import com.profpay.data.user.dto.ProfileProtectionStatus
 import com.profpay.wallet.presentation.ui.feature.settings.DeviceAccessSheet
 import com.profpay.wallet.presentation.ui.feature.settings.DeviceAction
 import com.profpay.wallet.presentation.ui.feature.settings.DeviceNote
+import com.profpay.wallet.presentation.ui.theme.detail
 import com.profpay.wallet.presentation.ui.theme.isGraphite
 
 @Composable
@@ -57,9 +57,7 @@ internal fun MergeRequestDetails(
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Text(
                     "Все кошельки этого профиля перейдут в профиль с адресом",
-                    style = MaterialTheme.typography.bodyMedium.copy(lineBreak = LineBreak.Heading),
-                    fontSize = 13.5.sp,
-                    lineHeight = 19.sp,
+                    style = MaterialTheme.typography.detail.copy(lineBreak = LineBreak.Heading),
                     color = colors.onSurfaceVariant,
                     textAlign = TextAlign.Center,
                 )
@@ -69,8 +67,6 @@ internal fun MergeRequestDetails(
                     text = target,
                     style = MaterialTheme.typography.labelMedium,
                     fontFamily = FontFamily.Monospace,
-                    fontSize = 12.sp,
-                    lineHeight = 17.sp,
                     color = colors.primary,
                     textAlign = TextAlign.Center,
                 )
@@ -129,7 +125,7 @@ internal fun DecisionButtons(
                 contentColor = if (colors.isGraphite) Color(0xFFFFABA2) else Color(0xFFB43B32),
             ),
         ) {
-            Text(reject, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
+            Text(reject, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center)
         }
 
         Button(
@@ -139,7 +135,7 @@ internal fun DecisionButtons(
             enabled = canAccept,
             contentPadding = PaddingValues(8.dp),
         ) {
-            Text(accept, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
+            Text(accept, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center)
         }
     }
 }

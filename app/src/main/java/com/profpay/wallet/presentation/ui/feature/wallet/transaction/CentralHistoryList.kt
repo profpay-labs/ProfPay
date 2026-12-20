@@ -40,14 +40,15 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.profpay.wallet.R
 import com.profpay.wallet.presentation.ui.components.custom.getBottomPadding
 import com.profpay.wallet.presentation.ui.components.feature.transaction.TransactionCardType
 import com.profpay.wallet.presentation.ui.components.feature.transaction.UnifiedTransactionCard
 import com.profpay.wallet.presentation.ui.feature.wallet.walletSots.sotBackground
 import com.profpay.wallet.presentation.ui.feature.wallet.walletSots.sotDigit
+import com.profpay.wallet.presentation.ui.theme.compactAction
 import com.profpay.wallet.presentation.ui.theme.greenColor
+import com.profpay.wallet.presentation.ui.theme.listTitle
 import com.profpay.wallet.presentation.viewmodel.wallet.transaction.CentralDay
 import com.profpay.wallet.presentation.viewmodel.wallet.transaction.CentralHistory
 import kotlinx.coroutines.launch
@@ -197,17 +198,15 @@ private fun CentralDayHeader(
                 Text(
                     text = label,
                     modifier = Modifier.clearAndSetSemantics { contentDescription = "${day.date.dayOfMonth} $label" },
-                    style = styles.bodyLarge,
-                    fontSize = 15.sp,
+                    style = styles.compactAction,
                     color = colors.onSurface,
                 )
-                Text(transferCount(day.transactions.size), style = styles.labelLarge, color = colors.onSurfaceVariant)
+                Text(transferCount(day.transactions.size), style = styles.labelSmall, color = colors.onSurfaceVariant)
             }
 
             Text(
                 text = total,
-                style = styles.bodySmall,
-                fontSize = 15.sp,
+                style = styles.listTitle,
                 color = if (!hidden && day.changeSun?.signum() == 1) colors.greenColor else colors.onSurface,
             )
         }

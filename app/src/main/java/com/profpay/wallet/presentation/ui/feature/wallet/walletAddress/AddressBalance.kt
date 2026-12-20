@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.text.BasicText
-import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -27,11 +26,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.profpay.core.common.converter.toTokenAmount
 import com.profpay.domain.wallet.model.local.WalletAddressLocal
@@ -42,6 +41,8 @@ import com.profpay.wallet.presentation.ui.feature.wallet.walletSots.sotDigit
 import com.profpay.wallet.presentation.ui.feature.wallet.walletSots.sotTitle
 import com.profpay.wallet.presentation.ui.shared.utils.feeAmount
 import com.profpay.wallet.presentation.ui.shared.utils.formatAddress
+import com.profpay.wallet.presentation.ui.theme.PreferSingleLine
+import com.profpay.wallet.presentation.ui.theme.detail
 import com.profpay.wallet.presentation.ui.theme.isGraphite
 import com.profpay.wallet.presentation.viewmodel.dto.TokenName
 import java.math.BigInteger
@@ -62,10 +63,11 @@ internal fun AddressBalance(
 
     Column(modifier.padding(horizontal = 20.dp)) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val compact = maxWidth < 320.dp
+            val compact = maxWidth.value / LocalDensity.current.fontScale < 320f
 
             Row(
                 modifier = Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
@@ -79,15 +81,14 @@ internal fun AddressBalance(
                         BasicText(
                             text = amount,
                             modifier = Modifier.weight(1f, fill = false).alignByBaseline(),
-                            style = styles.displayMedium.copy(color = Color.White, letterSpacing = (-0.035).em),
-                            autoSize = TextAutoSize.StepBased(minFontSize = 12.sp, maxFontSize = 39.sp),
-                            maxLines = 1,
+                            style = styles.displayMedium.copy(color = Color.White),
+                            autoSize = PreferSingleLine(maxFontSize = 39.sp),
                         )
                         Text(
                             text = token.tokenName,
                             modifier = Modifier.alignByBaseline(),
                             style = styles.titleMedium,
-                            fontSize = if (amount.length > 9) 15.sp else 21.sp,
+                            fontSize = if (compact || amount.length > 9) 15.sp else 20.sp,
                             color = Color.White,
                         )
                     }
@@ -103,8 +104,7 @@ internal fun AddressBalance(
                             text = formatAddress(cell.address, if (compact) 5 else 7),
                             modifier = Modifier.weight(1f, fill = false),
                             color = Color.White.copy(alpha = 0.9f),
-                            style = styles.bodyMedium,
-                            fontSize = 13.sp,
+                            style = styles.detail,
                             maxLines = 1,
                             overflow = TextOverflow.MiddleEllipsis,
                         )

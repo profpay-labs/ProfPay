@@ -66,7 +66,11 @@ import com.profpay.wallet.presentation.ui.components.custom.SuccessCapsuleSpace
 import com.profpay.wallet.presentation.ui.components.custom.WalletMessages
 import com.profpay.wallet.presentation.ui.connection.ConnectionCapsule
 import com.profpay.wallet.presentation.ui.feature.wallet.walletSots.sotTitle
+import com.profpay.wallet.presentation.ui.theme.compactAction
+import com.profpay.wallet.presentation.ui.theme.detail
+import com.profpay.wallet.presentation.ui.theme.detailStrong
 import com.profpay.wallet.presentation.ui.theme.isGraphite
+import com.profpay.wallet.presentation.ui.theme.paragraph
 import com.profpay.wallet.presentation.viewmodel.wallet.ReceiveState
 
 private val ActionShadow = Color(0x46213A61)
@@ -211,8 +215,7 @@ private fun NetworkNotice() {
         Icon(painterResource(R.drawable.pp_settings_verified), null, Modifier.size(17.dp), tint)
         Text(
             text = "Используйте только сеть TRON",
-            style = MaterialTheme.typography.bodyMedium,
-            fontSize = 13.sp,
+            style = MaterialTheme.typography.detail,
             color = tint,
         )
     }
@@ -260,7 +263,7 @@ private fun ReceiveHeader(onBack: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Image(painterResource(R.drawable.trx_tron), null, Modifier.size(20.dp))
-            Text("TRON", color = Color.White, style = MaterialTheme.typography.bodySmall, fontSize = 13.sp)
+            Text("TRON", color = Color.White, style = MaterialTheme.typography.detailStrong)
         }
     }
 }
@@ -272,15 +275,14 @@ private fun CellLabel(title: String, walletName: String?) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text(title, style = MaterialTheme.typography.titleMedium, fontSize = 19.sp, color = Color.White)
+        Text(title, style = MaterialTheme.typography.titleMedium, color = Color.White)
 
         if (!walletName.isNullOrBlank()) {
             Spacer(Modifier.size(4.dp).background(Color.White.copy(alpha = 0.75f), CircleShape))
             Text(
                 walletName,
                 modifier = Modifier.weight(1f, fill = false),
-                style = MaterialTheme.typography.bodyMedium,
-                fontSize = 15.sp,
+                style = MaterialTheme.typography.paragraph,
                 color = Color.White.copy(alpha = 0.88f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -342,9 +344,8 @@ internal fun CopyAddressButton(onCopy: () -> Unit, modifier: Modifier = Modifier
         Icon(painterResource(R.drawable.pp_copy), null, Modifier.size(20.dp), tint = colors.onPrimary)
         Text(
             text = "Скопировать адрес",
-            style = MaterialTheme.typography.bodyLarge,
+            style = MaterialTheme.typography.compactAction,
             color = colors.onPrimary,
-            fontSize = 15.sp,
             textAlign = TextAlign.Center,
         )
     }

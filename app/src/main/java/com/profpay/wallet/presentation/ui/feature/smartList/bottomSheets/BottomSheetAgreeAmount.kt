@@ -43,7 +43,6 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewModelScope
 import com.profpay.core.common.converter.toSunAmount
 import com.profpay.core.common.converter.toTokenAmount
@@ -104,8 +103,7 @@ fun bottomSheetAgreeAmount(
                         Spacer(modifier = Modifier.size(40.dp))
                         Text(
                             text = "Введите сумму",
-                            fontSize = 30.sp,
-                            fontWeight = FontWeight.SemiBold,
+                            style = MaterialTheme.typography.headlineLarge,
                         )
                     }
                     Row(
@@ -136,8 +134,7 @@ fun bottomSheetAgreeAmount(
                 ) {
                     Text(
                         text = "Сумма продавцу",
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        style = MaterialTheme.typography.titleMedium,
                     )
                 }
 //              Row 3
@@ -223,8 +220,7 @@ fun bottomSheetAgreeAmount(
                 ) {
                     Text(
                         text = "Сумма покупателю",
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        style = MaterialTheme.typography.titleMedium,
                     )
                 }
 //              Row 5
@@ -361,8 +357,7 @@ fun bottomSheetAgreeAmount(
                 ) {
                     Text(
                         text = "Отправить на рассмотрение",
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        style = MaterialTheme.typography.titleSmall,
                     )
                 }
             }

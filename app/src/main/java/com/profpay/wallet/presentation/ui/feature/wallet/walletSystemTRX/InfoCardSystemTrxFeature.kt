@@ -30,18 +30,19 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.profpay.wallet.R
 import com.profpay.wallet.presentation.ui.feature.wallet.CreateSystemAddressSheet
+import com.profpay.wallet.presentation.ui.theme.detail
 import com.profpay.wallet.presentation.ui.theme.greenColor
+import com.profpay.wallet.presentation.ui.theme.listTitle
+import com.profpay.wallet.presentation.ui.theme.sectionTitle
 
 @Composable
 internal fun ReserveSectionTitle(title: String, modifier: Modifier = Modifier) {
     Text(
         text = title,
         modifier = modifier.padding(start = 3.dp, top = 3.dp).semantics { heading() },
-        style = MaterialTheme.typography.titleMedium,
-        fontSize = 18.sp,
+        style = MaterialTheme.typography.sectionTitle,
         color = MaterialTheme.colorScheme.onBackground,
     )
 }
@@ -182,9 +183,7 @@ private fun BackupHint() {
 
         Text(
             text = "Для восстановления нужны файл и seed-фраза выбранного кошелька. Храните их отдельно.",
-            style = MaterialTheme.typography.bodyMedium,
-            fontSize = 13.sp,
-            lineHeight = 18.sp,
+            style = MaterialTheme.typography.detail,
             color = colors.onSurfaceVariant,
         )
     }
@@ -236,9 +235,9 @@ private fun ReserveRow(
         )
 
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge, fontSize = 15.sp)
+            Text(title, style = MaterialTheme.typography.listTitle)
             if (description != null) {
-                Text(description, style = MaterialTheme.typography.bodyMedium, fontSize = 13.sp, color = colors.onSurfaceVariant)
+                Text(description, style = MaterialTheme.typography.detail, color = colors.onSurfaceVariant)
             }
         }
 

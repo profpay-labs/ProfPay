@@ -20,10 +20,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.profpay.wallet.R
 import com.profpay.wallet.presentation.ui.shared.utils.feeAmount
 import com.profpay.wallet.presentation.ui.shared.utils.tokenAmount
+import com.profpay.wallet.presentation.ui.theme.compactScreenHeight
+import com.profpay.wallet.presentation.ui.theme.detail
 import com.profpay.wallet.presentation.viewmodel.dto.TokenName
 import java.math.BigDecimal
 
@@ -43,7 +44,7 @@ internal fun SendTransferDetails(
     val total = amount?.takeIf { it.signum() > 0 }
     val usdt = token == TokenName.USDT
 
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(9.dp)) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(if (compactScreenHeight) 6.dp else 9.dp)) {
         Text(
             text = "Детали перевода",
             style = MaterialTheme.typography.bodySmall,
@@ -77,12 +78,13 @@ private fun TransferDetail(
     highlighted: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
+    val compact = compactScreenHeight
 
     FlowRow(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 46.dp)
-            .padding(vertical = 8.dp),
+            .heightIn(min = if (compact) 32.dp else 46.dp)
+            .padding(vertical = if (compact) 5.dp else 8.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
     ) {
@@ -92,7 +94,7 @@ private fun TransferDetail(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(painterResource(icon), null, Modifier.size(17.dp), tint = colors.primary)
-            Text(label, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium, fontSize = 13.sp)
+            Text(label, color = colors.onSurfaceVariant, style = MaterialTheme.typography.detail)
         }
         Text(
             text = value,

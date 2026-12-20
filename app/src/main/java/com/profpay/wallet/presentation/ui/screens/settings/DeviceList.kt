@@ -54,7 +54,7 @@ internal fun DeviceGroup(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.bodyLarge, color = colors.onBackground)
+            Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall, color = colors.onBackground)
 
             if (count != null) {
                 Text(
@@ -111,8 +111,8 @@ internal fun DeviceRow(device: LinkedDevice, onClick: () -> Unit) {
 
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             DeviceName(device.model ?: "Устройство Android")
-            Text(subtitle, style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
-            device.ip?.let { Text(it, color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelLarge) }
+            Text(subtitle, style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+            device.ip?.let { Text(it, color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelSmall) }
         }
 
         DeviceChevron()
@@ -182,7 +182,7 @@ internal fun AccessRow(
 
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             DeviceName(title)
-            if (subtitle != null) Text(subtitle, color = tone, style = MaterialTheme.typography.labelLarge, lineHeight = 16.sp)
+            if (subtitle != null) Text(subtitle, color = tone, style = MaterialTheme.typography.labelSmall)
         }
 
         if (onClick != null) DeviceChevron()
@@ -194,7 +194,6 @@ private fun DeviceName(text: String) {
     Text(
         text,
         style = MaterialTheme.typography.bodySmall,
-        fontSize = 14.5.sp,
         letterSpacing = (-.36).sp,
         color = MaterialTheme.colorScheme.onSurface,
     )

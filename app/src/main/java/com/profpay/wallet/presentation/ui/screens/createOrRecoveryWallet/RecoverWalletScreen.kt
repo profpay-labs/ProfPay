@@ -67,6 +67,7 @@ import com.profpay.wallet.presentation.ui.feature.createOrRecoveryWallet.Recover
 import com.profpay.wallet.presentation.ui.feature.createOrRecoveryWallet.RecoveryWordInput
 import com.profpay.wallet.presentation.ui.feature.createOrRecoveryWallet.SeedActionButton
 import com.profpay.wallet.presentation.ui.feature.splash.prismBackdrop
+import com.profpay.wallet.presentation.ui.theme.detail
 import com.profpay.wallet.presentation.ui.theme.isGraphite
 import com.profpay.wallet.presentation.ui.widgets.SeedStatusBar
 import com.profpay.wallet.presentation.ui.widgets.SeedTopBar
@@ -205,7 +206,7 @@ internal fun RecoveryContent(
                         } else {
                             BasicText(
                                 text = if (verificationAddress == null) "Восстановление" else "Проверка копии",
-                                style = MaterialTheme.typography.bodyLarge.copy(color = Color.White),
+                                style = MaterialTheme.typography.titleSmall.copy(color = Color.White),
                                 maxLines = 1,
                                 autoSize = TextAutoSize.StepBased(10.sp, 16.sp),
                             )
@@ -255,7 +256,7 @@ internal fun RecoveryContent(
                     Text(
                         verificationAddress ?: "Никому не сообщайте seed-фразу",
                         Modifier.padding(vertical = 10.dp),
-                        fontSize = 13.sp,
+                        style = MaterialTheme.typography.detail,
                         color = colors.onSurfaceVariant,
                     )
                     SeedActionButton(

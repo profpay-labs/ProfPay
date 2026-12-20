@@ -61,7 +61,7 @@ private fun DealAction(
         Text(
             text = title,
             modifier = Modifier.heightIn(min = 48.dp).padding(horizontal = 8.dp, vertical = 14.dp),
-            style = MaterialTheme.typography.bodySmall,
+            style = MaterialTheme.typography.labelLarge,
             textAlign = TextAlign.Center,
         )
     }

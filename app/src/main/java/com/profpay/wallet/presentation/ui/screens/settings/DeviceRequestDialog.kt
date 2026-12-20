@@ -60,7 +60,6 @@ import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.profpay.data.user.dto.PendingProfileDevice
@@ -160,8 +159,6 @@ private fun RouteHeader(merging: Boolean, compact: Boolean, close: () -> Unit) {
                         "Ожидает разрешения",
                         color = Color.White,
                         style = MaterialTheme.typography.labelMedium,
-                        fontSize = 12.5.sp,
-                        lineHeight = 17.sp,
                         textAlign = TextAlign.Center,
                     )
                 }
@@ -270,8 +267,7 @@ private fun RequestDetails(
         Text(
             "$action?",
             modifier = Modifier.semantics { heading() },
-            style = MaterialTheme.typography.titleMedium,
-            fontSize = 21.5.sp,
+            style = MaterialTheme.typography.titleLarge,
             textAlign = TextAlign.Center,
         )
 
@@ -292,7 +288,7 @@ private fun RequestDetails(
         )
 
         TextButton(onClick = { decide(false) }, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
-            Text("Отклонить запрос", color = colors.error, style = MaterialTheme.typography.bodySmall)
+            Text("Отклонить запрос", color = colors.error, style = MaterialTheme.typography.labelLarge)
         }
     }
 }
@@ -312,8 +308,6 @@ private fun LoginRequestDetails(request: PendingProfileDevice) {
         style = MaterialTheme.typography.bodyMedium.copy(lineBreak = LineBreak.Heading),
         color = colors.onSurfaceVariant,
         textAlign = TextAlign.Center,
-        fontSize = 13.5.sp,
-        lineHeight = 19.sp,
     )
 
     LoginFacts(

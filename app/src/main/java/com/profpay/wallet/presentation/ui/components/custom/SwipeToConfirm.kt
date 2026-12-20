@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
-import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -55,10 +54,12 @@ import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.profpay.wallet.R
 import com.profpay.wallet.presentation.ui.extensions.protectFromTapjacking
+import com.profpay.wallet.presentation.ui.theme.PreferSingleLine
 import com.profpay.wallet.presentation.ui.theme.isGraphite
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
@@ -220,9 +221,8 @@ internal fun SwipeToConfirm(
 
         BasicText(
             text = if (short) "Сдвиньте вправо" else label,
-            style = MaterialTheme.typography.bodySmall.copy(color = ink),
-            maxLines = 1,
-            autoSize = TextAutoSize.StepBased(minFontSize = 11.sp, maxFontSize = if (primary) 16.sp else 14.sp),
+            style = MaterialTheme.typography.labelLarge.copy(color = ink, textAlign = TextAlign.Center),
+            autoSize = PreferSingleLine(maxFontSize = if (primary) 16.sp else 14.sp, minFontSize = 11.sp),
             modifier = Modifier
                 .then(
                     if (showHandle) {

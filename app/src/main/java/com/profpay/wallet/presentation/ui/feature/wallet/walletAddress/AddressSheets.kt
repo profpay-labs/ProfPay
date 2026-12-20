@@ -204,7 +204,7 @@ private fun SheetOption(
         } else {
             Image(painterResource(icon), null, Modifier.size(21.dp))
         }
-        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = colors.onSurface)
+        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, color = colors.onSurface)
 
         if (selected == true) {
             Icon(Icons.Default.Check, null, Modifier.size(17.dp), tint = colors.primary)

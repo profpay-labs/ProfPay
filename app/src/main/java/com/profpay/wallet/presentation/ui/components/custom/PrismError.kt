@@ -146,14 +146,14 @@ internal fun PrismError(
                         Text(
                             text = title,
                             modifier = Modifier.padding(top = 14.dp).semantics { heading() },
-                            style = styles.headlineSmall.copy(fontSize = 23.sp, lineHeight = 27.sp, lineBreak = LineBreak.Heading),
+                            style = styles.headlineSmall,
                             textAlign = TextAlign.Center,
                             color = colors.onSurface,
                         )
                         Text(
                             text = message,
                             modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 10.dp, bottom = 23.dp),
-                            style = styles.bodyMedium.copy(fontSize = 16.sp, lineHeight = 22.sp, lineBreak = LineBreak.Heading),
+                            style = styles.bodyMedium.copy(fontSize = 16.sp, lineBreak = LineBreak.Heading),
                             textAlign = TextAlign.Center,
                             color = colors.onSurfaceVariant,
                         )
@@ -168,7 +168,7 @@ internal fun PrismError(
                             shape = shape,
                             colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent),
                         ) {
-                            Text(actionLabel, Modifier.weight(1f, fill = false), style = styles.bodyLarge, textAlign = TextAlign.Center)
+                            Text(actionLabel, Modifier.weight(1f, fill = false), style = styles.titleSmall, textAlign = TextAlign.Center)
                             if (actionIcon != null) {
                                 Icon(painterResource(actionIcon), null, Modifier.padding(start = 8.dp).size(21.dp))
                             }

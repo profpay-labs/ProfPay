@@ -22,6 +22,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import com.profpay.wallet.R
 import com.profpay.wallet.presentation.ui.extensions.protectFromTapjacking
+import com.profpay.wallet.presentation.ui.theme.compactScreenHeight
 import com.profpay.wallet.presentation.ui.theme.isGraphite
 
 @Composable
@@ -41,7 +42,7 @@ internal fun ButtonSendFeature(
     Column(
         modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(11.dp),
+        verticalArrangement = Arrangement.spacedBy(if (compactScreenHeight) 6.dp else 11.dp),
     ) {
         Button(
             onClick = onClick,
@@ -62,7 +63,7 @@ internal fun ButtonSendFeature(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Далее", style = MaterialTheme.typography.bodyLarge)
+                Text("Далее", style = MaterialTheme.typography.titleSmall)
                 Icon(painterResource(R.drawable.pp_forward), null, Modifier.size(21.dp))
             }
         }
@@ -75,7 +76,7 @@ internal fun ButtonSendFeature(
             Text(
                 text = "Подтверждение на следующем шаге",
                 color = colors.onSurfaceVariant,
-                style = MaterialTheme.typography.labelLarge,
+                style = MaterialTheme.typography.labelSmall,
             )
         }
     }

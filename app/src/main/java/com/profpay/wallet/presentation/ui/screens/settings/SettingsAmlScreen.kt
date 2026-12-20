@@ -9,7 +9,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.core.content.edit
 import com.profpay.core.common.WalletSpace
 import com.profpay.wallet.PrefKeys.AUTO_CHECK_AML
@@ -20,6 +19,7 @@ import com.profpay.wallet.presentation.ui.feature.settings.SettingsLayout
 import com.profpay.wallet.presentation.ui.feature.settings.SettingsRow
 import com.profpay.wallet.presentation.ui.feature.settings.SettingsSwitch
 import com.profpay.wallet.presentation.ui.shared.sharedPref
+import com.profpay.wallet.presentation.ui.theme.detail
 import com.profpay.wallet.security.EmergencyPrivacy
 
 @Composable
@@ -62,9 +62,7 @@ fun SettingsAmlScreen(goToBack: () -> Unit) {
                 Text("Где найти отчёт", style = MaterialTheme.typography.bodySmall)
                 Text(
                     text = "Откройте входящий перевод в истории. В разделе AML доступны оценка риска, расшифровка и PDF.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontSize = 13.sp,
-                    lineHeight = 19.sp,
+                    style = MaterialTheme.typography.detail,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }

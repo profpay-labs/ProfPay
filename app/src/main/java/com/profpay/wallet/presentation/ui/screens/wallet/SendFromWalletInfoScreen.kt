@@ -44,6 +44,7 @@ import com.profpay.wallet.presentation.ui.feature.wallet.send.SendWarningTextFea
 import com.profpay.wallet.presentation.ui.feature.wallet.send.TextFieldForSendFeature
 import com.profpay.wallet.presentation.ui.feature.wallet.send.bottomsheet.BottomSheetTransferConfirmation
 import com.profpay.wallet.presentation.ui.feature.wallet.walletInfo.sendAssetBackdrop
+import com.profpay.wallet.presentation.ui.theme.compactScreenHeight
 import com.profpay.wallet.presentation.ui.theme.isGraphite
 import com.profpay.wallet.presentation.viewmodel.dto.TokenName
 import com.profpay.wallet.presentation.viewmodel.dto.transfer.TransferUiEvent
@@ -170,6 +171,9 @@ internal fun SendForm(
     messages: WalletMessages = rememberWalletMessages(),
 ) {
     val colors = MaterialTheme.colorScheme
+    val compact = compactScreenHeight
+    val sectionPadding = if (compact) 5.dp else 10.dp
+
     val quantity = amount.toBigDecimalOrNull()
     val canContinue = commission != null && !estimating && !invalidAddress && warning == null &&
         address.isNotBlank() && quantity != null && quantity.signum() > 0 && quantity <= balance
@@ -195,14 +199,14 @@ internal fun SendForm(
                 balance = balance,
                 onSumChange = onAmountChange,
                 trxRate = rate,
-                modifier = Modifier.padding(start = 22.dp, end = 20.dp, bottom = 17.dp),
+                modifier = Modifier.padding(start = 22.dp, end = 20.dp, bottom = if (compact) 9.dp else 17.dp),
             )
 
             Column(
                 Modifier
                     .fillMaxWidth()
                     .background(colors.background, RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp))
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                    .padding(horizontal = 16.dp, vertical = sectionPadding),
             ) {
                 SendAmountPresets(balance, quantity, onAmountChange)
                 SendWarningTextFeature(warning)
@@ -218,7 +222,7 @@ internal fun SendForm(
                     amount = quantity,
                     estimating = estimating,
                     commission = commission,
-                    modifier = Modifier.padding(top = 20.dp),
+                    modifier = Modifier.padding(top = if (compact) 10.dp else 20.dp),
                 )
             }
 
@@ -235,7 +239,7 @@ internal fun SendForm(
                     .fillMaxWidth()
                     .background(colors.background)
                     .windowInsetsPadding(WindowInsets(bottom = bottomPadding))
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                    .padding(horizontal = 16.dp, vertical = sectionPadding),
             )
         }
     }

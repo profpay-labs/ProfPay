@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
-import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -36,6 +35,8 @@ import androidx.compose.ui.unit.sp
 import com.profpay.wallet.R
 import com.profpay.wallet.presentation.ui.feature.wallet.walletSystem.primaryWalletCardColors
 import com.profpay.wallet.presentation.ui.feature.wallet.walletSystem.walletArtwork
+import com.profpay.wallet.presentation.ui.theme.PreferSingleLine
+import com.profpay.wallet.presentation.ui.theme.detail
 import com.profpay.wallet.presentation.ui.theme.isGraphite
 
 @Composable
@@ -69,12 +70,11 @@ internal fun ReserveCard(address: String, balance: String, onCopy: () -> Unit, m
                     append(balance)
                     withStyle(SpanStyle(fontSize = 0.6.em)) { append(" TRX") }
                 },
-                style = type.displayMedium.copy(color = colors.title, letterSpacing = (-0.04).em),
-                autoSize = TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = 32.sp),
-                maxLines = 1,
+                style = type.displayMedium.copy(color = colors.title),
+                autoSize = PreferSingleLine(maxFontSize = 32.sp),
             )
 
-            Text("Для всех кошельков", style = type.bodyMedium, color = colors.detail, fontSize = 13.sp)
+            Text("Для всех кошельков", style = type.detail, color = colors.detail)
         }
 
         val addressShape = RoundedCornerShape(14.dp)
@@ -95,8 +95,7 @@ internal fun ReserveCard(address: String, balance: String, onCopy: () -> Unit, m
                 text = if (address.length > 16) address.take(8) + "…" + address.takeLast(8) else address,
                 modifier = Modifier.weight(1f),
                 style = type.bodyMedium.copy(color = colors.title, letterSpacing = 0.15.sp),
-                autoSize = TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = 15.sp),
-                maxLines = 1,
+                autoSize = PreferSingleLine(maxFontSize = 15.sp, minFontSize = 11.sp),
             )
             Icon(painterResource(R.drawable.pp_copy), "Скопировать адрес", Modifier.size(19.dp), tint = colors.title)
         }

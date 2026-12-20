@@ -66,6 +66,7 @@ import com.profpay.wallet.presentation.ui.connection.LocalConnection
 import com.profpay.wallet.presentation.ui.feature.wallet.walletSots.sotBackground
 import com.profpay.wallet.presentation.ui.feature.wallet.walletSots.sotDigit
 import com.profpay.wallet.presentation.ui.theme.isGraphite
+import com.profpay.wallet.presentation.ui.theme.listTitle
 import com.profpay.wallet.presentation.ui.theme.walletBackdrop
 import kotlinx.coroutines.flow.first
 
@@ -116,8 +117,7 @@ internal fun AgreementSections(
                     Text(
                         "Соглашение",
                         modifier = Modifier.weight(1f).semantics { heading() },
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontSize = 22.sp,
+                        style = MaterialTheme.typography.titleLarge,
                         color = colors.onBackground,
                     )
                     Text(
@@ -179,7 +179,7 @@ private fun AgreementHeader(onBack: () -> Unit, largeText: Boolean) {
                 BasicText(
                     text = if (largeText) "Соглашение" else "Добро пожаловать\nв ProfPay",
                     modifier = Modifier.semantics { heading() },
-                    style = MaterialTheme.typography.headlineSmall.copy(color = Color.White, lineHeight = 1.14.em),
+                    style = MaterialTheme.typography.headlineSmall.copy(color = Color.White),
                     autoSize = TextAutoSize.StepBased(minFontSize = 14.sp, maxFontSize = 24.sp),
                     maxLines = if (largeText) 1 else 2,
                 )
@@ -249,9 +249,8 @@ private fun AgreementSection(
         Text(
             text = paragraphs.first(),
             modifier = Modifier.weight(1f),
-            style = MaterialTheme.typography.bodyLarge.copy(hyphens = Hyphens.Auto, localeList = LocaleList("ru")),
+            style = MaterialTheme.typography.listTitle.copy(hyphens = Hyphens.Auto, localeList = LocaleList("ru")),
             fontWeight = FontWeight.Medium,
-            fontSize = 15.sp,
             letterSpacing = (-0.35).sp,
             color = tint,
         )
@@ -282,8 +281,12 @@ private fun AgreementSection(
                             addStyle(SpanStyle(color = colors.primary, fontWeight = FontWeight.SemiBold), 0, end)
                         }
                     },
-                    style = MaterialTheme.typography.titleSmall.copy(hyphens = Hyphens.Auto, localeList = LocaleList("ru")),
-                    lineHeight = 24.sp,
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontSize = 16.sp,
+                        hyphens = Hyphens.Auto,
+                        localeList = LocaleList("ru"),
+                    ),
+                    lineHeight = 1.5.em,
                     color = colors.onSurface,
                 )
             }

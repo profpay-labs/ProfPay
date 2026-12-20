@@ -27,12 +27,13 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.profpay.wallet.R
+import com.profpay.wallet.presentation.ui.theme.compactScreenHeight
 
 @Composable
 internal fun IsEmptyListSmartContract(onOpenBot: () -> Unit, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
+    val compact = compactScreenHeight
     val flight = rememberInfiniteTransition(label = "Самолётик")
     val scale = flight.animateFloat(
         initialValue = 1f,
@@ -43,12 +44,14 @@ internal fun IsEmptyListSmartContract(onOpenBot: () -> Unit, modifier: Modifier 
 
     Surface(modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), color = colors.surface) {
         Column(
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 20.dp),
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = if (compact) 12.dp else 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
             DealPlane(
-                Modifier.widthIn(max = 218.dp).fillMaxWidth()
+                Modifier
+                    .widthIn(max = if (compact) 136.dp else 218.dp)
+                    .fillMaxWidth()
                     .clearAndSetSemantics { }
                     .clickable(onClick = onOpenBot)
                     .graphicsLayer {
@@ -61,14 +64,12 @@ internal fun IsEmptyListSmartContract(onOpenBot: () -> Unit, modifier: Modifier 
                 text = "Сделок пока нет",
                 modifier = Modifier.padding(top = 11.dp),
                 style = MaterialTheme.typography.titleMedium,
-                fontSize = 19.sp,
                 textAlign = TextAlign.Center,
             )
             Text(
                 text = "Создайте первую сделку в боте ProfPay.\nОна появится здесь.",
-                modifier = Modifier.padding(top = 8.dp, bottom = 22.dp),
+                modifier = Modifier.padding(top = 8.dp, bottom = if (compact) 12.dp else 22.dp),
                 style = MaterialTheme.typography.bodyMedium,
-                lineHeight = 20.sp,
                 color = colors.onSurfaceVariant,
                 textAlign = TextAlign.Center,
             )
@@ -86,7 +87,7 @@ internal fun IsEmptyListSmartContract(onOpenBot: () -> Unit, modifier: Modifier 
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(painterResource(R.drawable.icon_telegram), null, Modifier.size(18.dp))
-                    Text("Открыть Telegram-бота", style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
+                    Text("Открыть Telegram-бота", style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center)
                 }
             }
         }

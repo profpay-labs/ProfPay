@@ -30,6 +30,7 @@ import com.profpay.core.network.monitor.NetworkMonitor
 import com.profpay.core.security.lock.AppLockManager
 import com.profpay.data.transfer.service.HistorySync
 import com.profpay.domain.wallet.ActiveWalletManager
+import com.profpay.wallet.backup.WalletBackups
 import com.profpay.wallet.initializer.AppInitializer
 import com.profpay.wallet.initializer.MarketSync
 import com.profpay.wallet.notification.NotificationOpenViewModel
@@ -76,6 +77,8 @@ open class MainActivity : FragmentActivity() {
     lateinit var appLockManager: AppLockManager
 
     @Inject lateinit var history: HistorySync
+
+    @Inject internal lateinit var backups: dagger.Lazy<WalletBackups>
 
     @Inject lateinit var wallets: ActiveWalletManager
 
@@ -218,7 +221,14 @@ open class MainActivity : FragmentActivity() {
                 ) { id, locked, online ->
                     id.takeIf { online && !locked && it > 0 }
                 }.distinctUntilChanged().collectLatest { id ->
-                    if (id != null) withContext(Dispatchers.IO) { history.observe(id) }
+                    if (id == null) return@collectLatest
+
+                    coroutineScope {
+                        if (WalletSpace.current == WalletSpace.Primary) {
+                            launch { backups.get().observe() }
+                        }
+                        withContext(Dispatchers.IO) { history.observe(id) }
+                    }
                 }
             }
         }

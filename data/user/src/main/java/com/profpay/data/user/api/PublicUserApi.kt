@@ -24,6 +24,9 @@ interface PublicUserApi {
     @POST("users/profile-restore/local")
     suspend fun restoreLocal(@Body request: ProfileRestoreRequest): Response<ProfileRestoreResponse>
 
+    @POST("users/profile-restore/backup")
+    suspend fun restoreBackup(@Body request: ProfileRestoreRequest): Response<ProfileRestoreResponse>
+
     @POST("users/profile-restore/enroll")
     suspend fun enroll(@Body request: ProfileRestoreRequest): Response<ProfileRestoreResponse>
 

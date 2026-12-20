@@ -74,7 +74,7 @@ internal fun SheetContentForWalletSotsFeature(
                 }
             } else {
                 TextButton(onClick = onToggle) {
-                    Text("Все ${cells.size}", style = MaterialTheme.typography.bodySmall)
+                    Text("Все ${cells.size}", style = MaterialTheme.typography.labelLarge)
                     Icon(painterResource(R.drawable.pp_down), null, Modifier.size(16.dp).rotate(180f))
                 }
             }

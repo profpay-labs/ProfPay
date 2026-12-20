@@ -1,5 +1,7 @@
 package com.profpay.data.user.api
 
+import com.profpay.data.user.dto.BackupCommand
+import com.profpay.data.user.dto.BackupHistory
 import com.profpay.data.user.dto.CheckPermissionsRequestDto
 import com.profpay.data.user.dto.CheckPermissionsResponseDto
 import com.profpay.data.user.dto.DeviceStatus
@@ -22,6 +24,9 @@ import retrofit2.http.Path
 import retrofit2.http.Query
 
 interface UserApi {
+    @POST("users/profile-protection/backups")
+    suspend fun backups(@Body command: BackupCommand): Response<BackupHistory>
+
     @POST("users/devices/status")
     suspend fun devices(@Body request: DeviceStatusRequest): Response<DeviceStatus>
 

@@ -17,8 +17,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.profpay.wallet.R
+import com.profpay.wallet.presentation.ui.theme.compactAction
 import com.profpay.wallet.presentation.ui.theme.isGraphite
 
 @Composable
@@ -47,7 +47,7 @@ internal fun ActionCardWalletAddressFeature(
             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
         ) {
             Icon(painterResource(icon), null, Modifier.size(19.dp))
-            Text(text, style = MaterialTheme.typography.bodySmall, fontSize = 15.sp)
+            Text(text, style = MaterialTheme.typography.compactAction)
         }
     }
 }

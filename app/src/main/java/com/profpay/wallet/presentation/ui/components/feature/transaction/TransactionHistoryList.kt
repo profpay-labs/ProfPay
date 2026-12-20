@@ -16,9 +16,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.profpay.domain.wallet.model.TransactionSummary
 import com.profpay.wallet.presentation.ui.components.custom.getBottomPadding
+import com.profpay.wallet.presentation.ui.theme.detailStrong
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -58,8 +58,7 @@ internal fun TransactionHistoryList(
                 Text(
                     text = date,
                     modifier = Modifier.padding(start = 4.dp, top = 15.dp, bottom = 8.dp),
-                    style = styles.bodySmall,
-                    fontSize = 13.sp,
+                    style = styles.detailStrong,
                     color = colors.onSurfaceVariant,
                 )
             }

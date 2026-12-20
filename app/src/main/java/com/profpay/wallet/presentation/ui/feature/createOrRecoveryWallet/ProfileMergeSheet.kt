@@ -56,14 +56,15 @@ import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.profpay.domain.user.repository.ProfileMergeOffer
 import com.profpay.domain.user.repository.RestoreAdmission
 import com.profpay.wallet.R
 import com.profpay.wallet.presentation.ui.components.custom.SwipeStyle
 import com.profpay.wallet.presentation.ui.components.custom.SwipeToConfirm
 import com.profpay.wallet.presentation.ui.shared.utils.formatAddress
+import com.profpay.wallet.presentation.ui.theme.detail
 import com.profpay.wallet.presentation.ui.theme.isGraphite
+import com.profpay.wallet.presentation.ui.theme.listTitle
 import com.profpay.wallet.presentation.viewmodel.createorrecovery.WalletCreationState
 
 @Composable
@@ -95,7 +96,6 @@ internal fun ProfileMergeSheet(
                 modifier = Modifier.padding(top = 8.dp, bottom = 15.dp),
                 style = MaterialTheme.typography.bodyMedium.copy(lineBreak = LineBreak.Heading),
                 color = colors.onSurfaceVariant,
-                lineHeight = 20.sp,
                 textAlign = TextAlign.Center,
             )
 
@@ -194,12 +194,10 @@ private fun MergeFact(@DrawableRes icon: Int, title: String, description: String
         )
 
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(title, style = MaterialTheme.typography.bodySmall, fontSize = 15.sp, color = colors.onSurface)
+            Text(title, style = MaterialTheme.typography.listTitle, color = colors.onSurface)
             Text(
                 description,
-                style = MaterialTheme.typography.bodyMedium,
-                fontSize = 13.sp,
-                lineHeight = 18.sp,
+                style = MaterialTheme.typography.detail,
                 color = colors.onSurfaceVariant,
             )
         }
@@ -239,9 +237,7 @@ private fun MergeWarning(offer: ProfileMergeOffer) {
                     append(" После объединения создайте новый файл на случай потери телефона.")
                 }
             },
-            style = MaterialTheme.typography.bodyMedium,
-            fontSize = 13.sp,
-            lineHeight = 18.sp,
+            style = MaterialTheme.typography.detail,
             color = tone,
         )
     }
@@ -283,7 +279,6 @@ internal fun MergeApprovalSheet(
             failure.message,
             modifier = Modifier.padding(top = 10.dp, bottom = 18.dp),
             style = MaterialTheme.typography.bodyMedium.copy(lineBreak = LineBreak.Heading),
-            lineHeight = 20.sp,
             textAlign = TextAlign.Center,
             color = colors.onSurfaceVariant,
         )
@@ -306,7 +301,7 @@ internal fun MergeApprovalSheet(
                 modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
                 shape = buttonShape,
             ) {
-                Text("Проверить подтверждение", style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
+                Text("Проверить подтверждение", style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center)
             }
 
             if (failure.allowRecoveryFile) {
@@ -321,7 +316,7 @@ internal fun MergeApprovalSheet(
                     Text(
                         "Открыть резервный файл",
                         modifier = Modifier.padding(start = 8.dp),
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.labelLarge,
                         textAlign = TextAlign.Center,
                         color = colors.primary,
                     )
@@ -380,16 +375,14 @@ private fun MergeSheet(
             Text(
                 title,
                 modifier = Modifier.semantics { heading() },
-                style = MaterialTheme.typography.titleMedium,
-                fontSize = 22.sp,
-                lineHeight = 26.sp,
+                style = MaterialTheme.typography.titleLarge,
                 textAlign = TextAlign.Center,
                 color = colors.onSurface,
             )
             content(expanded)
 
             TextButton(onClick = onCancel, modifier = Modifier.fillMaxWidth()) {
-                Text(cancelLabel, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                Text(cancelLabel, style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
             }
         }
     }

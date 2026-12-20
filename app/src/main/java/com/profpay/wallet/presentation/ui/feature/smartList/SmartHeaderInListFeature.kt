@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -32,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.profpay.wallet.R
 import com.profpay.wallet.presentation.ui.shared.utils.tokenAmount
+import com.profpay.wallet.presentation.ui.theme.PreferSingleLine
 import com.profpay.wallet.presentation.viewmodel.smartcontract.ContractOverview
 
 @Composable
@@ -57,10 +59,10 @@ internal fun SmartHeaderInListFeature(
         }
 
         val amount = overview.balance?.tokenAmount() ?: "—"
-        Text(
+        BasicText(
             text = "$amount USDT",
-            style = typography.displayMedium,
-            fontSize = if (amount.length > 12) 24.sp else 32.sp,
+            style = typography.displayMedium.copy(color = Color.White),
+            autoSize = PreferSingleLine(maxFontSize = 32.sp, minFontSize = 16.sp),
         )
 
         FlowRow(

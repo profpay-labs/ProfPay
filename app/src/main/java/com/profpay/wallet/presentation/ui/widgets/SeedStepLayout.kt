@@ -112,7 +112,7 @@ internal fun SeedTopBar(
     title: @Composable () -> Unit = {
         Text(
             text = "Новый кошелёк",
-            style = MaterialTheme.typography.bodyLarge,
+            style = MaterialTheme.typography.titleSmall,
             fontSize = if (compact) 16.sp else 18.sp,
             color = Color.White,
         )

@@ -304,15 +304,14 @@ private fun CreationDetails(state: WalletCreationState, compact: Boolean) {
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Icon(painterResource(R.drawable.icon_exclamation_mark_in_circle), null, Modifier.size(20.dp), colors.error)
-                Text(description, style = MaterialTheme.typography.bodyMedium, color = colors.error, lineHeight = 1.4.em)
+                Text(description, style = MaterialTheme.typography.bodyMedium, color = colors.error)
             }
         } else {
             Text(
                 text = description,
                 modifier = Modifier.widthIn(max = 318.dp),
-                style = MaterialTheme.typography.titleSmall.copy(lineBreak = LineBreak.Heading),
+                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 16.sp, lineBreak = LineBreak.Heading),
                 color = colors.onSurfaceVariant,
-                lineHeight = 1.44.em,
                 textAlign = TextAlign.Center,
             )
         }
@@ -371,7 +370,7 @@ private fun CreationAction(
 
                 Text(
                     text = if (saving) "Сохраняем…" else "Готово",
-                    style = MaterialTheme.typography.bodyLarge,
+                    style = MaterialTheme.typography.titleSmall,
                     color = if (saving) colors.onPrimary else colors.greenColor,
                 )
             }

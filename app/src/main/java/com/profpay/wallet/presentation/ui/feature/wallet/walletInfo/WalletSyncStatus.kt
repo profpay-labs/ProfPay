@@ -68,7 +68,7 @@ internal fun WalletSyncStatus(
             modifier = Modifier.size(15.dp),
             tint = if (upToDate) Color(0xFF8BF0CB) else color,
         )
-        Text(label, style = MaterialTheme.typography.labelLarge, color = color)
+        Text(label, style = MaterialTheme.typography.labelSmall, color = color)
     }
 }
 

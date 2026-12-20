@@ -2,6 +2,7 @@ package com.profpay.data.user.repository
 
 import com.profpay.core.network.exception.safeApiCall
 import com.profpay.data.user.api.UserApi
+import com.profpay.data.user.dto.BackupCommand
 import com.profpay.data.user.dto.DeviceStatus
 import com.profpay.data.user.dto.DeviceStatusRequest
 import com.profpay.data.user.dto.ProfileDeviceDecision
@@ -22,6 +23,9 @@ class WalletDevicesRepository @Inject constructor(
 
         return safeApiCall(json) { api.devices(request) }.getOrThrow()
     }
+
+    suspend fun backups(command: BackupCommand) =
+        safeApiCall(json) { api.backups(command) }.getOrThrow()
 
     suspend fun setRecoveryFile(code: String) =
         safeApiCall(json) { api.setRecoveryFile(RecoveryFileRequest(code)) }.getOrThrow()

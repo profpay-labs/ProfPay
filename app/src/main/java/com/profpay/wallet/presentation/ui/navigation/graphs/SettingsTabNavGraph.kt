@@ -20,6 +20,7 @@ import com.profpay.wallet.presentation.ui.screens.settings.SettingsDevicesScreen
 import com.profpay.wallet.presentation.ui.screens.settings.SettingsNotificationsScreen
 import com.profpay.wallet.presentation.ui.screens.settings.SettingsScreen
 import com.profpay.wallet.presentation.ui.screens.settings.SettingsSecurityScreen
+import com.profpay.wallet.presentation.ui.screens.settings.WalletBackupScreen
 import com.profpay.wallet.presentation.viewmodel.settings.SettingsViewModel
 import com.profpay.wallet.presentation.viewmodel.settings.WalletDevicesViewModel
 
@@ -64,6 +65,7 @@ fun NavGraphBuilder.settingsTabNavGraph(navController: NavController, devices: W
                 goToLock = { navController.navigate(Route.SettingsPinChange) },
                 goToEmergency = { navController.navigate(Route.SettingsEmergency) },
                 goToDevices = { navController.navigate(Route.SettingsDevices()) },
+                goToBackups = { navController.navigate(Route.WalletBackups) },
             )
         }
 
@@ -77,6 +79,15 @@ fun NavGraphBuilder.settingsTabNavGraph(navController: NavController, devices: W
         }
 
         if (WalletSpace.current == WalletSpace.Primary) {
+            composable<Route.WalletBackups> {
+                WalletBackupScreen(
+                    restoreOnly = false,
+                    onBack = { navController.navigateUp() },
+                    onSeed = { navController.navigate(Route.RecoverWalletFromWalletSystem) },
+                    onRestored = { navController.popBackStack<Route.Wallet>(inclusive = false) },
+                )
+            }
+
             composable<Route.SettingsEmergency> {
                 EmergencyScreen(goToBack = { navController.navigateUp() })
             }

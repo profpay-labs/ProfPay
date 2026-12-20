@@ -8,6 +8,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -27,6 +28,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.DeviceConfigurationOverride
+import androidx.compose.ui.test.ForcedSize
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
@@ -35,27 +38,38 @@ import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.core.content.edit
 import androidx.core.view.WindowCompat
 import androidx.test.platform.app.InstrumentationRegistry
 import com.profpay.core.network.monitor.ConnectionIssue
+import com.profpay.data.user.dto.BackupHistory
+import com.profpay.data.user.dto.BackupInfo
+import com.profpay.data.user.dto.BackupLogin
 import com.profpay.data.user.dto.DeviceStatus
 import com.profpay.data.user.dto.LinkedDevice
 import com.profpay.data.user.dto.LoginAlert
@@ -63,15 +77,19 @@ import com.profpay.data.user.dto.PendingProfileDevice
 import com.profpay.data.user.dto.ProfileProtectionStatus
 import com.profpay.wallet.PrefKeys.AUTO_CHECK_AML
 import com.profpay.wallet.R
+import com.profpay.wallet.backup.BackupItem
 import com.profpay.wallet.presentation.ui.components.custom.LocalBottomPadding
 import com.profpay.wallet.presentation.ui.connection.ConnectionUi
 import com.profpay.wallet.presentation.ui.connection.LocalConnection
 import com.profpay.wallet.presentation.ui.feature.settings.ProfileRecoveryFileContent
 import com.profpay.wallet.presentation.ui.feature.settings.ProfileRecoveryFileDialog
+import com.profpay.wallet.presentation.ui.feature.settings.SettingsBackBar
 import com.profpay.wallet.presentation.ui.navigation.BottomBarTab
 import com.profpay.wallet.presentation.ui.navigation.WalletBottomBar
 import com.profpay.wallet.presentation.ui.screens.lockScreen.PinScreenLayout
 import com.profpay.wallet.presentation.ui.theme.WalletNavigationBottomBarTheme
+import com.profpay.wallet.presentation.viewmodel.settings.BackupPage
+import com.profpay.wallet.presentation.viewmodel.settings.BackupState
 import com.profpay.wallet.presentation.viewmodel.settings.DevicesState
 import com.profpay.wallet.presentation.viewmodel.settings.ProfileState
 import com.profpay.wallet.presentation.viewmodel.settings.SettingsProfile
@@ -83,6 +101,8 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import java.io.File
+import java.time.LocalDate
+import java.time.ZoneId
 import java.util.UUID
 
 class SettingsProfileTest {
@@ -109,6 +129,801 @@ class SettingsProfileTest {
             saved.forEach { (key, value) ->
                 if (value == null) remove(key) else putBoolean(key, value)
             }
+        }
+    }
+
+    @Test
+    fun backupLogGroupsPreviousEntriesAndOpensDetailsInBothThemes() {
+        var dark by mutableStateOf(false)
+        var refreshes = 0
+        val state = backupLog()
+
+        screen(dark = { dark }) {
+            BackupLogPage(state, onRefresh = { refreshes++ })
+        }
+
+        val labels = listOf(
+            "Google Pixel 9a", "Сегодня", "Samsung Galaxy S24", "Вчера", "Google Pixel 8", "Не узнаёте вход?",
+        )
+
+        fun bounds() = labels.map { label ->
+            compose
+                .onNodeWithText(label)
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+                .boundsInRoot
+        }
+
+        capture("backup-log-light")
+        val light = bounds()
+        assertTrue(light.zipWithNext().all { (first, next) -> first.bottom < next.top })
+
+        val navigation = compose.onNodeWithContentDescription("Настройки").fetchSemanticsNode().boundsInRoot
+        val gap = with(compose.density) { 8.dp.toPx() }
+        assertTrue(light.last().bottom + gap <= navigation.top)
+
+        compose.onNodeWithText("08:16").assertIsDisplayed()
+        compose.onNodeWithText("19:42").assertIsDisplayed()
+
+        compose.onNodeWithText("Google Pixel 9a").performClick()
+        compose.onNodeWithText("203.0.113.42").assertIsDisplayed()
+        capture("backup-log-detail-light", dialog = true)
+        compose.onNodeWithText("Понятно").performClick()
+
+        compose.runOnIdle { dark = true }
+        capture("backup-log-dark")
+        assertEquals(light, bounds())
+        compose.onNodeWithText("Обновить").performClick()
+        assertEquals(1, refreshes)
+
+        compose.onNodeWithText("Samsung Galaxy S24").performClick()
+        compose.onNodeWithText("198.51.100.7").assertIsDisplayed()
+        compose.onNodeWithText("09b75c6d").assertIsDisplayed()
+        capture("backup-log-detail-dark", dialog = true)
+
+        compose.onAllNodesWithText("Не узнаёте вход?").onLast().performClick()
+        compose.onNodeWithText("Ключи внутри файла", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Понятно").performClick()
+        compose.onNodeWithText("Последний вход").assertIsDisplayed()
+    }
+
+    @Test
+    fun backupLogDistinguishesEmptyHistoryFromRefreshFailure() {
+        var dark by mutableStateOf(false)
+        var state by mutableStateOf(BackupState(page = BackupPage.Log, busy = true))
+        var refreshes = 0
+        var helpOpened = false
+
+        screen(dark = { dark }) {
+            BackupLogPage(state, onRefresh = { refreshes++ }, onHelp = { helpOpened = true })
+        }
+
+        compose.onNodeWithText("Загружаем журнал…").assertIsDisplayed()
+        compose.runOnIdle { state = state.copy(busy = false, error = "Нет соединения") }
+        compose.onNodeWithText("Входов пока нет").assertDoesNotExist()
+        compose.onNodeWithText("Нет соединения").assertIsDisplayed()
+        capture("backup-log-error")
+        compose.onNodeWithText("Повторить").performClick()
+
+        compose.runOnIdle { state = state.copy(error = null, history = BackupHistory(emptyList(), emptyList())) }
+        capture("backup-log-empty-light")
+        val title = compose.onNodeWithText("Входов пока нет").assertIsDisplayed()
+        val bounds = title.fetchSemanticsNode().boundsInRoot
+
+        compose.runOnIdle { dark = true }
+        capture("backup-log-empty-dark")
+        assertEquals(bounds, title.fetchSemanticsNode().boundsInRoot)
+        compose.onNodeWithText("Как защитить копию").performClick()
+        compose.onNodeWithText("Храните пароль отдельно", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Понятно").performClick()
+
+        compose.onNodeWithContentDescription("Помощь").performClick()
+        compose.onNodeWithText("Какие входы здесь видны?").assertIsDisplayed()
+        compose.onNodeWithText("О резервных копиях").performClick()
+        assertTrue(helpOpened)
+
+        compose.onNodeWithText("Обновить").performClick()
+        assertEquals(2, refreshes)
+        compose.runOnIdle { state = state.copy(busy = true) }
+        compose.onNodeWithText("Обновить").assertIsNotEnabled()
+
+        compose.runOnIdle { state = state.copy(busy = false, error = "Нет соединения") }
+        compose.onNodeWithText("Не удалось загрузить журнал").assertIsDisplayed()
+        compose.runOnIdle { state = backupLog().copy(error = "Нет соединения") }
+        compose.onNodeWithText("Показаны данные", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Google Pixel 9a").assertIsDisplayed()
+    }
+
+    @Test
+    fun backupLogKeepsLongHistoryReachableWithLargeText() {
+        val now = System.currentTimeMillis()
+        val events = List(100) { index ->
+            BackupLogin("a8f3c102", "Тестовое устройство $index", "2001:db8::1", now - index * 60_000L)
+        }
+        var state by mutableStateOf(BackupState(page = BackupPage.Log, history = BackupHistory(emptyList(), events)))
+
+        screen {
+            DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(320.dp, 760.dp))) {
+                val density = Density(LocalDensity.current.density, 1.4f)
+
+                CompositionLocalProvider(LocalDensity provides density) {
+                    BackupLogPage(state)
+                }
+            }
+        }
+
+        compose.onNodeWithText("Тестовое устройство 0").assertIsDisplayed()
+        capture("backup-log-large")
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Не узнаёте вход?"))
+        tapAboveNavigation("Тестовое устройство 99")
+        compose.onNodeWithText("2001:db8::1").assertIsDisplayed()
+        compose.onNodeWithText("Понятно").performScrollTo().performClick()
+
+        compose.runOnIdle {
+            val unknown = BackupLogin("a8f3c102", at = now)
+            state = state.copy(history = BackupHistory(emptyList(), listOf(unknown)))
+        }
+        compose.onNodeWithText("Других входов нет").assertIsDisplayed()
+        compose.onNodeWithText("Устройство").performClick()
+        compose.onNodeWithText("Нет данных").assertIsDisplayed()
+    }
+
+    private fun backupLog(): BackupState {
+        val zone = ZoneId.systemDefault()
+        val today = LocalDate.now(zone)
+
+        fun time(day: LocalDate, hour: Int, minute: Int) = day
+            .atTime(hour, minute)
+            .atZone(zone)
+            .toInstant()
+            .toEpochMilli()
+
+        val logins = listOf(
+            BackupLogin("a8f3c102", "Google Pixel 9a", "203.0.113.42", time(today, 10, 24)),
+            BackupLogin("09b75c6d", "Samsung Galaxy S24", "198.51.100.7", time(today, 8, 16)),
+            BackupLogin("a8f3c102", "Google Pixel 8", "192.0.2.86", time(today.minusDays(1), 19, 42)),
+        )
+
+        return BackupState(page = BackupPage.Log, history = BackupHistory(emptyList(), logins))
+    }
+
+    @Composable
+    private fun BackupLogPage(state: BackupState, onRefresh: () -> Unit = {}, onHelp: () -> Unit = {}) {
+        SecurityFrame(header = { BackupHeader(state, onBack = {}, onHelp = onHelp) }) { _, _, inset ->
+            BackupLogContent(state, onRefresh, Modifier.padding(horizontal = inset))
+        }
+    }
+
+    @Test
+    fun newBackupSelectionAndDestinationWorkInBothThemes() {
+        var dark by mutableStateOf(false)
+        var state by mutableStateOf(newBackup())
+        var submitted: BackupState? = null
+
+        screen(dark = { dark }) {
+            NewBackupPage(state, update = { state = it }, onContinue = { submitted = state })
+        }
+
+        val labels = listOf("2 кошелька", "Wallet 1", "Wallet 2", "Системный TRX", "Файл", "Google Drive", "Продолжить")
+
+        fun bounds() = labels.map { label ->
+            compose
+                .onNodeWithText(label)
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+                .boundsInRoot
+        }
+
+        capture("new-copy-light")
+        val light = bounds()
+
+        compose.runOnIdle { dark = true }
+        capture("new-copy-dark")
+        assertEquals(light, bounds())
+
+        val navigation = compose.onNodeWithContentDescription("Настройки").fetchSemanticsNode().boundsInRoot
+        assertTrue(light.last().bottom < navigation.top)
+
+        compose.onNodeWithText("14 адресов · Системный TRX").assertIsDisplayed()
+        compose.onNodeWithText("Wallet 1").assertIsOn().performClick()
+        compose.onNodeWithText("1 кошелёк").assertIsDisplayed()
+        compose.onNodeWithText("7 адресов · Системный TRX").assertIsDisplayed()
+        compose.onNodeWithText("Системный TRX").assertIsOn().performClick()
+        compose.onNodeWithText("7 адресов").assertIsDisplayed()
+
+        click("Выбрать всё")
+        compose.onNodeWithText("Wallet 1").assertIsOn()
+        compose.onNodeWithText("Системный TRX").assertIsOn()
+        click("Снять выбор")
+        compose.onNodeWithText("Wallet 2").assertIsOff()
+        compose.onNodeWithText("Системный TRX").assertIsOff().performClick()
+        compose.onNodeWithText("Нет кошельков").assertIsDisplayed()
+        compose.onNodeWithText("Выберите кошелёк").assertIsNotEnabled()
+        capture("new-copy-empty")
+
+        click("Wallet 2")
+        compose.onNodeWithText("Файл").assertIsSelected()
+        click("Google Drive")
+        compose.onNodeWithText("Google Drive").assertIsSelected()
+        tapAboveNavigation("Продолжить")
+        assertEquals(newBackup().toggle("TDemo1WalletAbcd").copy(drive = true), submitted)
+
+        click("Файл")
+        compose.onNodeWithText("Файл").assertIsSelected()
+        compose.runOnIdle { state = state.copy(busy = true) }
+        for (label in listOf("Выбрать всё", "Wallet 1", "Системный TRX", "Google Drive", "Продолжить")) {
+            compose.onNodeWithText(label).assertIsNotEnabled()
+        }
+    }
+
+    @Test
+    fun automaticBackupKeepsDriveAndExplainsProtectionWithoutReserve() {
+        var state by mutableStateOf(newBackup().copy(automatic = true, drive = true, reserve = null, includeReserve = false))
+
+        screen { NewBackupPage(state, update = { state = it }) }
+
+        capture("new-copy-auto")
+        compose.onNodeWithText("14 адресов").assertIsDisplayed()
+        compose.onNodeWithText("Системный TRX").assertDoesNotExist()
+        compose.onNodeWithText("Файл").assertDoesNotExist()
+        compose.onNodeWithText("Автокопирование").assertIsDisplayed()
+        compose.onNodeWithText("три файла на Диске", substring = true).assertIsDisplayed()
+
+        click("Снять выбор")
+        click("Выбрать всё")
+        compose.runOnIdle {
+            assertTrue(state.automatic && state.drive && !state.includeReserve)
+            assertEquals(2, state.selected.size)
+        }
+
+        compose.onNodeWithContentDescription("Помощь").performClick()
+        compose.onNodeWithText("Что войдёт в копию").assertIsDisplayed()
+        compose.onNodeWithText("Отдельный ключ", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Понятно").performClick()
+
+        compose.onNodeWithText("Храните пароль отдельно", substring = true).performScrollTo().performClick()
+        compose.onNodeWithText("Как защитить копию").assertIsDisplayed()
+        compose.onNodeWithText("Понятно").performClick()
+        compose.onNodeWithText("Продолжить").assertIsEnabled()
+    }
+
+    @Test
+    fun newBackupFitsNarrowScreensAndScrollsWithLargeText() {
+        var fontScale by mutableStateOf(1f)
+        var state by mutableStateOf(newBackup())
+        var continued = false
+
+        screen {
+            DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(320.dp, 760.dp))) {
+                val density = Density(LocalDensity.current.density, fontScale)
+
+                CompositionLocalProvider(LocalDensity provides density) {
+                    NewBackupPage(state, update = { state = it }, onContinue = { continued = true })
+                }
+            }
+        }
+
+        capture("new-copy-narrow")
+        val file = compose.onNodeWithText("Файл")
+        val drive = compose.onNodeWithText("Google Drive")
+        assertTrue(file.fetchSemanticsNode().boundsInRoot.right < drive.fetchSemanticsNode().boundsInRoot.left)
+
+        compose.runOnIdle { fontScale = 1.4f }
+        drive.performScrollTo()
+        capture("new-copy-large")
+        assertTrue(file.fetchSemanticsNode().boundsInRoot.bottom < drive.fetchSemanticsNode().boundsInRoot.top)
+
+        compose.runOnIdle {
+            val extra = (3..9).map { BackupItem("TDemoWallet$it", "Кошелёк с длинным названием $it", 1) }
+            state = state.copy(items = state.items + extra).selectAll(true)
+        }
+        compose.onNodeWithText("21 адрес · Системный TRX").performScrollTo().assertIsDisplayed()
+        tapAboveNavigation("Кошелёк с длинным названием 9")
+        compose.onNodeWithText("Кошелёк с длинным названием 9").assertIsOff()
+        compose.runOnIdle { assertEquals(20, state.selectedAddressCount) }
+
+        compose.onNodeWithText("20 адресов · Системный TRX").performScrollTo().assertIsDisplayed()
+        tapAboveNavigation("Продолжить")
+        assertTrue(continued)
+    }
+
+    private fun newBackup(): BackupState {
+        val items = listOf(
+            BackupItem("TDemo1WalletAbcd", "Wallet 1", 7),
+            BackupItem("TDemo2WalletEfgh", "Wallet 2", 7),
+        )
+
+        return BackupState(page = BackupPage.Create, items = items, reserve = "TDemoReserve").selectAll(true)
+    }
+
+    @Composable
+    private fun NewBackupPage(state: BackupState, update: (BackupState) -> Unit, onContinue: () -> Unit = {}) {
+        SecurityLayout(header = { BackupHeader(state, onBack = {}, onHelp = {}) }) { _, _ ->
+            CreateBackupContent(
+                state = state,
+                onToggle = { update(state.toggle(it)) },
+                onToggleAll = { update(state.selectAll(!state.allSelected)) },
+                onDestination = { update(state.copy(drive = it)) },
+                onContinue = onContinue,
+            )
+        }
+    }
+
+    @Test
+    fun driveActionsAndHelpKeepTheirPositionsInBothThemes() {
+        var dark by mutableStateOf(false)
+        var state by mutableStateOf(BackupState(page = BackupPage.Drive))
+        val actions = mutableListOf<String>()
+
+        screen(dark = { dark }) {
+            DrivePage(state) { actions.add(it) }
+        }
+
+        fun bounds() = listOf("Сохранить", "Восстановить", "Настроить", "История версий").map { label ->
+            compose
+                .onNodeWithText(label)
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+                .boundsInRoot
+        }
+
+        capture("drive-duet-light")
+        val light = bounds()
+        val (save, restore, setup, history) = light
+        assertTrue(save.right < restore.left)
+        assertEquals(save.top, restore.top)
+        assertEquals(save.bottom, restore.bottom)
+        assertTrue(restore.bottom < setup.top && setup.bottom <= history.top)
+
+        val notice = compose.onNodeWithText("зашифрованные копии останутся", substring = true)
+        val navigation = compose.onNodeWithContentDescription("Настройки").fetchSemanticsNode().boundsInRoot
+        assertTrue(notice.fetchSemanticsNode().boundsInRoot.bottom < navigation.top)
+        compose.onNodeWithText("Не настроено").assertIsDisplayed()
+
+        compose.runOnIdle { dark = true }
+        capture("drive-duet-dark")
+        assertEquals(light, bounds())
+
+        compose.onNodeWithContentDescription("Помощь").performClick()
+        click("Сохранить")
+        click("Восстановить")
+        click("Настроить")
+        click("История версий")
+        assertEquals(listOf("help", "save", "restore", "configure", "history"), actions)
+
+        notice.performClick()
+        compose.onNodeWithText("Защита копий").assertIsDisplayed()
+        compose.onNodeWithText("Понятно").performClick()
+
+        compose.runOnIdle { state = state.copy(busy = true) }
+        for (label in listOf("Сохранить", "Восстановить", "Настроить", "История версий")) {
+            compose.onNodeWithText(label).assertIsNotEnabled()
+        }
+    }
+
+    @Test
+    fun driveAutoBackupOnlyDisablesAfterExplicitAction() {
+        var state by mutableStateOf(BackupState(page = BackupPage.Drive, autoEnabled = true))
+        val actions = mutableListOf<String>()
+
+        screen { DrivePage(state) { actions.add(it) } }
+
+        compose.onNodeWithText("Включено").assertIsDisplayed()
+        click("Управлять")
+        compose.onNodeWithText("Отключить автокопирование").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Закрыть").performClick()
+        compose.runOnIdle { assertTrue(actions.isEmpty()) }
+
+        compose.runOnIdle { state = state.copy(paused = true) }
+        compose.onNodeWithText("На паузе").assertIsDisplayed()
+        capture("drive-duet-paused")
+        click("Проверить настройки")
+        compose.onNodeWithText("Проверьте подключение", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Отключить автокопирование").performClick()
+        compose.runOnIdle { assertEquals(listOf("disable"), actions) }
+
+        compose.runOnIdle { state = state.copy(autoEnabled = false, paused = false) }
+        compose.onNodeWithText("Настроить").assertIsDisplayed()
+        compose.onNodeWithText("На паузе").assertDoesNotExist()
+    }
+
+    @Test
+    fun driveCardsFitNarrowScreensAndStackForLargeText() {
+        var fontScale by mutableStateOf(1f)
+        val actions = mutableListOf<String>()
+
+        screen {
+            DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(320.dp, 760.dp))) {
+                val density = Density(LocalDensity.current.density, fontScale)
+
+                CompositionLocalProvider(LocalDensity provides density) {
+                    DrivePage(BackupState(page = BackupPage.Drive)) { actions.add(it) }
+                }
+            }
+        }
+
+        val save = compose.onNodeWithText("Сохранить")
+        val restore = compose.onNodeWithText("Восстановить")
+        assertTrue(save.fetchSemanticsNode().boundsInRoot.right < restore.fetchSemanticsNode().boundsInRoot.left)
+        capture("drive-duet-narrow")
+
+        val captions = mapOf(
+            "Сохранить" to 1,
+            "Восстановить" to 1,
+            "Выбрать кошельки\nи задать пароль" to 2,
+            "Открыть файл\n.ppwallet с Диска" to 2,
+        )
+
+        for ((label, lines) in captions) {
+            val layouts = mutableListOf<TextLayoutResult>()
+            compose
+                .onNodeWithText(label, useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+
+            assertEquals(label, lines, layouts.single().lineCount)
+            assertTrue(label, !layouts.single().hasVisualOverflow)
+        }
+
+        compose.runOnIdle { fontScale = 1.3f }
+        assertTrue(save.fetchSemanticsNode().boundsInRoot.bottom < restore.fetchSemanticsNode().boundsInRoot.top)
+        capture("drive-duet-large-text")
+
+        click("Сохранить")
+        click("Восстановить")
+        click("Настроить")
+        tapAboveNavigation("История версий")
+        assertEquals(listOf("save", "restore", "configure", "history"), actions)
+    }
+
+    @Composable
+    private fun DrivePage(state: BackupState, action: (String) -> Unit) {
+        SecurityLayout(header = { BackupHeader(state, onBack = {}, onHelp = { action("help") }) }) { _, _ ->
+            DriveBackupContent(
+                state = state,
+                onSave = { action("save") },
+                onRestore = { action("restore") },
+                onConfigure = { action("configure") },
+                onDisable = { action("disable") },
+                onHistory = { action("history") },
+            )
+        }
+    }
+
+    @Test
+    fun walletBackupActionsAndPasswordWorkInBothThemes() {
+        var dark by mutableStateOf(false)
+        var page by mutableStateOf(BackupPage.Home)
+        val file = BackupInfo(UUID.randomUUID().toString(), "DRIVE", 2, true, System.currentTimeMillis(), false)
+        val state = BackupState(history = BackupHistory(listOf(file), emptyList()))
+
+        screen(dark = { dark }) {
+            SecurityLayout(
+                header = { SettingsBackBar(page.title, {}, MaterialTheme.colorScheme.onBackground) },
+                sectionSpacing = if (compactBackupLayout) 8.dp else 12.dp,
+            ) { _, _ ->
+                if (page == BackupPage.Home) {
+                    BackupHome(state, { page = BackupPage.Password }, { page = it }, {})
+                } else {
+                    BackupPassword(state.copy(page = page), { it.fill('\u0000') }, {})
+                }
+            }
+        }
+
+        compose.onNodeWithText("Копия готова").assertIsDisplayed()
+        val navigation = compose.onNodeWithContentDescription("Настройки").fetchSemanticsNode().boundsInRoot
+        val lastItem = compose.onNodeWithText("Входы по копии").fetchSemanticsNode().boundsInRoot
+        assertTrue(lastItem.bottom < navigation.top)
+        capture("wallet-backup-light")
+        compose.runOnIdle { dark = true }
+        compose.onNodeWithText("Google Drive").assertIsDisplayed()
+        capture("wallet-backup-dark")
+
+        compose.onNodeWithText("Создать копию").performClick()
+        compose.onNodeWithText("Зашифровать и сохранить").performScrollTo().assertIsNotEnabled()
+        capture("wallet-password-dark")
+        compose.runOnIdle { dark = false }
+        capture("wallet-password-light")
+    }
+
+    @Test
+    fun backupPasswordValidatesConfirmationAndClearsBothFieldsAfterSaving() {
+        var dark by mutableStateOf(false)
+        var state by mutableStateOf(BackupState(page = BackupPage.Password))
+        var submissions = 0
+        val password = UUID.randomUUID().toString().take(15)
+
+        screen(dark = { dark }) {
+            PasswordPage(state, confirm = { secret ->
+                try {
+                    assertTrue(secret.contentEquals(password.toCharArray()))
+                    submissions++
+                } finally {
+                    secret.fill('\u0000')
+                }
+            })
+        }
+
+        val first = compose.onNodeWithText("Новый пароль")
+        val repeat = compose.onNodeWithText("Повторите пароль")
+        val save = compose.onNodeWithText("Зашифровать и сохранить")
+        val change = compose.onNodeWithText("Изменить состав")
+        val navigation = compose.onNodeWithContentDescription("Настройки").fetchSemanticsNode().boundsInRoot
+
+        fun bounds() = listOf(first, repeat, save, change).map { item ->
+            item.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        }
+
+        compose.onNodeWithText("0 / 128").assertIsDisplayed()
+        save.assertIsNotEnabled()
+        capture("copy-password-empty-light")
+        val empty = bounds()
+
+        compose.runOnIdle { dark = true }
+        capture("copy-password-empty-dark")
+        assertEquals(empty, bounds())
+        first.performTextInput(password.take(10))
+        compose.onNodeWithText("10 / 128").assertIsDisplayed()
+        capture("copy-password-typing")
+
+        first.performTextReplacement(password)
+        first.performImeAction()
+        repeat.assertIsFocused()
+        repeat.performTextInput(password.dropLast(1))
+        compose.onNodeWithText("Пароли не совпадают").assertExists()
+        save.assertIsNotEnabled()
+        repeat.performImeAction()
+        capture("copy-password-mismatch")
+
+        repeat.performTextReplacement(password)
+        repeat.performImeAction()
+        compose.onNodeWithText("Пароли совпадают").assertIsDisplayed()
+        compose.onNodeWithText("Пароли не совпадают").assertDoesNotExist()
+        save.assertIsEnabled()
+        capture("copy-password-ready-dark")
+        val ready = bounds()
+        assertTrue(ready.last().bottom < navigation.top)
+
+        compose.runOnIdle { dark = false }
+        capture("copy-password-ready-light")
+        assertEquals(ready, bounds())
+
+        compose.onAllNodesWithContentDescription("Показать пароль").onFirst().performClick()
+        compose.onNodeWithContentDescription("Скрыть пароль").performClick()
+        compose.runOnIdle { state = state.copy(busy = true) }
+        save.assertIsNotEnabled()
+        compose.runOnIdle { state = state.copy(busy = false) }
+
+        save.assertIsEnabled().performClick()
+        compose.onNodeWithText("0 / 128").assertIsDisplayed()
+        compose.onNodeWithText("Пароли совпадают").assertDoesNotExist()
+        compose.onNodeWithText("Пароли не совпадают").assertDoesNotExist()
+        save.assertIsNotEnabled()
+        assertEquals(1, submissions)
+    }
+
+    @Test
+    fun backupPasswordKeepsLimitsHelpAndSelectionOnNarrowScreens() {
+        val state = BackupState(page = BackupPage.Password, drive = true, automatic = true)
+        var editing by mutableStateOf(true)
+        var help = false
+
+        screen {
+            DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(320.dp, 760.dp))) {
+                val density = Density(LocalDensity.current.density, 1.4f)
+
+                CompositionLocalProvider(LocalDensity provides density) {
+                    if (editing) PasswordPage(state, onHelp = { help = true }, onLink = { editing = false })
+                }
+            }
+        }
+
+        compose.onNodeWithText("копию с Google Диска", substring = true).assertIsDisplayed()
+        capture("copy-password-large")
+        compose.onNodeWithContentDescription("Помощь").performClick()
+        compose.onNodeWithText("Как выбрать пароль?").assertIsDisplayed()
+        click("О резервных копиях")
+        assertTrue(help)
+
+        val password = UUID.randomUUID().toString().repeat(4)
+        val first = compose.onNodeWithText("Новый пароль")
+        val repeat = compose.onNodeWithText("Повторите пароль")
+        val save = compose.onNodeWithText("Зашифровать и сохранить")
+        first.performTextInput(password.take(14))
+        repeat.performTextInput(password.take(14))
+        save.assertIsNotEnabled()
+
+        first.performTextReplacement(" ".repeat(15))
+        repeat.performTextReplacement(" ".repeat(15))
+        compose.onNodeWithText("Пароль не может состоять из пробелов").assertExists()
+        save.assertIsNotEnabled()
+
+        first.performTextReplacement(password)
+        repeat.performTextReplacement(password.take(128))
+        repeat.performImeAction()
+        compose.onNodeWithText("128 / 128").assertExists()
+        save.assertIsEnabled()
+        tapAboveNavigation("Изменить состав")
+        first.assertDoesNotExist()
+
+        compose.runOnIdle { editing = true }
+        compose.onNodeWithText("0 / 128").assertExists()
+        save.assertIsNotEnabled()
+    }
+
+    @Test
+    fun unlockBackupKeepsPasswordMaskedAcrossSheetsAndThemes() {
+        var dark by mutableStateOf(false)
+        val password = UUID.randomUUID().toString().take(17)
+        var submissions = 0
+
+        screen(dark = { dark }) {
+            PasswordPage(
+                state = BackupState(page = BackupPage.Unlock),
+                confirm = { secret ->
+                    try {
+                        assertTrue(secret.contentEquals(password.toCharArray()))
+                        submissions++
+                    } finally {
+                        secret.fill('\u0000')
+                    }
+                },
+                onHelp = { error("Подсказка не должна менять страницу") },
+                onLink = { error("Восстановление должно оставаться на экране ввода") },
+            )
+        }
+
+        val field = compose.onNodeWithText("Пароль копии")
+        val open = compose.onNode(hasText("Открыть копию") and hasClickAction())
+        val forgot = compose.onNodeWithText("Забыли пароль?")
+        val navigation = compose.onNodeWithContentDescription("Настройки").fetchSemanticsNode().boundsInRoot
+
+        fun bounds() = listOf(field, open, forgot).map { node ->
+            node.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        }
+
+        open.assertIsNotEnabled()
+        capture("unlock-empty")
+        field.performTextInput(password)
+        field.performImeAction()
+        open.assertIsEnabled()
+        val light = bounds()
+        assertTrue(light.last().bottom < navigation.top)
+        capture("unlock-light")
+
+        compose.runOnIdle { dark = true }
+        assertEquals(light, bounds())
+        capture("unlock-dark")
+
+        for (night in listOf(false, true)) {
+            val theme = if (night) "dark" else "light"
+            compose.runOnIdle { dark = night }
+
+            compose.onNodeWithContentDescription("Показать пароль").performClick()
+            compose.onNodeWithContentDescription("Скрыть пароль").assertExists()
+            compose.onNodeWithContentDescription("Помощь").performClick()
+            compose.onNodeWithText("Какой пароль нужен?").assertIsDisplayed()
+            compose.onNodeWithText("Проверьте файл").assertIsDisplayed()
+            compose.onNodeWithText("Выберите кошельки").assertIsDisplayed()
+            capture("unlock-help-$theme", dialog = true)
+            click("Понятно")
+            compose.onNodeWithText("Какой пароль нужен?").assertDoesNotExist()
+            compose.onNodeWithContentDescription("Показать пароль").assertIsEnabled()
+
+            forgot.performClick()
+            compose.onNodeWithText("Есть доступ на другом устройстве").assertIsDisplayed()
+            compose.onNodeWithText("Есть seed-фраза").assertIsDisplayed()
+            capture("unlock-forgot-$theme", dialog = true)
+            click("Понятно")
+            compose.onNodeWithText("Есть seed-фраза").assertDoesNotExist()
+            open.assertIsEnabled()
+        }
+
+        open.performClick()
+        open.assertIsNotEnabled()
+        assertEquals(1, submissions)
+    }
+
+    @Test
+    fun unlockBackupHandlesShortInputBusyAndRetryOnNarrowScreens() {
+        var state by mutableStateOf(BackupState(page = BackupPage.Unlock, drive = true))
+        var attempts = 0
+        val password = UUID.randomUUID().toString()
+
+        screen {
+            DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(320.dp, 760.dp))) {
+                val density = Density(LocalDensity.current.density, 1.4f)
+
+                CompositionLocalProvider(LocalDensity provides density) {
+                    PasswordPage(state, confirm = { secret ->
+                        secret.fill('\u0000')
+                        attempts++
+                        state = state.copy(busy = true, error = null)
+                    })
+                }
+            }
+        }
+
+        val field = compose.onNodeWithText("Пароль копии")
+        val open = compose.onNode(hasText("Открыть копию") and hasClickAction())
+        compose.onNodeWithText("копию на Google Диске", substring = true).assertExists()
+        field.performTextInput(" ".repeat(15))
+        compose.onNodeWithText("Пароль не может состоять из пробелов").assertExists()
+        open.assertIsNotEnabled()
+
+        field.performTextReplacement(password.take(14))
+        compose.onNodeWithText("14 / 128").assertExists()
+        open.assertIsNotEnabled()
+        field.performTextReplacement(password.take(15))
+        field.performImeAction()
+        open.performScrollTo().assertIsEnabled().performClick()
+        compose.onNodeWithText("Открываем копию…").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("Помощь").assertIsNotEnabled()
+        compose.onNodeWithText("Забыли пароль?").assertIsNotEnabled()
+        field.assertIsNotEnabled()
+        assertEquals(1, attempts)
+
+        val problem = "Пароль не подошёл или файл повреждён. Проверьте пароль и попробуйте ещё раз."
+        compose.runOnIdle { state = state.copy(busy = false, error = problem) }
+        compose.onNodeWithText(problem).performScrollTo().assertIsDisplayed()
+        open.assertIsNotEnabled()
+        capture("unlock-error-large")
+
+        field.performTextInput(password)
+        field.performImeAction()
+        compose.onNodeWithText(problem).assertDoesNotExist()
+        open.performScrollTo().assertIsEnabled().performClick()
+        compose.runOnIdle { assertEquals(2, attempts) }
+    }
+
+    @Test
+    fun openingAndVerifyingWalletFilesStillRequireOnlyOnePassword() {
+        var page by mutableStateOf(BackupPage.Unlock)
+        val password = UUID.randomUUID().toString()
+        var submissions = 0
+        var help = false
+
+        screen {
+            PasswordPage(
+                state = BackupState(page = page),
+                confirm = {
+                    submissions++
+                    it.fill('\u0000')
+                },
+                onLink = { help = true },
+            )
+        }
+
+        for (action in listOf("Открыть копию", "Проверить")) {
+            if (action == "Проверить") compose.runOnIdle { page = BackupPage.Verify }
+
+            compose.onNodeWithText("Повторите пароль").assertDoesNotExist()
+            val submit = compose.onNode(hasText(action) and hasClickAction())
+            submit.assertIsNotEnabled()
+
+            val field = compose.onNodeWithText("Пароль копии")
+            field.performTextInput(password)
+            field.performImeAction()
+            submit.assertIsEnabled().performScrollTo().performClick()
+            submit.assertIsNotEnabled()
+        }
+
+        assertEquals(2, submissions)
+        click("Забыли пароль?")
+        assertTrue(help)
+    }
+
+    @Composable
+    private fun PasswordPage(
+        state: BackupState,
+        confirm: (CharArray) -> Unit = { it.fill('\u0000') },
+        onHelp: () -> Unit = {},
+        onLink: () -> Unit = {},
+    ) {
+        SecurityLayout(
+            header = { BackupHeader(state, onBack = {}, onHelp = onHelp) },
+            sectionSpacing = if (compactBackupLayout) 8.dp else 12.dp,
+        ) { _, _ ->
+            BackupPassword(state, confirm, onLink)
         }
     }
 
@@ -784,10 +1599,11 @@ class SettingsProfileTest {
                 goToLock = { actions.add("pin") },
                 goToEmergency = { actions.add("emergency") },
                 goToDevices = { actions.add("devices") },
+                goToBackups = { actions.add("copies") },
             )
         }
 
-        val labels = listOf("Активные устройства", "Биометрия", "Сменить PIN", "Экстренный доступ")
+        val labels = listOf("Активные устройства", "Копии кошельков", "Биометрия", "Сменить PIN-код", "Экстренный доступ")
 
         fun bounds() = labels.map { label ->
             compose
@@ -803,33 +1619,127 @@ class SettingsProfileTest {
         compose.runOnIdle { assertTrue(bars.isAppearanceLightStatusBars) }
 
         val light = bounds()
-        assertEquals(light[1].top, light[2].top)
-        assertEquals(light[1].bottom, light[2].bottom)
-        assertTrue(light[1].right < light[2].left)
-        assertTrue(light[0].bottom < light[1].top && light[2].bottom < light[3].top)
+        val (devices, copies, biometric, pin, emergency) = light
+        assertEquals(devices.top, copies.top)
+        assertEquals(devices.bottom, copies.bottom)
+        assertTrue(devices.right < copies.left)
+        assertTrue(kotlin.math.abs(devices.width - copies.width) <= 1f)
 
-        compose.onNodeWithText("Активные устройства").performClick()
-        compose.onNodeWithText("Биометрия").assertIsOn().performClick()
-        compose.onNodeWithText("Биометрия").assertIsOff()
-        compose.onNodeWithText("Сменить PIN").performClick()
-        compose.onNodeWithText("Экстренный доступ").performClick()
+        assertTrue(copies.bottom < biometric.top)
+        assertEquals(biometric.left, pin.left)
+        assertEquals(biometric.right, pin.right)
+        assertTrue(biometric.bottom <= pin.top && pin.bottom < emergency.top)
+
+        val navigation = compose.onNodeWithContentDescription("Настройки").fetchSemanticsNode().boundsInRoot
+        assertTrue(emergency.bottom < navigation.top)
 
         compose.runOnIdle { dark = true }
-        compose.onNodeWithText("Биометрия").assertIsOff().performClick()
-        compose.onNodeWithText("Биометрия").assertIsOn()
         capture("security-devices-dark")
         compose.runOnIdle { assertTrue(!bars.isAppearanceLightStatusBars) }
-
         assertEquals(light, bounds())
-        compose.onNodeWithText("Управлять").performClick()
-        compose.onNodeWithText("Сменить PIN").performClick()
+
+        compose.onNodeWithText("Активные устройства").performClick()
+        compose.onNodeWithText("Копии кошельков").performClick()
+        compose.onNodeWithText("Биометрия").assertIsOn().performClick()
+        compose.onNodeWithText("Биометрия").assertIsOff()
+        compose.onNodeWithText("Сменить PIN-код").performClick()
+        compose.onNodeWithText("Экстренный доступ").performClick()
+
+        compose.runOnIdle { dark = false }
+        compose.onNodeWithText("Биометрия").assertIsOff().performClick()
+        compose.onNodeWithText("Биометрия").assertIsOn()
+
+        compose.onNodeWithText("Активные устройства").performClick()
+        compose.onNodeWithText("Копии кошельков").performClick()
+        compose.onNodeWithText("Сменить PIN-код").performClick()
         compose.onNodeWithText("Экстренный доступ").performClick()
         compose.onNodeWithContentDescription("Назад").performClick()
 
         compose.runOnIdle {
-            assertEquals(listOf("devices", "pin", "emergency", "devices", "pin", "emergency", "back"), actions)
+            val expected = listOf("devices", "copies", "pin", "emergency")
+            assertEquals(expected + expected + "back", actions)
             assertTrue(preferences.getBoolean(BIOMETRIC_LOGIN, false))
         }
+    }
+
+    @Test
+    fun narrowSecurityCardsKeepTheirTitlesAndDescriptionsOnTwoLines() {
+        screen {
+            DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(320.dp, 760.dp))) {
+                SettingsSecurityScreen(
+                    goToBack = {},
+                    goToLock = {},
+                    goToDevices = {},
+                    goToBackups = {},
+                )
+            }
+        }
+
+        val devices = compose.onNodeWithText("Активные устройства").fetchSemanticsNode().boundsInRoot
+        val copies = compose.onNodeWithText("Копии кошельков").fetchSemanticsNode().boundsInRoot
+        assertEquals(devices.height, copies.height)
+        assertTrue(devices.right < copies.left)
+
+        capture("security-duet-narrow")
+        val captions = listOf(
+            "Активные устройства",
+            "Копии кошельков",
+            "Входы и файл\nпрофиля",
+            "Файл .ppwallet\nи Google Drive",
+        )
+
+        for (caption in captions) {
+            val layouts = mutableListOf<TextLayoutResult>()
+            compose
+                .onNodeWithText(caption, useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+
+            val layout = layouts.single()
+            assertEquals(caption, 2, layout.lineCount)
+            assertTrue("Текст не поместился в карточку «$caption»", !layout.hasVisualOverflow)
+        }
+    }
+
+    @Test
+    fun largeTextStacksSecurityCardsAndKeepsBothDestinationsReachable() {
+        val actions = mutableListOf<String>()
+
+        screen {
+            val density = Density(LocalDensity.current.density, fontScale = 1.3f)
+            CompositionLocalProvider(LocalDensity provides density) {
+                Box(Modifier.width(320.dp)) {
+                    SettingsSecurityScreen(
+                        goToBack = {},
+                        goToLock = { actions.add("pin") },
+                        goToDevices = { actions.add("devices") },
+                        goToBackups = { actions.add("copies") },
+                        goToEmergency = { actions.add("emergency") },
+                    )
+                }
+            }
+        }
+
+        val devices = compose
+            .onNodeWithText("Активные устройства")
+            .assertIsDisplayed()
+            .fetchSemanticsNode()
+            .boundsInRoot
+        val copies = compose
+            .onNodeWithText("Копии кошельков")
+            .assertIsDisplayed()
+            .fetchSemanticsNode()
+            .boundsInRoot
+
+        assertTrue(devices.bottom < copies.top)
+        assertEquals(devices.width, copies.width)
+        capture("security-duet-large-text")
+
+        click("Активные устройства")
+        click("Копии кошельков")
+        click("Сменить PIN-код")
+        tapAboveNavigation("Экстренный доступ")
+
+        compose.runOnIdle { assertEquals(listOf("devices", "copies", "pin", "emergency"), actions) }
     }
 
     @Test
@@ -858,7 +1768,8 @@ class SettingsProfileTest {
         compose.onNodeWithText("Экстренный доступ").assertDoesNotExist()
         capture("security-devices-compact")
 
-        click("Управлять")
+        compose.onNodeWithText("Копии кошельков").assertDoesNotExist()
+        click("Активные устройства")
         click("Сменить PIN-код")
         compose.runOnIdle {
             assertEquals(1, deviceOpens)
@@ -894,7 +1805,7 @@ class SettingsProfileTest {
 
         compose.onNodeWithText("Биометрия").assertIsOff()
         assertEquals(false, preferences.getBoolean(BIOMETRIC_LOGIN, true))
-        click("Сменить PIN")
+        click("Сменить PIN-код")
         compose.runOnIdle { assertTrue(pin) }
 
         compose.onNodeWithContentDescription("Назад").performClick()

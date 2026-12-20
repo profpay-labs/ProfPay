@@ -29,7 +29,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.profpay.wallet.AppConstants
 import com.profpay.wallet.presentation.ui.connection.LocalConnection
 import com.profpay.wallet.presentation.viewmodel.smartcontract.GetSmartContractViewModel
@@ -79,8 +78,7 @@ fun bottomSheetReissueContract(
                 ) {
                     Text(
                         text = "Перевыпуск контракта",
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        style = MaterialTheme.typography.titleMedium,
                     )
                 }
 
@@ -105,8 +103,7 @@ fun bottomSheetReissueContract(
                                 "Вы можете перевыпустить смарт-контракт в случае если он был загрязнен " +
                                     "криптовалютой или по иной причине.\n" +
                                     "Для перевыпуска Вам необходимо завершить все активные сделки и не открывать новые.",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
+                            style = MaterialTheme.typography.bodySmall,
                         )
                     }
                 }
@@ -164,8 +161,7 @@ fun bottomSheetReissueContract(
                 ) {
                     Text(
                         text = "Подтвердить",
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        style = MaterialTheme.typography.titleSmall,
                     )
                 }
             }

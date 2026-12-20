@@ -32,12 +32,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.profpay.wallet.R
 import com.profpay.wallet.presentation.ui.components.custom.CustomScaffoldWallet
 import com.profpay.wallet.presentation.ui.components.custom.SuccessCapsuleSpace
 import com.profpay.wallet.presentation.ui.connection.ConnectionCapsule
 import com.profpay.wallet.presentation.ui.connection.LocalConnection
+import com.profpay.wallet.presentation.ui.theme.detail
+import com.profpay.wallet.presentation.ui.theme.detailStrong
 
 @Composable
 internal fun SettingsLayout(
@@ -107,8 +108,7 @@ internal fun SettingsBackBar(title: String, onBack: () -> Unit, contentColor: Co
             text = title,
             modifier = Modifier.padding(horizontal = if (LocalConnection.current.issue == null) 48.dp else 60.dp, vertical = 8.dp),
             color = contentColor,
-            style = MaterialTheme.typography.bodyLarge,
-            fontSize = 17.sp,
+            style = MaterialTheme.typography.titleSmall,
             textAlign = TextAlign.Center,
         )
     }
@@ -145,9 +145,7 @@ internal fun SettingsIntro(@DrawableRes icon: Int, title: String, subtitle: Stri
         Text(
             text = subtitle,
             modifier = Modifier.widthIn(max = 270.dp),
-            style = MaterialTheme.typography.bodyMedium,
-            fontSize = 13.sp,
-            lineHeight = 19.sp,
+            style = MaterialTheme.typography.detail,
             color = colors.onSurfaceVariant,
             textAlign = TextAlign.Center,
         )
@@ -167,8 +165,7 @@ internal fun SettingsGroup(
             Text(
                 text = title,
                 modifier = Modifier.padding(horizontal = 6.dp),
-                style = MaterialTheme.typography.bodySmall,
-                fontSize = 13.sp,
+                style = MaterialTheme.typography.detailStrong,
                 color = colors.onSurfaceVariant,
             )
         }
@@ -182,9 +179,7 @@ internal fun SettingsGroup(
             Text(
                 text = note,
                 modifier = Modifier.padding(horizontal = 6.dp),
-                style = MaterialTheme.typography.bodyMedium,
-                fontSize = 13.sp,
-                lineHeight = 19.sp,
+                style = MaterialTheme.typography.detail,
                 color = colors.onSurfaceVariant,
             )
         }

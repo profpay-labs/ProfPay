@@ -1,5 +1,6 @@
 package com.profpay.wallet.presentation.ui.feature.settings
 
+import androidx.annotation.DrawableRes
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -35,6 +36,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.semantics
@@ -45,6 +47,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.profpay.wallet.R
+import com.profpay.wallet.presentation.ui.theme.greenColor
 import com.profpay.wallet.security.ProfileRecoveryFile.Companion.MAX_PASSWORD
 
 private val passwordLimit = InputTransformation {
@@ -58,12 +61,16 @@ internal fun RecoveryPasswordField(
     errorMessage: String?,
     modifier: Modifier = Modifier,
     nextField: FocusRequester? = null,
+    @DrawableRes leadingIcon: Int? = null,
+    accepted: Boolean = false,
+    enabled: Boolean = true,
 ) {
     val colors = MaterialTheme.colorScheme
     val interactions = remember { MutableInteractionSource() }
     val focused by interactions.collectIsFocusedAsState()
     val empty = state.text.isEmpty()
-    var visible by remember(empty) { mutableStateOf(false) }
+    // Диалог забирает фокус окна без ON_PAUSE. Под ним пароль тоже должен быть скрыт.
+    var visible by remember(empty, LocalWindowInfo.current.isWindowFocused) { mutableStateOf(false) }
 
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { visible = false }
 
@@ -73,16 +80,23 @@ internal fun RecoveryPasswordField(
         targetValue = when {
             invalid -> colors.error
             focused -> colors.primary
+            leadingIcon != null -> colors.outlineVariant
             else -> Color.Transparent
         },
         animationSpec = tween(160),
         label = "PasswordBorder",
     )
-    val labelColor = when {
-        invalid -> colors.error
-        focused -> colors.primary
-        else -> colors.onSurfaceVariant
-    }
+    val labelColor by animateColorAsState(
+        targetValue = when {
+            invalid -> colors.error
+            accepted -> colors.greenColor
+            focused -> colors.primary
+            else -> colors.onSurfaceVariant
+        },
+        animationSpec = tween(160),
+        label = "Подпись поля пароля",
+    )
+    val background = if (leadingIcon != null && focused && !invalid) colors.surface else colors.surfaceContainerHigh
     val lift by animateFloatAsState(
         targetValue = if (focused || !empty) 1f else 0f,
         animationSpec = tween(160),
@@ -91,15 +105,17 @@ internal fun RecoveryPasswordField(
 
     BasicSecureTextField(
         state = state,
+        enabled = enabled,
         modifier = modifier
             .fillMaxWidth()
-            .background(colors.surfaceContainerHigh, shape)
+            .background(background, shape)
             .background(colors.error.copy(alpha = if (invalid) .08f else 0f), shape)
             .border(1.5.dp, border, shape)
             .semantics { if (errorMessage != null) error(errorMessage) },
         inputTransformation = passwordLimit,
         textObfuscationMode = if (visible) TextObfuscationMode.Visible else TextObfuscationMode.Hidden,
-        textStyle = MaterialTheme.typography.titleSmall.copy(
+        textStyle = MaterialTheme.typography.bodyMedium.copy(
+            fontSize = 16.sp,
             color = colors.onSurface,
             letterSpacing = if (visible) 0.sp else 2.sp,
         ),
@@ -115,9 +131,20 @@ internal fun RecoveryPasswordField(
         },
         decorator = { input ->
             Row(
-                modifier = Modifier.heightIn(min = 60.dp).padding(start = 15.dp, end = 4.dp),
+                modifier = Modifier
+                    .heightIn(min = if (leadingIcon == null) 60.dp else 56.dp)
+                    .padding(start = if (leadingIcon == null) 15.dp else 13.dp, end = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                if (leadingIcon != null) {
+                    Icon(
+                        painter = painterResource(leadingIcon),
+                        contentDescription = null,
+                        modifier = Modifier.padding(end = 10.dp).size(19.dp),
+                        tint = if (accepted) colors.onSurfaceVariant else labelColor,
+                    )
+                }
+
                 Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
                     Text(
                         text = label,
@@ -130,7 +157,7 @@ internal fun RecoveryPasswordField(
                     input()
                 }
 
-                IconButton(onClick = { visible = !visible }, enabled = !empty) {
+                IconButton(onClick = { visible = !visible }, enabled = enabled && !empty) {
                     Icon(
                         painter = painterResource(if (visible) R.drawable.pp_hide else R.drawable.pp_eye),
                         contentDescription = if (visible) "Скрыть пароль" else "Показать пароль",

@@ -85,7 +85,6 @@ private fun PaymentTotal(totalSun: Long) {
             Text(
                 text = amount,
                 style = MaterialTheme.typography.displaySmall,
-                fontWeight = FontWeight.SemiBold,
                 color = Color.White,
             )
         }

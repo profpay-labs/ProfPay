@@ -66,11 +66,10 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.dismiss
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.profpay.wallet.R
+import com.profpay.wallet.presentation.ui.theme.compactAction
 import com.profpay.wallet.presentation.ui.theme.isGraphite
 import kotlinx.coroutines.delay
 
@@ -211,9 +210,6 @@ private fun SuccessCapsule(notice: SnackbarData) {
                 modifier = Modifier.weight(1f, fill = false).padding(start = 10.dp, top = 9.dp, bottom = 9.dp),
                 color = ink,
                 style = MaterialTheme.typography.bodyLarge,
-                fontSize = 16.sp,
-                lineHeight = 20.sp,
-                fontWeight = FontWeight.SemiBold,
             )
 
             if (action != null) {
@@ -224,7 +220,7 @@ private fun SuccessCapsule(notice: SnackbarData) {
                         .heightIn(min = 48.dp).padding(start = 10.dp, end = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(action, color = accent, style = MaterialTheme.typography.bodyLarge, fontSize = 15.sp)
+                    Text(action, color = accent, style = MaterialTheme.typography.compactAction)
                     Icon(painterResource(R.drawable.pp_send), null, Modifier.padding(start = 5.dp).size(17.dp), accent)
                 }
             }

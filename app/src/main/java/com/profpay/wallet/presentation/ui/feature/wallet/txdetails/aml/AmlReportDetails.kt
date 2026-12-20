@@ -98,10 +98,8 @@ internal fun RiskSummary(report: AmlReport, detailed: Boolean) {
             Text(type.label, color = color, style = MaterialTheme.typography.bodyLarge)
             Text(
                 text = type.description,
-                style = MaterialTheme.typography.labelLarge,
+                style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 12.5.sp,
-                lineHeight = 17.sp,
             )
             if (detailed) AmlTimestamp(report)
         }
@@ -118,7 +116,7 @@ internal fun AmlReportDetails(report: AmlReport) {
         return
     }
 
-    Text("Источники средств", style = MaterialTheme.typography.bodyLarge)
+    Text("Источники средств", style = MaterialTheme.typography.titleSmall)
 
     // Доли источников показываем отдельно от общей оценки риска.
     val signals = report.signals.sortedBy { it.riskLevel }

@@ -2,25 +2,12 @@ package com.profpay.wallet.presentation.ui.feature.settings
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
@@ -35,70 +22,17 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.vector.PathParser
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.profpay.wallet.R
 import com.profpay.wallet.presentation.ui.theme.isGraphite
 
 @Composable
-internal fun SecurityDevicesCard(compact: Boolean, modifier: Modifier = Modifier) {
-    val dark = MaterialTheme.colorScheme.isGraphite
-    val gradient = if (dark) {
-        Brush.linearGradient(0f to Color(0xFF122825), 0.67f to Color(0xFF1A443D), 1f to Color(0xFF276458))
-    } else {
-        Brush.linearGradient(0f to Color(0xFF102E82), 0.67f to Color(0xFF2356D6), 1f to Color(0xFF5688FF))
-    }
-
-    BoxWithConstraints(
-        modifier = modifier.heightIn(min = 187.dp).background(gradient),
-        contentAlignment = Alignment.CenterStart,
-    ) {
-        val largeText = maxWidth / LocalDensity.current.fontScale < 255.dp
-        val artWidth = minOf(maxWidth * if (largeText) 0.30f else 0.415f, 164.dp)
-        val inset = if (compact) 15.dp else 20.dp
-
-        DevicesIllustration(Modifier.align(Alignment.CenterEnd).width(artWidth))
-
-        Column(Modifier.padding(start = inset, end = artWidth, top = 21.dp, bottom = 21.dp)) {
-            Text(
-                text = "Активные устройства",
-                modifier = Modifier.widthIn(max = 182.dp),
-                color = Color.White,
-                style = MaterialTheme.typography.headlineSmall,
-                fontSize = if (compact) 21.sp else 23.sp,
-                fontWeight = FontWeight.Bold,
-                lineHeight = if (compact) 24.sp else 26.sp,
-                letterSpacing = (-0.7).sp,
-            )
-
-            Text(
-                text = "Новые входы в профиль и резервный файл",
-                modifier = Modifier.padding(top = 8.dp).widthIn(max = 177.dp),
-                color = if (dark) Color(0xFFBCE6DA) else Color(0xFFE0EAFF),
-                style = MaterialTheme.typography.bodyMedium,
-                fontSize = if (compact) 12.sp else 13.sp,
-                lineHeight = if (compact) 17.sp else 19.sp,
-            )
-
-            Row(
-                modifier = Modifier.padding(top = 17.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
-            ) {
-                Text(
-                    text = "Управлять",
-                    color = Color.White,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontSize = 13.sp,
-                    lineHeight = 18.sp,
-                )
-                Icon(painterResource(R.drawable.pp_forward), null, Modifier.size(18.dp), tint = Color.White)
-            }
-        }
-    }
+internal fun SecurityDevicesCard(modifier: Modifier = Modifier, inline: Boolean = false) {
+    SecurityShortcutCard(
+        title = "Активные устройства",
+        description = if (inline) "Входы и файл профиля" else "Входы и файл\nпрофиля",
+        colors = MaterialTheme.colorScheme.accentShortcut,
+        inline = inline,
+        modifier = modifier,
+    ) { DevicesIllustration(it) }
 }
 
 @Composable
@@ -112,11 +46,11 @@ private fun DevicesIllustration(modifier: Modifier = Modifier) {
 
     Spacer(
         modifier.aspectRatio(154f / 158f).drawWithCache {
-            val light = if (dark) Color(0xFFB5FFE5) else Color(0xFFDCEAFF)
-            val rim = if (dark) Color(0xFF98E3CF) else Color(0xFFB0CEFF)
-            val base = if (dark) Color(0xFF419D8A) else Color(0xFF5381F2)
-            val edge = if (dark) Color(0xFF185345) else Color(0xFF153EA1)
-            val display = if (dark) Color(0xFF1C3E37) else Color(0xFFEFF5FF)
+            val light = if (dark) Color(0xFFBFFFE9) else Color(0xFFDAE8FF)
+            val rim = if (dark) Color(0xFF87DDBF) else Color(0xFFABCAFF)
+            val base = if (dark) Color(0xFF3DA88C) else Color(0xFF4777E6)
+            val edge = if (dark) Color(0xFF115340) else Color(0xFF123996)
+            val display = if (dark) Color(0xFFEDFFF8) else Color(0xFFF5FAFF)
 
             val back = Brush.linearGradient(listOf(base, edge), Offset(76f, 26f), Offset(114f, 115f))
             val frame = Brush.linearGradient(listOf(Color.White, rim, base), Offset(31f, 29f), Offset(95f, 115f))

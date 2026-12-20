@@ -5,6 +5,7 @@ import androidx.annotation.DrawableRes
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -14,7 +15,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -32,6 +32,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -57,7 +58,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.core.content.edit
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -65,10 +65,14 @@ import com.profpay.core.common.WalletSpace
 import com.profpay.wallet.R
 import com.profpay.wallet.presentation.ui.components.custom.SuccessCapsuleSpace
 import com.profpay.wallet.presentation.ui.components.custom.walletNavigationPadding
+import com.profpay.wallet.presentation.ui.feature.settings.SecurityBackupsCard
 import com.profpay.wallet.presentation.ui.feature.settings.SecurityDevicesCard
 import com.profpay.wallet.presentation.ui.feature.settings.SettingsBackBar
 import com.profpay.wallet.presentation.ui.shared.sharedPref
+import com.profpay.wallet.presentation.ui.theme.compactScreenHeight
 import com.profpay.wallet.presentation.ui.theme.isGraphite
+import com.profpay.wallet.presentation.ui.theme.listTitle
+import com.profpay.wallet.presentation.ui.theme.sectionTitle
 import com.profpay.wallet.security.EmergencyPrivacy
 
 @Composable
@@ -77,27 +81,44 @@ fun SettingsSecurityScreen(
     goToLock: () -> Unit,
     goToEmergency: (() -> Unit)? = null,
     goToDevices: (() -> Unit)? = null,
+    goToBackups: (() -> Unit)? = null,
 ) {
     val preferences = sharedPref()
     val showBiometry = !EmergencyPrivacy.active(LocalContext.current) &&
         !preferences.booleanSetting(BIOMETRY_HIDDEN, false)
     val biometry = if (showBiometry) preferences.booleanSetting(BIOMETRIC_LOGIN, true) else null
-    val emergency = if (WalletSpace.current == WalletSpace.Primary) goToEmergency else null
+    val primary = WalletSpace.current == WalletSpace.Primary
+    val emergency = goToEmergency.takeIf { primary }
+    val backups = goToBackups.takeIf { primary }
 
     SecurityLayout(
         header = { SettingsBackBar("Безопасность", goToBack, MaterialTheme.colorScheme.onBackground) },
+        sectionSpacing = if (compactScreenHeight) 14.dp else 20.dp,
     ) { compact, available ->
-        if (goToDevices != null) {
-            SecurityDevicesCard(
-                compact = compact,
-                modifier = Modifier.fillMaxWidth().securityButton(goToDevices, radius = 25.dp),
-            )
+        if (goToDevices != null && backups != null && available >= 270.dp) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(if (compact) 9.dp else 12.dp),
+            ) {
+                val card = Modifier.weight(1f)
+
+                SecurityDevicesCard(modifier = card.securityButton(goToDevices))
+                SecurityBackupsCard(modifier = card.securityButton(backups))
+            }
+        } else {
+            // При крупном шрифте оставляем всю ширину для каждого действия.
+            if (goToDevices != null) {
+                SecurityDevicesCard(modifier = Modifier.fillMaxWidth().securityButton(goToDevices), inline = true)
+            }
+
+            if (backups != null) {
+                SecurityBackupsCard(modifier = Modifier.fillMaxWidth().securityButton(backups), inline = true)
+            }
         }
 
         SecuritySection("Вход в кошелёк") {
             LoginOptions(
                 biometry = biometry,
-                inline = biometry == null || available < 250.dp,
                 compact = compact,
                 onBiometryChange = { enabled -> preferences.edit { putBoolean(BIOMETRIC_LOGIN, enabled) } },
                 onPin = goToLock,
@@ -116,7 +137,30 @@ fun SettingsSecurityScreen(
 internal fun SecurityLayout(
     header: @Composable () -> Unit,
     sectionSpacing: Dp = 23.dp,
+    scrollState: ScrollState = rememberScrollState(),
     content: @Composable ColumnScope.(compact: Boolean, available: Dp) -> Unit,
+) {
+    SecurityFrame(header) { compact, available, inset ->
+        Column(
+            modifier = Modifier.securityScroll(scrollState, inset),
+            verticalArrangement = Arrangement.spacedBy(sectionSpacing),
+        ) {
+            content(compact, available)
+        }
+    }
+}
+
+@Composable
+internal fun Modifier.securityScroll(scrollState: ScrollState, inset: Dp): Modifier =
+    fillMaxWidth()
+        .verticalScroll(scrollState)
+        .walletNavigationPadding()
+        .padding(start = inset, end = inset, top = 9.dp, bottom = 22.dp)
+
+@Composable
+internal fun SecurityFrame(
+    header: @Composable () -> Unit,
+    content: @Composable (compact: Boolean, available: Dp, inset: Dp) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val window = LocalActivity.current?.window
@@ -145,16 +189,7 @@ internal fun SecurityLayout(
             val inset = if (compact) 13.dp else 17.dp
             val available = (maxWidth - inset * 2) / LocalDensity.current.fontScale
 
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .walletNavigationPadding()
-                    .padding(start = inset, end = inset, top = 9.dp, bottom = 22.dp),
-                verticalArrangement = Arrangement.spacedBy(sectionSpacing),
-            ) {
-                content(compact, available)
-            }
+            content(compact, available, inset)
         }
     }
 }
@@ -165,10 +200,8 @@ private fun SecuritySection(title: String, content: @Composable () -> Unit) {
         Text(
             text = title,
             modifier = Modifier.padding(horizontal = 4.dp).semantics { heading() },
-            style = MaterialTheme.typography.bodyLarge,
+            style = MaterialTheme.typography.sectionTitle,
             color = MaterialTheme.colorScheme.onBackground,
-            letterSpacing = (-0.44).sp,
-            lineHeight = 21.sp,
         )
 
         content()
@@ -178,76 +211,36 @@ private fun SecuritySection(title: String, content: @Composable () -> Unit) {
 @Composable
 private fun LoginOptions(
     biometry: Boolean?,
-    inline: Boolean,
     compact: Boolean,
     onBiometryChange: (Boolean) -> Unit,
     onPin: () -> Unit,
 ) {
-    FlowRow(
-        modifier = Modifier.fillMaxWidth(),
-        maxItemsInEachRow = if (inline) 1 else 2,
-        horizontalArrangement = Arrangement.spacedBy(if (compact) 9.dp else 12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
+    val colors = MaterialTheme.colorScheme
+
+    Column(Modifier.fillMaxWidth().securitySurface()) {
         if (biometry != null) {
-            LoginTile(
+            SecurityOptionRow(
                 icon = R.drawable.pp_settings_finger,
                 title = "Биометрия",
-                inline = inline,
+                description = "Вход без ввода PIN-кода",
                 compact = compact,
-                modifier = Modifier
-                    .weight(1f)
-                    .securitySurface()
-                    .toggleable(value = biometry, role = Role.Switch, onValueChange = onBiometryChange),
+                modifier = Modifier.toggleable(value = biometry, role = Role.Switch, onValueChange = onBiometryChange),
             ) {
                 BiometrySwitch(biometry)
             }
+
+            HorizontalDivider(
+                modifier = Modifier.padding(start = if (compact) 56.dp else 64.dp, end = 15.dp),
+                color = colors.outline.copy(alpha = 0.19f),
+            )
         }
 
-        LoginTile(
+        SecurityOptionRow(
             icon = R.drawable.pp_settings_lock,
-            title = if (inline) "Сменить PIN-код" else "Сменить PIN",
-            inline = inline,
+            title = "Сменить PIN-код",
             compact = compact,
-            modifier = Modifier.weight(1f).securityButton(onPin),
-        ) {
-            SecurityChevron()
-        }
-    }
-}
-
-@Composable
-private fun LoginTile(
-    @DrawableRes icon: Int,
-    title: String,
-    inline: Boolean,
-    compact: Boolean,
-    modifier: Modifier,
-    trailing: @Composable () -> Unit,
-) {
-    val colors = MaterialTheme.colorScheme
-    val inset = if (compact) 12.dp else 15.dp
-    val tile = modifier.heightIn(min = if (inline) 72.dp else 110.dp).padding(inset)
-
-    if (inline) {
-        Row(tile, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Icon(painterResource(icon), null, Modifier.size(27.dp), tint = colors.primary)
-            SecurityLabel(title, compact, Modifier.weight(1f))
-            trailing()
-        }
-    } else {
-        Column(tile, verticalArrangement = Arrangement.SpaceBetween) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(painterResource(icon), null, Modifier.size(27.dp), tint = colors.primary)
-                trailing()
-            }
-
-            SecurityLabel(title, compact, Modifier.padding(top = 17.dp))
-        }
+            modifier = Modifier.clickable(role = Role.Button, onClick = onPin),
+        )
     }
 }
 
@@ -258,7 +251,7 @@ private fun BiometrySwitch(checked: Boolean) {
     val progress = animateFloatAsState(if (checked) 1f else 0f, tween(230), label = "Биометрия")
 
     Spacer(
-        Modifier.size(44.dp, 26.dp).drawBehind {
+        Modifier.size(40.dp, 24.dp).drawBehind {
             val value = progress.value
             val position = if (layoutDirection == LayoutDirection.Ltr) value else 1f - value
             val radius = size.height / 2
@@ -275,58 +268,67 @@ private fun BiometrySwitch(checked: Boolean) {
 
 @Composable
 private fun EmergencyAccessRow(compact: Boolean, onClick: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    val dark = colors.isGraphite
+    val dark = MaterialTheme.colorScheme.isGraphite
 
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .securityButton(onClick)
-            .heightIn(min = 75.dp)
-            .padding(horizontal = if (compact) 12.dp else 16.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 13.dp),
-    ) {
-        Box(
-            modifier = Modifier
-                .size(if (compact) 33.dp else 37.dp)
-                .background(if (dark) Color(0xFF422F26) else Color(0xFFFFF0E6), RoundedCornerShape(13.dp)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                painterResource(R.drawable.pp_security_emergency),
-                contentDescription = null,
-                modifier = Modifier.size(22.dp),
-                tint = if (dark) Color(0xFFFFAE83) else Color(0xFFB95427),
-            )
-        }
-
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            SecurityLabel("Экстренный доступ", compact)
-            Text(
-                text = "Скрытый кошелёк и код удаления",
-                color = colors.onSurfaceVariant,
-                style = MaterialTheme.typography.bodyMedium,
-                fontSize = if (compact) 12.sp else 12.5.sp,
-                lineHeight = 18.sp,
-            )
-        }
-
-        SecurityChevron()
-    }
+    SecurityOptionRow(
+        icon = R.drawable.pp_security_emergency,
+        title = "Экстренный доступ",
+        description = "Скрытый кошелёк и код удаления",
+        compact = compact,
+        modifier = Modifier.securityButton(onClick),
+        iconColor = if (dark) Color(0xFFFFAE79) else Color(0xFFC45216),
+        iconBackground = if (dark) Color(0xFF412F24) else Color(0xFFFFF0E6),
+    )
 }
 
 @Composable
-private fun SecurityLabel(title: String, compact: Boolean, modifier: Modifier = Modifier) {
-    Text(
-        text = title,
-        modifier = modifier,
-        color = MaterialTheme.colorScheme.onSurface,
-        style = MaterialTheme.typography.bodyLarge,
-        fontSize = if (compact) 13.5.sp else 15.sp,
-        letterSpacing = (-0.36).sp,
-        lineHeight = 20.sp,
-    )
+private fun SecurityOptionRow(
+    @DrawableRes icon: Int,
+    title: String,
+    compact: Boolean,
+    modifier: Modifier = Modifier,
+    description: String? = null,
+    iconColor: Color = MaterialTheme.colorScheme.primary,
+    iconBackground: Color = iconColor.copy(alpha = 0.1f),
+    trailing: @Composable () -> Unit = { SecurityChevron() },
+) {
+    val colors = MaterialTheme.colorScheme
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = if (compactScreenHeight || compact) 64.dp else 70.dp)
+            .padding(horizontal = if (compact) 12.dp else 15.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 9.dp else 11.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(if (compact) 35.dp else 38.dp)
+                .background(iconBackground, RoundedCornerShape(13.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(painterResource(icon), null, Modifier.size(22.dp), tint = iconColor)
+        }
+
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(
+                text = title,
+                color = colors.onSurface,
+                style = if (compact) MaterialTheme.typography.bodySmall else MaterialTheme.typography.listTitle,
+            )
+
+            if (description != null) {
+                Text(
+                    text = description,
+                    color = colors.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelSmall,
+                )
+            }
+        }
+
+        trailing()
+    }
 }
 
 @Composable
@@ -344,7 +346,7 @@ internal fun Modifier.securitySurface(radius: Dp = 22.dp): Modifier {
 }
 
 @Composable
-internal fun Modifier.securityButton(onClick: () -> Unit, radius: Dp = 22.dp): Modifier {
+internal fun Modifier.securityButton(onClick: () -> Unit, radius: Dp = 22.dp, enabled: Boolean = true): Modifier {
     val interactions = remember { MutableInteractionSource() }
     val pressed by interactions.collectIsPressedAsState()
     val scale = animateFloatAsState(if (pressed) 0.977f else 1f, tween(145), label = "Нажатие карточки")
@@ -355,6 +357,7 @@ internal fun Modifier.securityButton(onClick: () -> Unit, radius: Dp = 22.dp): M
     }
 
     return scaled.securitySurface(radius).clickable(
+        enabled = enabled,
         interactionSource = interactions,
         indication = LocalIndication.current,
         role = Role.Button,

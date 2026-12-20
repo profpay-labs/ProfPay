@@ -38,13 +38,14 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.profpay.core.common.converter.toTokenAmount
 import com.profpay.domain.transfer.model.TransferOutcome
 import com.profpay.domain.wallet.model.Transaction
 import com.profpay.domain.wallet.model.TransactionStatusCode
 import com.profpay.wallet.R
 import com.profpay.wallet.presentation.ui.shared.utils.tokenAmount
+import com.profpay.wallet.presentation.ui.theme.detail
+import com.profpay.wallet.presentation.ui.theme.detailStrong
 import com.profpay.wallet.presentation.ui.theme.greenColor
 import java.time.Instant
 import java.time.ZoneId
@@ -91,8 +92,7 @@ internal fun TransactionRoute(
                 text = localTime.format(if (compact) shortDate else longDate),
                 modifier = Modifier.align(Alignment.CenterVertically).padding(end = 6.dp),
                 color = colors.onSurfaceVariant,
-                style = MaterialTheme.typography.labelLarge,
-                fontSize = 13.sp,
+                style = MaterialTheme.typography.detail,
             )
             TransferStatus(tx)
         }
@@ -124,10 +124,10 @@ internal fun TransactionRoute(
                 modifier = Modifier.weight(1f).clickable { selected = Field.Hash }.padding(vertical = 5.dp),
                 verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
-                Text(Field.Hash.title, style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
+                Text(Field.Hash.title, style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
                 val hash = tx.txId
                 val shortHash = if (hash.length > 18) "${hash.take(9)}…${hash.takeLast(8)}" else hash
-                Text(shortHash, fontFamily = FontFamily.Monospace, fontSize = 13.sp)
+                Text(shortHash, style = MaterialTheme.typography.detail, fontFamily = FontFamily.Monospace)
             }
 
             TextButton(onClick = { onExplore(link) }) {
@@ -167,7 +167,7 @@ internal fun TransactionRoute(
                     text = value,
                     modifier = Modifier.fillMaxWidth().background(colors.background, RoundedCornerShape(14.dp)).padding(14.dp),
                     fontFamily = FontFamily.Monospace,
-                    fontSize = 14.sp,
+                    style = MaterialTheme.typography.bodyMedium,
                 )
             }
 
@@ -275,19 +275,16 @@ private fun AddressRow(
                     title,
                     modifier = Modifier.weight(1f, fill = false),
                     color = colors.onSurfaceVariant,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontSize = 13.sp,
+                    style = MaterialTheme.typography.detailStrong,
                 )
                 Icon(painterResource(R.drawable.pp_external), null, Modifier.padding(start = 5.dp).size(13.dp), colors.onSurfaceVariant)
             }
 
             Text(
                 text = address,
-                style = MaterialTheme.typography.bodyMedium.copy(lineBreak = LineBreak.Heading),
+                style = MaterialTheme.typography.detail.copy(lineBreak = LineBreak.Heading),
                 color = colors.onSurface,
                 fontFamily = FontFamily.Monospace,
-                fontSize = 13.5.sp,
-                lineHeight = 20.sp,
             )
         }
 

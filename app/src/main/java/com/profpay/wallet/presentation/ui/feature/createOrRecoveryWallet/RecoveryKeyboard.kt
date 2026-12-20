@@ -106,6 +106,7 @@ internal fun RecoveryKeyboard(phrase: RecoveryPhrase, enabled: Boolean, modifier
                         phrase.ready -> "Готово"
                         else -> "Далее"
                     },
+                    style = MaterialTheme.typography.titleSmall,
                     fontSize = 17.sp,
                     color = if (canAdvance) colors.onSurface else colors.onSurfaceVariant,
                 )

@@ -164,7 +164,6 @@ private fun SeedHeader(compact: Boolean) {
             modifier = Modifier.weight(1f).semantics { heading() },
             style = MaterialTheme.typography.displayMedium.copy(
                 color = Color.White,
-                lineHeight = 1.1.em,
                 letterSpacing = (-0.035).em,
             ),
             autoSize = TextAutoSize.StepBased(minFontSize = 16.sp, maxFontSize = 32.sp),

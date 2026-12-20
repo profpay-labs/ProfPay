@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.sp
 import com.profpay.wallet.R
 import com.profpay.wallet.presentation.ui.components.custom.swipeGradient
 import com.profpay.wallet.presentation.ui.theme.isGraphite
+import com.profpay.wallet.presentation.ui.theme.listTitle
 import com.profpay.wallet.presentation.viewmodel.ProfileRestoreState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -177,7 +178,7 @@ private fun ProfileRestoreContent(
                 heading()
                 liveRegion = LiveRegionMode.Polite
             },
-            style = styles.headlineSmall.copy(fontSize = 23.sp, lineHeight = 27.sp, lineBreak = LineBreak.Heading),
+            style = styles.headlineSmall,
             textAlign = TextAlign.Center,
             color = colors.onSurface,
         )
@@ -185,7 +186,7 @@ private fun ProfileRestoreContent(
             text = message,
             modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 10.dp, bottom = 20.dp)
                 .animateContentSize(tween(190)),
-            style = styles.bodyMedium.copy(fontSize = 16.sp, lineHeight = 23.sp, lineBreak = LineBreak.Heading),
+            style = styles.bodyMedium.copy(fontSize = 16.sp, lineBreak = LineBreak.Heading),
             textAlign = TextAlign.Center,
             color = colors.onSurfaceVariant,
         )
@@ -197,7 +198,7 @@ private fun ProfileRestoreContent(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(painterResource(R.drawable.pp_settings_verified), null, Modifier.size(20.dp), colors.primary)
-            Text("Сид-фраза не нужна", style = styles.bodySmall, fontSize = 15.sp, color = colors.onSurface)
+            Text("Сид-фраза не нужна", style = styles.listTitle, color = colors.onSurface)
         }
 
         val retry = state != ProfileRestoreState.Restoring && state != ProfileRestoreState.Restored
@@ -225,19 +226,19 @@ private fun ProfileRestoreContent(
             colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent),
         ) {
             if (retry) Icon(painterResource(R.drawable.pp_sync), null, Modifier.size(20.dp))
-            Text(label, Modifier.padding(horizontal = 8.dp), style = styles.bodyLarge, textAlign = TextAlign.Center)
+            Text(label, Modifier.padding(horizontal = 8.dp), style = styles.titleSmall, textAlign = TextAlign.Center)
             if (!retry) Icon(painterResource(R.drawable.pp_forward), null, Modifier.size(20.dp))
         }
 
         if (openProfileFile != null && (state == ProfileRestoreState.DeviceApproval || state == ProfileRestoreState.InvalidFile)) {
             TextButton(onClick = openProfileFile, modifier = Modifier.fillMaxWidth()) {
-                Text("Открыть резервный файл", style = styles.bodyLarge)
+                Text("Открыть резервный файл", style = styles.titleSmall)
             }
         }
 
         if (retry) {
             TextButton(onClick = onClose, modifier = Modifier.fillMaxWidth()) {
-                Text("К кошельку", style = styles.bodyLarge)
+                Text("К кошельку", style = styles.titleSmall)
             }
         }
     }

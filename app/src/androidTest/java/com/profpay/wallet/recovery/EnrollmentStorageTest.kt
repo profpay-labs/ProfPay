@@ -1,6 +1,8 @@
 package com.profpay.wallet.recovery
 
+import android.content.ContentValues
 import android.content.Context
+import android.provider.MediaStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
@@ -8,6 +10,7 @@ import androidx.room.Room
 import androidx.room.testing.MigrationTestHelper
 import androidx.test.platform.app.InstrumentationRegistry
 import com.profpay.core.common.WalletSpace
+import com.profpay.core.crypto.WalletFile
 import com.profpay.core.crypto.util.ByteUtils
 import com.profpay.core.database.AppDatabase
 import com.profpay.core.database.HISTORY_MIGRATION
@@ -48,6 +51,10 @@ import com.profpay.domain.wallet.model.local.CentralAddressLocal
 import com.profpay.domain.wallet.model.local.WalletAddressLocal
 import com.profpay.domain.wallet.repository.WalletRepository
 import com.profpay.wallet.PrefKeys
+import com.profpay.wallet.backup.BackupDocuments
+import com.profpay.wallet.backup.ReserveConflict
+import com.profpay.wallet.backup.WalletArchive
+import com.profpay.wallet.backup.WalletBackupStore
 import com.profpay.wallet.initializer.AppInitializer
 import com.profpay.wallet.initializer.RestoreLocalProfile
 import com.profpay.wallet.security.EmergencyProtection
@@ -261,6 +268,112 @@ class EnrollmentStorageTest {
 
         selection.restoreSelection()
         assertEquals(first, selection.activeWalletId)
+    }
+
+    @Test
+    fun encryptedDocumentCanRotateButNeverReplacesAnExternallyChangedVersion() {
+        val documents = BackupDocuments(context)
+        val alias = UUID.randomUUID().toString()
+        aliases.add(alias)
+
+        val password = UUID.randomUUID().toString().toCharArray()
+        val (first, sealed) = WalletFile.derive(password).use { key ->
+            val encrypted = key.encrypt(ByteArray(96))
+            val wrapped = key.wrap { material -> crypto.encrypt(alias, material) }
+
+            encrypted to wrapped
+        }
+
+        val payload = UUID.randomUUID().toString().encodeToByteArray()
+        val material = crypto.decrypt(alias, sealed.iv, sealed.cipherText)
+        val updated = try {
+            WalletFile.unwrap(material).use { it.encrypt(payload) }
+        } finally {
+            material.fill(0)
+        }
+
+        val metadata = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, "test-$alias.ppwallet")
+            put(MediaStore.MediaColumns.MIME_TYPE, "application/octet-stream")
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val resolver = context.contentResolver
+        val uri = checkNotNull(resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, metadata))
+
+        try {
+            assertFalse(documents.isDrive(uri))
+            documents.write(uri, first)
+            val previous = documents.fingerprint(first)
+            documents.write(uri, updated, previous)
+            assertArrayEquals(payload, WalletFile.open(documents.read(uri), password))
+
+            val staleWrite = runCatching { documents.write(uri, first, previous) }
+            assertTrue(staleWrite.exceptionOrNull() is IllegalStateException)
+            assertArrayEquals(updated, documents.read(uri))
+        } finally {
+            password.fill('\u0000')
+            resolver.delete(uri, null, null)
+        }
+    }
+
+    @Test
+    fun walletFileRestoresOriginalRowsAndNeverReplacesAnotherReserve() = runBlocking {
+        val preferences = PreferenceDataStoreFactory.create(scope = scope) { file }
+        val active = ActiveWalletManagerImpl(preferences, addresses)
+        val pins = Mockito.mock(PinManager::class.java)
+        Mockito.`when`(pins.hasPin()).thenReturn(true)
+        val lock = AppLockManager(pins)
+        lock.unlock()
+
+        val central = reserve(db)
+        val backups = WalletBackupStore(
+            db, crypto, ReserveKeyStorage(crypto, tron), central, profiles, storage, active, tron, lock,
+        )
+
+        val first = storage.insertNewCryptoAddresses(wallet(), profile)
+        val other = storage.insertNewCryptoAddresses(wallet(), profile)
+        active.setActiveWallet(other)
+        val rows = addresses.getWalletAddresses(first)
+        val otherRows = addresses.getWalletAddresses(other)
+        val root = rows.single { it.isGeneralAddress }
+
+        val system = tron.generateSingleAddress()
+        aliases.add("profpay.reserve.v1:" + system.address)
+        central.insert(CentralAddressLocal(address = system.address, publicKey = system.publicKey, privateKey = system.privateKey))
+        val tx = TransactionEntity(
+            txId = UUID.randomUUID().toString(), receiverAddressId = root.addressId, receiverAddress = root.address,
+            senderAddressId = null, senderAddress = system.address, walletId = first, tokenName = "TRX",
+            amount = BigInteger.TEN, timestamp = 1L, status = "SUCCESS", type = 0, statusCode = 1,
+        )
+        db.getTransactionsDao().insertRow(tx)
+
+        val password = UUID.randomUUID().toString().toCharArray()
+        val encrypted = backups.snapshot(setOf(root.address), system.address).use { archive ->
+            WalletFile.derive(password).use(archive::seal)
+        }
+        db.getWalletProfileDao().deleteWalletProfile(first)
+        crypto.deleteKey(root.address)
+        crypto.deleteKey("profpay.reserve.v1:" + system.address)
+
+        WalletArchive.open(encrypted, password).use { archive ->
+            val entry = archive.entries.single()
+            val prepared = listOf(backups.prepare(entry, entry.active))
+            val reserve = backups.systemAddress(checkNotNull(archive.reserve))
+            val conflict = reserve.copy(address = otherRows.first().address)
+            val failure = runCatching { backups.commit(prepared, conflict, profile) }.exceptionOrNull()
+            assertTrue(failure is ReserveConflict)
+            assertEquals(1, db.getWalletProfileDao().getWalletsCount())
+
+            backups.commit(prepared, reserve, profile)
+            backups.commit(prepared, reserve, profile)
+        }
+
+        assertEquals(2, db.getWalletProfileDao().getWalletsCount())
+        assertEquals(rows, addresses.getWalletAddresses(first))
+        assertEquals(otherRows, addresses.getWalletAddresses(other))
+        assertEquals(other, active.activeWalletId)
+        assertEquals(BigInteger.TEN, db.getTransactionsDao().events(tx.txId, first).single().amount)
+        assertTrue(central.get()?.privateKey == system.privateKey)
     }
 
     @Test

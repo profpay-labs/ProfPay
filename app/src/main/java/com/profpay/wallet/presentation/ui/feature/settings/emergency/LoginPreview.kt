@@ -46,8 +46,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.profpay.wallet.R
+import com.profpay.wallet.presentation.ui.theme.detail
 import com.profpay.wallet.presentation.ui.theme.isGraphite
 
 @Composable
@@ -131,7 +131,7 @@ private fun LoginTab(
         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
     ) {
         Icon(painterResource(icon), null, Modifier.size(18.dp), color)
-        Text(title, style = MaterialTheme.typography.bodySmall, color = color, textAlign = TextAlign.Center)
+        Text(title, style = MaterialTheme.typography.labelLarge, color = color, textAlign = TextAlign.Center)
     }
 }
 
@@ -156,14 +156,11 @@ private fun ProfileCard(second: Boolean, compact: Boolean) {
             Text(
                 if (second) "Второй профиль" else "Основной профиль",
                 style = styles.titleMedium,
-                fontSize = 19.sp,
                 color = colors.onSurface,
             )
             Text(
                 if (second) "Свои адреса и отдельная история" else "Все ваши основные кошельки",
-                style = styles.bodyMedium,
-                fontSize = 13.sp,
-                lineHeight = 18.sp,
+                style = styles.detail,
                 color = colors.onSurfaceVariant,
             )
         }

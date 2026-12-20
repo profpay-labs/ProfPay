@@ -36,10 +36,11 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.profpay.wallet.R
 import com.profpay.wallet.presentation.ui.components.custom.ErrorSignal
 import com.profpay.wallet.presentation.ui.components.custom.WalletMessages
+import com.profpay.wallet.presentation.ui.theme.compactScreenHeight
+import com.profpay.wallet.presentation.ui.theme.detail
 import com.profpay.wallet.presentation.ui.theme.greenColor
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -103,16 +104,12 @@ internal fun CardWithAddressForSendFromWallet(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(colors.surface, MaterialTheme.shapes.large)
-                .heightIn(min = 71.dp)
+                .heightIn(min = if (compactScreenHeight) 56.dp else 71.dp)
                 .wrapContentHeight()
                 .semantics { contentDescription = title },
             onValueChange = onAddressChange,
             placeholder = { Text("Введите адрес", style = MaterialTheme.typography.bodyMedium) },
-            textStyle = MaterialTheme.typography.bodyMedium.copy(
-                fontFamily = FontFamily.Monospace,
-                fontSize = 13.sp,
-                lineHeight = 19.sp,
-            ),
+            textStyle = MaterialTheme.typography.detail.copy(fontFamily = FontFamily.Monospace),
             shape = MaterialTheme.shapes.large,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, autoCorrectEnabled = false),
             isError = warningAddress,

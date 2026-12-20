@@ -20,7 +20,12 @@ data class LocalProfileForRestore(
     val installationSecret: String? = null,
     val recoveryCode: String? = null,
     val mergeToken: String? = null,
+    val backup: BackupProof? = null,
 )
+
+class BackupProof(val id: String, val sign: (ByteArray) -> String)
+
+class BackupAccessDenied(val revocationConfirmed: Boolean) : Exception()
 
 data class ProfileMergeOffer(
     val token: String,

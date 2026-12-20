@@ -14,6 +14,7 @@ data class ProfileRestoreRequest(
     val challengeId: String,
     val payload: String,
     val signatures: Map<String, String>,
+    val backupSignature: String? = null,
 )
 
 @Serializable
@@ -23,6 +24,7 @@ data class ProfileRestoreResponse(
     val admission: String = RestoreAdmission.Allowed.name,
     val merge: MergeOfferDto? = null,
     val replacedUserId: Long? = null,
+    val backupId: String? = null,
 )
 
 @Serializable
@@ -48,6 +50,7 @@ internal data class ProfileRestorePayload(
     val installationSecret: String?,
     val recoveryCode: String?,
     val mergeToken: String? = null,
+    val backupId: String? = null,
 )
 
 @Serializable

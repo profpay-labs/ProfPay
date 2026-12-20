@@ -27,7 +27,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
@@ -105,8 +104,7 @@ fun confirmationSmartModalFeature(
             ) {
                 Text(
                     text = "Комиссия",
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    style = MaterialTheme.typography.titleMedium,
                 )
             }
             Spacer(modifier = Modifier.fillMaxHeight(0.02f))
@@ -134,8 +132,7 @@ fun confirmationSmartModalFeature(
                                 "таких как Bandwidth и Energy. Эти ресурсы необходимы для выполнения операций, " +
                                 "связанных с развертыванием и поддержкой смарт-контрактов." +
                                 functionMessage,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        style = MaterialTheme.typography.bodySmall,
                     )
                 }
             }
@@ -191,8 +188,7 @@ fun confirmationSmartModalFeature(
                 ) {
                     Text(
                         text = "Закрыть",
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        style = MaterialTheme.typography.titleSmall,
                     )
                 }
                 Button(
@@ -233,8 +229,7 @@ fun confirmationSmartModalFeature(
                 ) {
                     Text(
                         text = "Продолжить",
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        style = MaterialTheme.typography.titleSmall,
                     )
                 }
             }

@@ -15,6 +15,7 @@ import com.profpay.core.tron.api.TronAddressApi
 import com.profpay.data.wallet.repository.local.ReserveKeyStorage
 import com.profpay.domain.security.PrivateKeyProvider
 import com.profpay.domain.wallet.repository.local.AddressLocalRepository
+import com.profpay.wallet.backup.AUTO_BACKUP_ALIAS
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -150,6 +151,9 @@ class EmergencyProtection @Inject constructor(
             if (!db.getWalletProfileDao().hasAnyWalletProfile()) return@withTransaction
             val snapshot = inventory()
             if (snapshot.digest != expected) return@withTransaction
+
+            crypto.deleteKey(AUTO_BACKUP_ALIAS)
+            check(!crypto.hasKey(AUTO_BACKUP_ALIAS))
 
             for (root in snapshot.roots) {
                 crypto.deleteKey(root.address)

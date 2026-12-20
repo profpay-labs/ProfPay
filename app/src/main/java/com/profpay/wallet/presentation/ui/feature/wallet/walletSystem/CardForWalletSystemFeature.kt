@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.Icon
@@ -30,12 +31,14 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.profpay.domain.wallet.model.local.WalletProfileSummary
 import com.profpay.wallet.R
+import com.profpay.wallet.presentation.ui.theme.PreferSingleLine
+import com.profpay.wallet.presentation.ui.theme.detail
 import com.profpay.wallet.presentation.ui.theme.isGraphite
+import com.profpay.wallet.presentation.ui.theme.listTitle
 
 @Composable
 internal fun WalletCard(
@@ -73,25 +76,17 @@ internal fun WalletCard(
                 modifier = Modifier.fillMaxWidth(0.59f).padding(top = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(7.dp),
             ) {
-                Text(
+                BasicText(
                     text = wallet.name,
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = colors.title,
-                    fontSize = when {
-                        wallet.name.length > 11 -> 18.sp
-                        compact -> 21.sp
-                        else -> 24.sp
-                    },
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.headlineSmall.copy(color = colors.title),
+                    autoSize = PreferSingleLine(maxFontSize = if (compact) 21.sp else 24.sp, minFontSize = 18.sp),
                 )
 
                 val address = wallet.generalAddress
                 if (!address.isNullOrBlank()) {
                     Text(
                         text = if (address.length > 12) address.take(6) + "…" + address.takeLast(6) else address,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontSize = if (compact) 12.sp else 13.sp,
+                        style = if (compact) MaterialTheme.typography.labelSmall else MaterialTheme.typography.detail,
                         letterSpacing = 0.1.sp,
                         color = colors.detail,
                     )
@@ -134,7 +129,7 @@ private fun CardBadge(selected: Boolean, colors: WalletCardColors) {
             Text("Активный", style = MaterialTheme.typography.labelMedium, color = colors.title)
         } else {
             Icon(painterResource(R.drawable.pp_vault), null, Modifier.size(21.dp), tint = colors.detail)
-            Text("ProfPay", style = MaterialTheme.typography.bodyLarge, fontSize = 15.sp, color = colors.detail)
+            Text("ProfPay", style = MaterialTheme.typography.listTitle, color = colors.detail)
         }
     }
 }

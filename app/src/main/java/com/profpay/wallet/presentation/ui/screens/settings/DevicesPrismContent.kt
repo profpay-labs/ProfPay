@@ -43,7 +43,9 @@ import com.profpay.data.user.dto.PendingProfileDevice
 import com.profpay.wallet.R
 import com.profpay.wallet.presentation.ui.connection.ConnectionCapsule
 import com.profpay.wallet.presentation.ui.connection.LocalConnection
+import com.profpay.wallet.presentation.ui.theme.inlineAction
 import com.profpay.wallet.presentation.ui.theme.isGraphite
+import com.profpay.wallet.presentation.ui.theme.sectionTitle
 import com.profpay.wallet.presentation.viewmodel.settings.DevicesState
 
 private val LinkedDevice.key get() = "device:" + (id ?: "$linkedAt:$model")
@@ -180,18 +182,16 @@ private fun DevicesHeader(wallet: String?, busy: Boolean, onBack: () -> Unit, re
             ) {
                 Text(
                     "Активные устройства",
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.sectionTitle,
                     textAlign = TextAlign.Center,
                     color = colors.onBackground,
-                    fontSize = 18.sp,
                 )
 
                 if (wallet != null) {
                     Text(
                         "Кошелёк · ${wallet.shortWallet()}",
                         color = colors.onSurfaceVariant,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontSize = 11.5.sp,
+                        style = MaterialTheme.typography.labelSmall,
                     )
                 }
             }
@@ -319,7 +319,7 @@ private fun HighlightCard(item: Highlight, event: Boolean, compact: Boolean, lar
                     Icon(painterResource(R.drawable.pp_shield), null, Modifier.size(17.dp), tint = detail)
                 }
 
-                Text(item.title, color = Color.White, style = MaterialTheme.typography.labelMedium, fontSize = 12.5.sp)
+                Text(item.title, color = Color.White, style = MaterialTheme.typography.labelMedium)
             }
 
             Text(
@@ -328,22 +328,18 @@ private fun HighlightCard(item: Highlight, event: Boolean, compact: Boolean, lar
                 style = MaterialTheme.typography.headlineSmall,
                 color = Color.White,
                 fontSize = if (compact) 20.sp else 23.sp,
-                lineHeight = if (compact) 24.sp else 27.sp,
             )
             Text(
                 "${item.location} · ${item.time.deviceTimeLabel()}",
                 modifier = Modifier.padding(top = 5.dp),
                 color = detail,
-                style = MaterialTheme.typography.labelLarge,
-                fontSize = 12.5.sp,
-                lineHeight = 17.sp,
+                style = MaterialTheme.typography.labelSmall,
             )
             Text(
                 item.ip ?: "IP пока неизвестен",
                 Modifier.padding(top = 2.dp),
                 color = detail,
-                style = MaterialTheme.typography.labelLarge,
-                fontSize = 12.5.sp,
+                style = MaterialTheme.typography.labelSmall,
             )
 
             Row(
@@ -358,8 +354,7 @@ private fun HighlightCard(item: Highlight, event: Boolean, compact: Boolean, lar
                     item.action,
                     modifier = Modifier.weight(1f, fill = false),
                     color = start,
-                    style = MaterialTheme.typography.bodySmall,
-                    fontSize = 13.sp,
+                    style = MaterialTheme.typography.inlineAction,
                 )
                 Icon(painterResource(R.drawable.pp_forward), null, Modifier.size(17.dp), tint = start)
             }

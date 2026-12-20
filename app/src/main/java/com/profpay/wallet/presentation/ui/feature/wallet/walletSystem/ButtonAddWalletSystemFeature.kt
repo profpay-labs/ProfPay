@@ -22,8 +22,8 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.profpay.wallet.R
+import com.profpay.wallet.presentation.ui.theme.detail
 
 @Composable
 internal fun AddWalletButton(enabled: Boolean, onClick: () -> Unit) {
@@ -47,11 +47,10 @@ internal fun AddWalletButton(enabled: Boolean, onClick: () -> Unit) {
         }
 
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text("Добавить кошелёк", style = MaterialTheme.typography.bodyLarge, color = colors.onBackground)
+            Text("Добавить кошелёк", style = MaterialTheme.typography.titleSmall, color = colors.onBackground)
             Text(
                 text = "Создать или восстановить",
-                style = MaterialTheme.typography.bodyMedium,
-                fontSize = 13.sp,
+                style = MaterialTheme.typography.detail,
                 color = colors.onSurfaceVariant,
             )
         }

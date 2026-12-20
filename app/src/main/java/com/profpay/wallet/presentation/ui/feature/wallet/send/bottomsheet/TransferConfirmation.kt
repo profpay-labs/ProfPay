@@ -16,7 +16,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
-import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Warning
@@ -43,6 +42,7 @@ import com.profpay.wallet.R
 import com.profpay.wallet.presentation.ui.components.custom.SwipeToConfirm
 import com.profpay.wallet.presentation.ui.shared.utils.asDollars
 import com.profpay.wallet.presentation.ui.shared.utils.tokenAmount
+import com.profpay.wallet.presentation.ui.theme.PreferSingleLine
 import com.profpay.wallet.presentation.ui.widgets.dialog.AlertDialogWidget
 import com.profpay.wallet.presentation.viewmodel.wallet.send.TransferReview
 import java.math.BigDecimal
@@ -94,7 +94,7 @@ internal fun TransferConfirmation(
                 },
                 textAlign = TextAlign.Center,
                 color = if (insufficient) colors.error else colors.onSurfaceVariant,
-                style = MaterialTheme.typography.labelLarge,
+                style = MaterialTheme.typography.labelSmall,
                 modifier = Modifier.fillMaxWidth().padding(top = 3.dp, bottom = if (compact) 9.dp else 13.dp),
             )
             SwipeToConfirm(
@@ -151,8 +151,7 @@ private fun ReviewHeader(
         BasicText(
             text = "Подтверждение перевода",
             style = MaterialTheme.typography.titleMedium.copy(color = Color.White),
-            autoSize = TextAutoSize.StepBased(minFontSize = 14.sp, maxFontSize = 18.sp),
-            maxLines = if (LocalDensity.current.fontScale <= 1.15f) 1 else 2,
+            autoSize = PreferSingleLine(maxFontSize = 18.sp, minFontSize = 14.sp),
             modifier = Modifier.weight(1f),
         )
         IconButton(onClick = onClose, enabled = enabled) {
@@ -187,12 +186,10 @@ private fun ReviewAmount(
         val artwork = minOf(maxWidth * 0.35f, if (compact) 64.dp else 115.dp)
 
         val measurer = rememberTextMeasurer()
-        val style = MaterialTheme.typography.displayMedium.copy(color = Color.White, fontFeatureSettings = "pnum")
+        val style = MaterialTheme.typography.displayMedium.copy(color = Color.White)
         val minAmount = measurer.measure(amount, style.copy(fontSize = 14.sp)).size.width
         val symbolWidth = measurer.measure(symbol, MaterialTheme.typography.titleMedium).size.width
         val needed = with(LocalDensity.current) { (minAmount + symbolWidth).toDp() + 8.dp }
-        val fitsOnOneLine = needed <= maxWidth
-
         val showPrism = needed + artwork + 8.dp <= maxWidth && amount.length <= 8
 
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -201,14 +198,9 @@ private fun ReviewAmount(
                     BasicText(
                         text = amount,
                         style = style,
-                        maxLines = if (fitsOnOneLine) 1 else Int.MAX_VALUE,
-                        autoSize = TextAutoSize.StepBased(
+                        autoSize = PreferSingleLine(
                             minFontSize = 13.sp,
-                            maxFontSize = when {
-                                !fitsOnOneLine -> 16.sp
-                                compact -> 34.sp
-                                else -> 41.sp
-                            },
+                            maxFontSize = if (compact) 34.sp else 41.sp,
                         ),
                         modifier = Modifier.weight(1f, fill = false).alignByBaseline(),
                     )

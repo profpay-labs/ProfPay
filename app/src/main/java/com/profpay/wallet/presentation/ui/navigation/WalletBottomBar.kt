@@ -89,7 +89,7 @@ internal fun WalletBottomBar(
             BoxWithConstraints(Modifier.fillMaxWidth().padding(6.dp)) {
                 val density = LocalDensity.current
                 val measurer = rememberTextMeasurer()
-                val style = MaterialTheme.typography.bodySmall
+                val style = MaterialTheme.typography.labelLarge
                 val labelWidth = remember(measurer, style, density) {
                     val pixels = BottomBarTab.entries.maxOf { measurer.measure(it.title, style, maxLines = 1).size.width }
                     with(density) { pixels.toDp() }
@@ -190,7 +190,7 @@ private fun WalletTab(
                 Text(
                     text = tab.title,
                     modifier = Modifier.padding(start = LabelGap).clearAndSetSemantics { },
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.labelLarge,
                     fontSize = labelSize,
                     color = colors.onPrimary,
                     maxLines = 1,

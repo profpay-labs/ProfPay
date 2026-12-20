@@ -27,6 +27,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import com.profpay.domain.transfer.exception.TransferError
@@ -306,7 +307,16 @@ class TransferReviewSheetTest {
     fun largeAmountKeepsEveryDecimalAndCannotBeSentWithZeroNetValue() {
         review = TransferReview(transfer.copy(amount = BigDecimal("123456789.123456")), active)
         render()
-        compose.onNodeWithText("123\u00a0456\u00a0789,123456").assertExists()
+
+        val layouts = mutableListOf<TextLayoutResult>()
+        compose
+            .onNodeWithText("123\u00a0456\u00a0789,123456", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+
+        val amount = layouts.single()
+        assertTrue("Сумма перевода обрезана", !amount.hasVisualOverflow)
+        assertEquals("Сумма должна помещаться в строку при стандартном масштабе", 1, amount.lineCount)
         capture("large-light")
 
         compose.runOnIdle {

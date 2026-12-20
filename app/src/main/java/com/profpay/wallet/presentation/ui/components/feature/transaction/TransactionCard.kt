@@ -21,7 +21,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import com.profpay.wallet.presentation.ui.theme.detail
 
 @Composable
 internal fun TransactionCard(
@@ -60,8 +60,7 @@ internal fun TransactionCard(
             Text(
                 text = details,
                 modifier = Modifier.padding(end = 6.dp),
-                style = MaterialTheme.typography.bodyMedium,
-                fontSize = 13.sp,
+                style = MaterialTheme.typography.detail,
                 color = colors.onSurfaceVariant,
             )
             Text(amount, style = MaterialTheme.typography.bodySmall, color = colors.onSurface)

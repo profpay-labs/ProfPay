@@ -37,7 +37,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.profpay.domain.contract.model.Deal
 import com.profpay.wallet.R
 import com.profpay.wallet.presentation.ui.components.custom.CustomScaffoldWallet
@@ -45,6 +44,7 @@ import com.profpay.wallet.presentation.ui.components.custom.SuccessCapsuleSpace
 import com.profpay.wallet.presentation.ui.components.custom.WalletMessages
 import com.profpay.wallet.presentation.ui.connection.ConnectionCapsule
 import com.profpay.wallet.presentation.ui.feature.smartList.smartCard.SmartCardFeature
+import com.profpay.wallet.presentation.ui.theme.compactScreenHeight
 import com.profpay.wallet.presentation.viewmodel.smartcontract.ContractOverview
 import com.profpay.wallet.presentation.viewmodel.smartcontract.DealCardState
 import com.profpay.wallet.presentation.viewmodel.smartcontract.SmartContractButtonType
@@ -122,7 +122,8 @@ private fun EmptyOverview(
     val background = MaterialTheme.colorScheme.background
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val cardHeight = (maxHeight - bottomPadding - 278.dp).coerceIn(280.dp, 400.dp)
+        val minHeight = if (compactScreenHeight) 236.dp else 280.dp
+        val cardHeight = (maxHeight - bottomPadding - 278.dp).coerceIn(minHeight, 400.dp)
 
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = maxHeight)) {
             header()
@@ -181,7 +182,6 @@ private fun OverviewTitle() {
         Text(
             text = "Смарт-контракты",
             style = MaterialTheme.typography.titleMedium,
-            fontSize = 21.sp,
             color = Color.White,
             modifier = Modifier.weight(1f),
         )

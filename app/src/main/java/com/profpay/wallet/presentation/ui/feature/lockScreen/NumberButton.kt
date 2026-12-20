@@ -21,7 +21,6 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.profpay.wallet.presentation.ui.theme.isGraphite
@@ -72,7 +71,7 @@ internal fun NumberButton(number: Int, onClick: (Int) -> Unit, modifier: Modifie
     ) {
         BasicText(
             text = number.toString(),
-            style = MaterialTheme.typography.displayLarge.copy(fontWeight = FontWeight.Medium),
+            style = MaterialTheme.typography.displayLarge,
             color = { lerp(Color.White, ink, press.value) },
             autoSize = TextAutoSize.StepBased(minFontSize = 14.sp, maxFontSize = 29.sp),
             maxLines = 1,

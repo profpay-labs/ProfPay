@@ -63,7 +63,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.profpay.wallet.R
@@ -74,6 +73,7 @@ import com.profpay.wallet.presentation.ui.feature.createOrRecoveryWallet.agreeme
 import com.profpay.wallet.presentation.ui.feature.splash.prismBackdrop
 import com.profpay.wallet.presentation.ui.feature.wallet.walletSots.sotBackground
 import com.profpay.wallet.presentation.ui.theme.isGraphite
+import com.profpay.wallet.presentation.ui.theme.listTitle
 import com.profpay.wallet.presentation.viewmodel.welcoming.WelcomingViewModel
 import kotlinx.coroutines.launch
 
@@ -209,9 +209,6 @@ private fun WelcomeIntro(scroll: ScrollState, onRead: () -> Unit) {
                             withStyle(SpanStyle(color = colors.primary)) { append("ProfPay") }
                         },
                         style = MaterialTheme.typography.displayMedium.copy(
-                            fontWeight = FontWeight(650),
-                            letterSpacing = (-0.034).em,
-                            lineHeight = 1.12.em,
                             textAlign = TextAlign.Center,
                             color = colors.onBackground,
                         ),
@@ -229,7 +226,6 @@ private fun WelcomeIntro(scroll: ScrollState, onRead: () -> Unit) {
                             modifier = Modifier.widthIn(max = 332.dp).padding(top = 13.dp),
                             style = MaterialTheme.typography.bodyLarge,
                             fontWeight = FontWeight.Normal,
-                            lineHeight = 22.sp,
                             textAlign = TextAlign.Center,
                             color = colors.onSurfaceVariant,
                         )
@@ -269,9 +265,8 @@ private fun AgreementLink(onRead: () -> Unit, modifier: Modifier = Modifier) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 BasicText(
                     "Пользовательское соглашение",
-                    style = MaterialTheme.typography.bodyLarge.copy(
+                    style = MaterialTheme.typography.titleSmall.copy(
                         color = colors.onSurface,
-                        letterSpacing = (-0.35).sp,
                     ),
                     autoSize = TextAutoSize.StepBased(minFontSize = 12.sp, maxFontSize = 15.sp),
                     maxLines = 2,
@@ -328,9 +323,8 @@ private fun AgreementActions(
 
             Text(
                 text = "Я принимаю условия соглашения",
-                style = MaterialTheme.typography.bodyLarge,
+                style = MaterialTheme.typography.listTitle,
                 fontWeight = FontWeight.Medium,
-                fontSize = 15.sp,
                 color = colors.onBackground,
             )
         }
@@ -350,7 +344,7 @@ private fun AgreementActions(
                 disabledContentColor = colors.onSurfaceVariant,
             ),
         ) {
-            Text("Продолжить", style = MaterialTheme.typography.bodyLarge, fontSize = 17.sp)
+            Text("Продолжить", style = MaterialTheme.typography.titleSmall)
             Icon(painterResource(R.drawable.pp_forward), null, Modifier.padding(start = 10.dp).size(20.dp))
         }
     }

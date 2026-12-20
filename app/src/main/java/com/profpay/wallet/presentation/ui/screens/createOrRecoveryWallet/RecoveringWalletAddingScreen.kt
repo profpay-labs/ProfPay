@@ -231,7 +231,7 @@ internal fun RecoveryConfirmation(
         SeedTopBar(step = 2, compact = true, onBack = onBack, backEnabled = ready) {
             BasicText(
                 text = "Восстановление",
-                style = MaterialTheme.typography.bodyLarge.copy(color = Color.White),
+                style = MaterialTheme.typography.titleSmall.copy(color = Color.White),
                 maxLines = 1,
                 autoSize = TextAutoSize.StepBased(10.sp, 16.sp),
             )

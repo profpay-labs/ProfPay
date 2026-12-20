@@ -20,8 +20,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.profpay.wallet.presentation.ui.shared.utils.transferShare
+import com.profpay.wallet.presentation.ui.theme.inlineAction
 import java.math.BigDecimal
 
 @Composable
@@ -75,8 +75,7 @@ internal fun SendAmountPresets(
             ) {
                 Text(
                     text = if (percent == 100) "Макс." else "$percent%",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontSize = 13.sp,
+                    style = MaterialTheme.typography.inlineAction,
                     color = if (enabled) foreground else colors.onSurfaceVariant.copy(alpha = 0.6f),
                 )
             }

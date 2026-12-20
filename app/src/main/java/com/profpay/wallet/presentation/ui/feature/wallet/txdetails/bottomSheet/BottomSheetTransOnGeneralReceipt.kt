@@ -148,7 +148,7 @@ internal fun GeneralReceiptConfirmation(
             onClick = { if (result != null && fee != null) onConfirm(result, fee) },
             modifier = Modifier.fillMaxWidth().padding(top = 8.dp).heightIn(min = 50.dp).protectFromTapjacking(),
         ) {
-            Text(if (sending) "Перевод обрабатывается" else "Подтвердить", style = styles.bodyLarge)
+            Text(if (sending) "Перевод обрабатывается" else "Подтвердить", style = styles.titleSmall)
         }
     }
 }

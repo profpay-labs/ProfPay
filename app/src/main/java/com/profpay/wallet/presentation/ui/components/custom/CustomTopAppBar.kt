@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import com.profpay.wallet.R
 import com.profpay.wallet.presentation.ui.connection.ConnectionCapsule
 import com.profpay.wallet.presentation.ui.connection.LocalConnection
+import com.profpay.wallet.presentation.ui.theme.compactScreenHeight
 import com.profpay.wallet.presentation.ui.theme.isGraphite
 
 @Composable
@@ -46,7 +47,7 @@ fun CustomTopAppBar(
     Row(
         modifier = modifier.fillMaxWidth().padding(bottom = successCapsuleInset()).statusBarsPadding()
             .padding(start = if (goToBack == null) 21.dp else 8.dp, end = if (actions == null) 20.dp else 8.dp)
-            .heightIn(min = 70.dp),
+            .heightIn(min = if (compactScreenHeight) 56.dp else 70.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (goToBack != null) {

@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
-import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -34,7 +33,10 @@ import androidx.compose.ui.unit.sp
 import com.profpay.domain.wallet.model.TransactionStatusCode
 import com.profpay.wallet.R
 import com.profpay.wallet.presentation.ui.feature.wallet.walletAddress.model.CardTransactionUiModel
+import com.profpay.wallet.presentation.ui.theme.PreferSingleLine
+import com.profpay.wallet.presentation.ui.theme.detailStrong
 import com.profpay.wallet.presentation.ui.theme.greenColor
+import com.profpay.wallet.presentation.ui.theme.inlineAction
 import com.profpay.wallet.presentation.ui.theme.isGraphite
 
 @Composable
@@ -74,11 +76,10 @@ internal fun CardHistoryTransactionsForWAFeature(
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
                         text = model.title,
-                        style = styles.bodySmall,
-                        fontSize = if (compact) 13.sp else 14.sp,
+                        style = if (compact) styles.detailStrong else styles.bodySmall,
                         color = colors.onSurface,
                     )
-                    Text(model.details, style = styles.labelLarge, color = colors.onSurfaceVariant)
+                    Text(model.details, style = styles.labelSmall, color = colors.onSurfaceVariant)
                 }
 
                 Column(
@@ -92,10 +93,9 @@ internal fun CardHistoryTransactionsForWAFeature(
                             color = amountColor,
                             textAlign = TextAlign.End,
                         ),
-                        autoSize = TextAutoSize.StepBased(minFontSize = 11.sp, maxFontSize = 14.sp),
-                        maxLines = if (compact || model.amount.length > 14) 2 else 1,
+                        autoSize = PreferSingleLine(maxFontSize = 14.sp, minFontSize = 11.sp),
                     )
-                    Text(model.time, style = styles.labelLarge, color = colors.onSurfaceVariant)
+                    Text(model.time, style = styles.labelSmall, color = colors.onSurfaceVariant)
                 }
             }
         }
@@ -114,8 +114,7 @@ internal fun CardHistoryTransactionsForWAFeature(
                 Text(
                     "Принять на главную",
                     modifier = Modifier.weight(1f),
-                    style = styles.bodySmall,
-                    fontSize = 13.sp,
+                    style = styles.inlineAction,
                     color = colors.onPrimaryContainer,
                 )
                 Icon(

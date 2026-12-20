@@ -150,6 +150,7 @@ private fun shouldShowBottomBar(destination: NavDestination?): Boolean {
             dest.hasRoute<Route.WalletSots>() ||
             dest.hasRoute<Route.SettingsNotifications>() ||
             dest.hasRoute<Route.SettingsSecurity>() ||
+            dest.hasRoute<Route.WalletBackups>() ||
             dest.hasRoute<Route.SettingsDevices>() ||
             dest.hasRoute<Route.SettingsAccount>() ||
             dest.hasRoute<Route.SettingsAml>()
@@ -173,6 +174,7 @@ private fun isTabSelected(destination: NavDestination?, tab: BottomBarTab): Bool
                 it.hasRoute<Route.Settings>() ||
                 it.hasRoute<Route.SettingsNotifications>() ||
                 it.hasRoute<Route.SettingsSecurity>() ||
+                it.hasRoute<Route.WalletBackups>() ||
                 it.hasRoute<Route.SettingsAccount>() ||
                 it.hasRoute<Route.SettingsAml>()
         }

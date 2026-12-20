@@ -66,6 +66,8 @@ import androidx.compose.ui.unit.sp
 import com.profpay.wallet.R
 import com.profpay.wallet.presentation.ui.components.custom.ErrorSignal
 import com.profpay.wallet.presentation.ui.components.custom.SignalAction
+import com.profpay.wallet.presentation.ui.theme.compactAction
+import com.profpay.wallet.presentation.ui.theme.sectionTitle
 
 @Composable
 internal fun RecoveryWordInput(
@@ -101,8 +103,7 @@ internal fun RecoveryWordInput(
                 Text(
                     text = "Слово № ${position + 1}",
                     modifier = Modifier.fillMaxWidth(),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontSize = 17.sp,
+                    style = MaterialTheme.typography.sectionTitle,
                     textAlign = TextAlign.Center,
                     color = colors.onBackground,
                 )
@@ -244,7 +245,7 @@ private fun WordSuggestions(phrase: RecoveryPhrase, enabled: Boolean, onPaste: (
                     else -> "Введите две буквы для подсказок"
                 },
                 modifier = Modifier.padding(vertical = 6.dp),
-                fontSize = 14.sp,
+                style = MaterialTheme.typography.bodyMedium,
                 color = if (invalid) colors.error else colors.onSurfaceVariant,
             )
             if (phrase.keyboardOpen && phrase.current.isEmpty()) {
@@ -256,33 +257,33 @@ private fun WordSuggestions(phrase: RecoveryPhrase, enabled: Boolean, onPaste: (
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(painterResource(R.drawable.pp_paste), null, Modifier.size(18.dp), colors.primary)
-                    Text("Вставить всю фразу", color = colors.primary, fontSize = 15.sp)
+                    Text("Вставить всю фразу", color = colors.primary, style = MaterialTheme.typography.compactAction)
                 }
             }
             return@Column
         }
 
         Row(Modifier.heightIn(min = 26.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Подсказки", fontSize = 14.sp, color = colors.onSurfaceVariant)
+            Text("Подсказки", style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
             Spacer(Modifier.width(6.dp))
             Text(
                 matches.size.toString(),
                 Modifier.background(colors.primaryContainer, CircleShape).padding(horizontal = 6.dp),
-                fontSize = 12.sp,
+                style = MaterialTheme.typography.labelSmall,
                 color = colors.primary,
             )
             Spacer(Modifier.weight(1f))
             if (matches.size == 1) {
-                Text("Одно совпадение", fontSize = 12.sp, color = colors.primary)
+                Text("Одно совпадение", style = MaterialTheme.typography.labelSmall, color = colors.primary)
             } else if (matches.size > pageSize) {
                 val pages = (matches.size + pageSize - 1) / pageSize
-                Text("${page + 1} / $pages", fontSize = 12.sp, color = colors.onSurfaceVariant)
+                Text("${page + 1} / $pages", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
                 Row(
                     Modifier.clickable(enabled, role = Role.Button) { page = (page + 1) % pages }
                         .padding(start = 12.dp, top = 3.dp, bottom = 3.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("Ещё", color = colors.primary, fontSize = 14.sp)
+                    Text("Ещё", color = colors.primary, style = MaterialTheme.typography.labelLarge)
                     Icon(painterResource(R.drawable.pp_right), null, Modifier.size(16.dp), colors.primary)
                 }
             }

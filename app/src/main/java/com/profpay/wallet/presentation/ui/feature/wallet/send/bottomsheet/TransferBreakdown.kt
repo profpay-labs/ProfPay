@@ -49,6 +49,8 @@ import com.profpay.wallet.presentation.ui.shared.utils.asDollars
 import com.profpay.wallet.presentation.ui.shared.utils.dollars
 import com.profpay.wallet.presentation.ui.shared.utils.feeAmount
 import com.profpay.wallet.presentation.ui.shared.utils.tokenAmount
+import com.profpay.wallet.presentation.ui.theme.detail
+import com.profpay.wallet.presentation.ui.theme.detailStrong
 import com.profpay.wallet.presentation.viewmodel.dto.TokenName
 import com.profpay.wallet.presentation.viewmodel.dto.transfer.TransferUiEvent
 import com.profpay.wallet.presentation.viewmodel.wallet.send.TransferReview
@@ -76,7 +78,7 @@ internal fun TransferBreakdown(review: TransferReview, rate: BigDecimal, modifie
             } else if (!isTrx && review.recipient?.isActivated == false) {
                 Text(
                     text = "Адрес получателя ещё не активирован в сети TRON.",
-                    style = MaterialTheme.typography.labelLarge,
+                    style = MaterialTheme.typography.labelSmall,
                     color = colors.onSurfaceVariant,
                     modifier = Modifier.padding(bottom = 10.dp),
                 )
@@ -112,14 +114,14 @@ internal fun TransferResultDetails(review: TransferReview, event: TransferUiEven
     val windowHeight = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
     val gap = if (windowHeight < 715.dp) 2.dp else 4.dp
     Column(Modifier.fillMaxWidth().padding(horizontal = 3.dp), verticalArrangement = Arrangement.spacedBy(gap)) {
-        Text("Откуда", style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
+        Text("Откуда", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
         AddressText(transfer.addressSender, Modifier.padding(bottom = 7.dp))
 
-        Text("Получатель", style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
+        Text("Получатель", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
         AddressText(transfer.addressReceiver, Modifier.padding(bottom = 7.dp))
 
         if (event is TransferUiEvent.Error && event.feeAddress != null) {
-            Text("Адрес для оплаты комиссии", style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
+            Text("Адрес для оплаты комиссии", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
             AddressText(event.feeAddress, Modifier.padding(bottom = 7.dp))
         }
 
@@ -162,7 +164,7 @@ private fun TransferAddresses(transfer: ModelTransferFromBS) {
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Text("Получатель", style = MaterialTheme.typography.bodySmall, fontSize = 13.sp, color = colors.onSurface)
+            Text("Получатель", style = MaterialTheme.typography.detailStrong, color = colors.onSurface)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 Image(painterResource(R.drawable.trx_tron), null, Modifier.size(16.dp))
                 Text(
@@ -186,7 +188,7 @@ private fun TransferAddresses(transfer: ModelTransferFromBS) {
             horizontalArrangement = Arrangement.spacedBy(7.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("Откуда", style = MaterialTheme.typography.bodyMedium, fontSize = 13.sp, color = colors.onSurfaceVariant)
+            Text("Откуда", style = MaterialTheme.typography.detail, color = colors.onSurfaceVariant)
             AddressText(
                 text = if (expanded) transfer.addressSender else transfer.addressSender.shortAddress(),
                 modifier = Modifier.weight(1f),
@@ -223,10 +225,8 @@ private fun AddressText(
         }
     }
 
-    val style = MaterialTheme.typography.bodyMedium.copy(
+    val style = MaterialTheme.typography.detail.copy(
         fontFamily = FontFamily.Monospace,
-        fontSize = 13.sp,
-        lineHeight = 19.sp,
         letterSpacing = 0.sp,
         textDirection = TextDirection.Ltr,
     )
@@ -266,12 +266,12 @@ private fun FeeLine(label: String, fee: BigDecimal, rate: BigDecimal, icon: Int)
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Icon(painterResource(icon), null, Modifier.size(18.dp), tint = colors.primary)
-            Text(label, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium, fontSize = 13.sp)
+            Text(label, color = colors.onSurfaceVariant, style = MaterialTheme.typography.detail)
         }
         Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text("${fee.feeAmount()} TRX", style = MaterialTheme.typography.bodySmall, color = colors.onSurface)
             fee.asDollars("TRX", rate)?.let {
-                Text("≈ $it", style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
+                Text("≈ $it", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
             }
         }
     }

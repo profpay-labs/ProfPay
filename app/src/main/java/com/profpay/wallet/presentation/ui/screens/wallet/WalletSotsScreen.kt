@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
-import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.BottomSheetScaffold
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -34,6 +33,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.edit
@@ -50,6 +50,7 @@ import com.profpay.wallet.presentation.ui.feature.wallet.walletSots.SotBalance
 import com.profpay.wallet.presentation.ui.feature.wallet.walletSots.WalletSotsBalance
 import com.profpay.wallet.presentation.ui.feature.wallet.walletSots.WalletSotsHeader
 import com.profpay.wallet.presentation.ui.shared.sharedPref
+import com.profpay.wallet.presentation.ui.theme.PreferSingleLine
 import com.profpay.wallet.presentation.ui.theme.walletBackdrop
 import com.profpay.wallet.presentation.ui.widgets.dialog.AlertDialogWidget
 import com.profpay.wallet.presentation.viewmodel.dto.TokenName
@@ -234,9 +235,8 @@ private fun SotsTotal(text: String, modifier: Modifier = Modifier) {
         Text("Баланс всех сот", color = Color.White.copy(alpha = 0.83f), style = MaterialTheme.typography.bodyMedium)
         BasicText(
             text = text,
-            style = MaterialTheme.typography.displayMedium.copy(color = Color.White, letterSpacing = (-1).sp),
-            autoSize = TextAutoSize.StepBased(minFontSize = 14.sp, maxFontSize = 30.sp),
-            maxLines = 1,
+            style = MaterialTheme.typography.displayMedium.copy(color = Color.White, textAlign = TextAlign.Center),
+            autoSize = PreferSingleLine(maxFontSize = 30.sp, minFontSize = 14.sp),
         )
     }
 }

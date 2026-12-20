@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -22,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.profpay.core.common.converter.toTokenAmount
@@ -29,6 +31,8 @@ import com.profpay.domain.wallet.model.local.TokenLocal
 import com.profpay.wallet.presentation.ui.shared.utils.asDollars
 import com.profpay.wallet.presentation.ui.shared.utils.percentChange
 import com.profpay.wallet.presentation.ui.shared.utils.tokenAmount
+import com.profpay.wallet.presentation.ui.theme.PreferSingleLine
+import com.profpay.wallet.presentation.ui.theme.compactScreenHeight
 import com.profpay.wallet.presentation.ui.theme.greenColor
 import com.profpay.wallet.presentation.viewmodel.dto.TokenName
 import java.math.BigDecimal
@@ -86,22 +90,30 @@ private fun Asset(token: TokenLocal, change: Double?, rate: BigDecimal, hidden: 
                 priceChange()
             }
             Spacer(Modifier.height(18.dp))
-            Text(amount, style = MaterialTheme.typography.titleMedium, fontSize = if (amount.length > 10) 17.sp else 21.sp)
-            Text(quantity, Modifier.padding(top = 5.dp), color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
+            BasicText(
+                text = amount,
+                style = MaterialTheme.typography.titleMedium.copy(color = colors.onSurface),
+                autoSize = PreferSingleLine(maxFontSize = 20.sp, minFontSize = 14.sp),
+            )
+            Text(quantity, Modifier.padding(top = 5.dp), color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
         }
     } else {
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 13.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = if (compactScreenHeight) 8.dp else 13.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (logo != null) Image(painterResource(logo), null, Modifier.size(42.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(symbol, style = MaterialTheme.typography.bodyLarge)
-                Text(quantity, color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
+                Text(quantity, color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
             }
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(amount, style = MaterialTheme.typography.bodyLarge)
+                BasicText(
+                    text = amount,
+                    style = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface, textAlign = TextAlign.End),
+                    autoSize = PreferSingleLine(maxFontSize = 16.sp),
+                )
                 priceChange()
             }
         }

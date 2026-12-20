@@ -166,7 +166,8 @@ class TransactionDetailsTest {
         val theme = if (dark) "dark" else "light"
         saveScreen("receipt-$theme", compose.onRoot().captureToImage().asAndroidBitmap())
 
-        compose.onNodeWithText("Расшифровка").performScrollTo().performClick()
+        scrollToReport()
+        compose.onNodeWithText("Расшифровка").assertIsDisplayed().performClick()
         compose.onNodeWithText("Отчёт AML").assertIsDisplayed()
         compose.onNodeWithText("Биржи").assertIsDisplayed()
         compose.onNodeWithText("Миксеры").assertExists()

@@ -52,7 +52,6 @@ internal fun SystemTrxInfoSheet(onDismiss: () -> Unit) {
                     "С него автоматически оплачиваются активация адресов и комиссии смарт-контрактов.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                lineHeight = 21.sp,
             )
             SystemTrxPurposes()
             Button(
@@ -60,7 +59,7 @@ internal fun SystemTrxInfoSheet(onDismiss: () -> Unit) {
                 modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
                 shape = RoundedCornerShape(16.dp),
             ) {
-                Text("Понятно", style = MaterialTheme.typography.bodyLarge)
+                Text("Понятно", style = MaterialTheme.typography.titleSmall)
             }
         }
     }
@@ -148,7 +147,7 @@ private fun AddressAction(
         Icon(painterResource(icon), null, Modifier.size(19.dp), tint)
         BasicText(
             text = label,
-            style = MaterialTheme.typography.bodyLarge.copy(color = tint, textAlign = TextAlign.Center),
+            style = MaterialTheme.typography.titleSmall.copy(color = tint, textAlign = TextAlign.Center),
             autoSize = TextAutoSize.StepBased(minFontSize = 8.sp, maxFontSize = 15.sp),
             maxLines = 1,
         )

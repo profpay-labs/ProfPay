@@ -47,7 +47,6 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.profpay.wallet.R
 import com.profpay.wallet.presentation.ui.components.custom.CustomScaffoldWallet
 import com.profpay.wallet.presentation.ui.components.custom.SuccessCapsuleSpace
@@ -57,7 +56,10 @@ import com.profpay.wallet.presentation.ui.connection.LocalConnection
 import com.profpay.wallet.presentation.ui.feature.settings.SettingsBackBar
 import com.profpay.wallet.presentation.ui.feature.settings.SettingsDivider
 import com.profpay.wallet.presentation.ui.feature.settings.SettingsGroup
+import com.profpay.wallet.presentation.ui.theme.compactAction
 import com.profpay.wallet.presentation.ui.theme.greenColor
+import com.profpay.wallet.presentation.ui.theme.paragraph
+import com.profpay.wallet.presentation.ui.theme.sectionTitle
 import com.profpay.wallet.presentation.viewmodel.settings.EmergencyMode
 import com.profpay.wallet.presentation.viewmodel.settings.EmergencyState
 import com.profpay.wallet.presentation.viewmodel.settings.EmergencyStep
@@ -137,7 +139,7 @@ internal fun EmergencyContent(state: EmergencyState, onBack: () -> Unit, onActio
                                 enabled = !state.busy,
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
-                                Text("Отключить второй вход", style = MaterialTheme.typography.bodySmall)
+                                Text("Отключить второй вход", style = MaterialTheme.typography.labelLarge)
                             }
                         }
                     } else if (!state.busy) {
@@ -189,7 +191,7 @@ private fun LoginExplanation(mode: EmergencyMode, second: Boolean, onOpen: (Emer
         verticalArrangement = Arrangement.spacedBy(6.dp),
         itemVerticalAlignment = Alignment.CenterVertically,
     ) {
-        Text("Что вы увидите", style = styles.titleMedium, fontSize = 18.sp, color = colors.onBackground)
+        Text("Что вы увидите", style = styles.sectionTitle, color = colors.onBackground)
         val tint = if (mode.enabled) colors.greenColor else colors.onSurfaceVariant
 
         Row(
@@ -215,9 +217,7 @@ private fun LoginExplanation(mode: EmergencyMode, second: Boolean, onOpen: (Emer
                 previewSecond -> "Основные кошельки скрыты. Смена профиля не переводит деньги между адресами."
                 else -> "Вы видите свои кошельки и историю. Здесь можно настроить второй вход или отключить его."
             },
-            style = styles.bodyMedium,
-            fontSize = 15.sp,
-            lineHeight = 21.sp,
+            style = styles.paragraph,
             color = colors.onBackground,
         )
     }
@@ -296,6 +296,6 @@ internal fun EmergencyButton(
         horizontalArrangement = Arrangement.spacedBy(9.dp, Alignment.CenterHorizontally),
     ) {
         Icon(painterResource(icon), null, Modifier.size(20.dp), textColor)
-        Text(title, style = MaterialTheme.typography.bodyLarge, fontSize = 15.sp, color = textColor, textAlign = TextAlign.Center)
+        Text(title, style = MaterialTheme.typography.compactAction, color = textColor, textAlign = TextAlign.Center)
     }
 }

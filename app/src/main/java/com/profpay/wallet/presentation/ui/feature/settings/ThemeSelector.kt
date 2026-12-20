@@ -40,9 +40,9 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.profpay.wallet.R
 import com.profpay.wallet.presentation.ui.shared.getTextValueTheme
+import com.profpay.wallet.presentation.ui.theme.detail
 import com.profpay.wallet.presentation.viewmodel.settings.ThemeViewModel.Companion.THEME_DARK
 import com.profpay.wallet.presentation.viewmodel.settings.ThemeViewModel.Companion.THEME_LIGHT
 import com.profpay.wallet.presentation.viewmodel.settings.ThemeViewModel.Companion.THEME_SYSTEM
@@ -81,7 +81,7 @@ internal fun ThemeSelector(current: Int, onDismiss: () -> Unit, onSelected: (Int
                         ThemePreview(theme, selected)
                         Text(
                             text = getTextValueTheme(theme),
-                            style = if (selected) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
+                            style = if (selected) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelSmall,
                             textAlign = TextAlign.Center,
                             color = if (selected) colors.primary else colors.onSurfaceVariant,
                         )
@@ -91,9 +91,7 @@ internal fun ThemeSelector(current: Int, onDismiss: () -> Unit, onSelected: (Int
 
             Text(
                 text = "Системная тема меняется вместе с настройками устройства.",
-                style = MaterialTheme.typography.bodyMedium,
-                fontSize = 13.sp,
-                lineHeight = 19.sp,
+                style = MaterialTheme.typography.detail,
                 color = colors.onSurfaceVariant,
             )
         }

@@ -33,7 +33,10 @@ import androidx.compose.ui.unit.sp
 import com.profpay.wallet.R
 import com.profpay.wallet.presentation.ui.shared.utils.asDollars
 import com.profpay.wallet.presentation.ui.shared.utils.tokenAmount
+import com.profpay.wallet.presentation.ui.theme.compactScreenHeight
+import com.profpay.wallet.presentation.ui.theme.detail
 import com.profpay.wallet.presentation.ui.theme.isGraphite
+import com.profpay.wallet.presentation.ui.theme.sectionTitle
 import com.profpay.wallet.presentation.viewmodel.dto.TokenName
 import java.math.BigDecimal
 
@@ -59,8 +62,7 @@ internal fun TextFieldForSendFeature(
             Column(Modifier.padding(end = if (showPrism) width + 8.dp else 0.dp)) {
                 Text(
                     text = "Сумма перевода",
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontSize = 13.sp,
+                    style = MaterialTheme.typography.detail,
                     color = subtitle,
                 )
                 SendAmountInput(sumSending, symbol, onSumChange)
@@ -73,10 +75,9 @@ internal fun TextFieldForSendFeature(
 
             Text(
                 text = "Доступно ${balance.tokenAmount()} $symbol",
-                style = MaterialTheme.typography.bodyMedium,
-                fontSize = 13.sp,
+                style = MaterialTheme.typography.detail,
                 color = Color.White,
-                modifier = Modifier.padding(top = 13.dp),
+                modifier = Modifier.padding(top = if (compactScreenHeight) 6.dp else 13.dp),
             )
         }
 
@@ -101,8 +102,8 @@ internal fun TextFieldForSendFeature(
 @Composable
 private fun SendAmountInput(amount: String, symbol: String, onChange: (String) -> Unit) {
     val display = amount.replace('.', ',')
-    val style = MaterialTheme.typography.displayMedium.copy(fontSize = 43.sp, color = Color.White, fontFeatureSettings = "pnum")
-    val currencyStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 18.sp, color = Color.White)
+    val style = MaterialTheme.typography.displayMedium.copy(fontSize = 43.sp, color = Color.White)
+    val currencyStyle = MaterialTheme.typography.sectionTitle.copy(color = Color.White)
     val measurer = rememberTextMeasurer()
 
     BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min = 54.dp), contentAlignment = Alignment.CenterStart) {

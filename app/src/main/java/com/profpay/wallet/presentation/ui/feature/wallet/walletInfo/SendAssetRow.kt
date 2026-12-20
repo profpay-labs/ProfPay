@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
-import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -33,6 +32,7 @@ import com.profpay.domain.wallet.model.local.TokenLocal
 import com.profpay.wallet.R
 import com.profpay.wallet.presentation.ui.shared.utils.asDollars
 import com.profpay.wallet.presentation.ui.shared.utils.tokenAmount
+import com.profpay.wallet.presentation.ui.theme.PreferSingleLine
 import com.profpay.wallet.presentation.ui.theme.isGraphite
 import java.math.BigDecimal
 
@@ -74,16 +74,14 @@ internal fun SendAssetRow(
             BasicText(
                 text = "$quantity ${token.tokenName}",
                 style = MaterialTheme.typography.bodyLarge.copy(color = Color.White),
-                autoSize = TextAutoSize.StepBased(minFontSize = 12.sp, maxFontSize = 16.sp),
-                maxLines = 2,
+                autoSize = PreferSingleLine(maxFontSize = 16.sp),
             )
             BasicText(
                 text = equivalent,
                 style = MaterialTheme.typography.bodyMedium.copy(
                     color = if (dark) Color(0xFFCCF9EC) else Color(0xFFDAE9FF),
                 ),
-                autoSize = TextAutoSize.StepBased(minFontSize = 11.sp, maxFontSize = 13.sp),
-                maxLines = 2,
+                autoSize = PreferSingleLine(maxFontSize = 13.sp, minFontSize = 11.sp),
             )
         }
 

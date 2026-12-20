@@ -71,7 +71,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.profpay.domain.user.repository.RestoreAdmission
 import com.profpay.wallet.R
 import com.profpay.wallet.presentation.ui.feature.settings.DeviceAccessSheet
@@ -80,6 +79,8 @@ import com.profpay.wallet.presentation.ui.feature.settings.DeviceNote
 import com.profpay.wallet.presentation.ui.feature.settings.DeviceSheetIcon
 import com.profpay.wallet.presentation.ui.feature.wallet.walletInfo.WalletRefreshIndicator
 import com.profpay.wallet.presentation.ui.shared.utils.formatAddress
+import com.profpay.wallet.presentation.ui.theme.detail
+import com.profpay.wallet.presentation.ui.theme.detailStrong
 import com.profpay.wallet.presentation.ui.theme.isGraphite
 import com.profpay.wallet.presentation.viewmodel.createorrecovery.WalletCreationState
 
@@ -200,7 +201,7 @@ internal fun RecoveryLoginSheet(
             LoginAction(useFile, checking, enabled, onClick = if (useFile) onOpenFile else onCheck)
 
             TextButton(onClick = onCancel, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
-                Text("Отменить восстановление", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                Text("Отменить восстановление", style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
             }
         }
     }
@@ -220,9 +221,7 @@ private fun LoginHeader(
         Text(
             text = if (hasFileOption) "Как подтвердить вход?" else "Подтвердите вход",
             modifier = Modifier.padding(top = 18.dp, end = 46.dp).semantics { heading() },
-            style = MaterialTheme.typography.titleMedium,
-            fontSize = if (compact) 20.sp else 22.sp,
-            lineHeight = 26.sp,
+            style = if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
             color = colors.onSurface,
         )
 
@@ -248,9 +247,7 @@ private fun LoginHeader(
             append(if (hasFileOption) " на этом устройстве." else " нужен доступ к доверенному телефону.")
         },
         modifier = Modifier.padding(top = 6.dp),
-        style = MaterialTheme.typography.bodyMedium,
-        fontSize = if (compact) 13.sp else 14.sp,
-        lineHeight = 20.sp,
+        style = if (compact) MaterialTheme.typography.detail else MaterialTheme.typography.bodyMedium,
         color = colors.onSurfaceVariant,
     )
 }
@@ -301,9 +298,7 @@ private fun LoginOption(
 
             Text(
                 text = label,
-                style = MaterialTheme.typography.bodySmall,
-                fontSize = if (compact) 12.5.sp else 13.5.sp,
-                lineHeight = 17.sp,
+                style = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.detailStrong,
                 color = if (selected) colors.primary else colors.onSurface,
                 textAlign = TextAlign.Center,
             )
@@ -335,7 +330,7 @@ private fun PhoneInstructions(hint: String) {
         LoginStep("Активные устройства", R.drawable.pp_settings_phone, last = true)
     }
 
-    Text(hint, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, lineHeight = 19.sp)
+    Text(hint, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
 }
 
 @Composable
@@ -374,7 +369,6 @@ private fun FileInstructions(error: WalletCreationState.Failed?) {
         modifier = Modifier.padding(top = 8.dp, bottom = 13.dp),
         style = MaterialTheme.typography.bodyMedium,
         color = colors.onSurfaceVariant,
-        lineHeight = 19.sp,
     )
 
     DeviceNote("Файл действует один раз. После восстановления создайте новый.", warning = true)
@@ -403,7 +397,7 @@ private fun LoginAction(file: Boolean, checking: Boolean, enabled: Boolean, onCl
         Text(
             text = label,
             modifier = Modifier.padding(start = 8.dp),
-            style = MaterialTheme.typography.bodySmall,
+            style = MaterialTheme.typography.labelLarge,
             textAlign = TextAlign.Center,
         )
     }

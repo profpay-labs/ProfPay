@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.BasicText
-import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -18,6 +17,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
@@ -27,6 +27,8 @@ import com.profpay.wallet.R
 import com.profpay.wallet.presentation.ui.feature.wallet.send.bottomsheet.PrismIcon
 import com.profpay.wallet.presentation.ui.feature.wallet.send.bottomsheet.TransferPrism
 import com.profpay.wallet.presentation.ui.shared.utils.tokenAmount
+import com.profpay.wallet.presentation.ui.theme.PreferSingleLine
+import com.profpay.wallet.presentation.ui.theme.paragraph
 import java.math.BigInteger
 
 @Composable
@@ -43,7 +45,8 @@ internal fun CentralAddressBalance(
     }
 
     BoxWithConstraints(modifier.padding(start = 22.dp, end = 15.dp, bottom = 8.dp)) {
-        val prismSize = minOf(maxWidth * 0.34f, 122.dp)
+        val compact = maxWidth.value / LocalDensity.current.fontScale < 280f
+        val prismSize = minOf(maxWidth * (if (compact) 0.22f else 0.34f), 122.dp)
 
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f).padding(bottom = 9.dp)) {
@@ -55,7 +58,7 @@ internal fun CentralAddressBalance(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(9.dp),
                 ) {
-                    Text("Доступно", color = muted, style = styles.bodyMedium, fontSize = 15.sp)
+                    Text("Доступно", color = muted, style = styles.paragraph)
                     Icon(
                         painterResource(if (hidden) R.drawable.pp_hide else R.drawable.pp_eye),
                         if (hidden) "Показать суммы" else "Скрыть суммы",
@@ -69,15 +72,14 @@ internal fun CentralAddressBalance(
                         text = amount,
                         modifier = Modifier.weight(1f, fill = false).alignByBaseline(),
                         style = styles.displayMedium.copy(color = Color.White),
-                        autoSize = TextAutoSize.StepBased(minFontSize = 11.sp, maxFontSize = 38.sp),
-                        maxLines = 1,
+                        autoSize = PreferSingleLine(maxFontSize = 38.sp),
                     )
                     Text(
                         "TRX",
                         modifier = Modifier.alignByBaseline(),
                         color = Color.White,
                         style = styles.titleMedium,
-                        fontSize = if (amount.length > 10) 14.sp else 20.sp,
+                        fontSize = if (compact || amount.length > 10) 14.sp else 20.sp,
                     )
                 }
             }
