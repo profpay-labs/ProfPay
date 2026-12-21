@@ -3,7 +3,7 @@ package com.profpay.wallet.presentation.viewmodel.wallet.walletSot
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.profpay.core.common.di.IoDispatcher
-import com.profpay.core.tron.network.TronUnavailableException
+import com.profpay.domain.transfer.exception.TransferError
 import com.profpay.domain.transfer.model.EstimateCommissionResult
 import com.profpay.domain.transfer.model.TransferUiResult
 import com.profpay.domain.transfer.usecase.WalletTransfers
@@ -71,7 +71,7 @@ class GeneralTransactionViewModel @Inject constructor(
             CommissionUiState.Success(result)
         } catch (error: CancellationException) {
             throw error
-        } catch (_: TronUnavailableException) {
+        } catch (_: TransferError.NetworkError) {
             CommissionUiState.Error("Сеть TRON недоступна. Повторите попытку позже.")
         } catch (error: Exception) {
             CommissionUiState.Error(TransferErrorMapper.toUserMessage(error))

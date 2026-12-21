@@ -1,8 +1,8 @@
 package com.profpay.wallet.presentation.ui.feature.wallet.send.bottomsheet
 
 import com.profpay.domain.transfer.model.EstimateCommissionResult
+import com.profpay.domain.transfer.model.RecipientStatus
 import com.profpay.wallet.presentation.viewmodel.dto.TokenName
-import com.profpay.wallet.presentation.viewmodel.wallet.send.RecipientStatus
 import com.profpay.wallet.presentation.viewmodel.wallet.send.TransferReview
 import java.math.BigDecimal
 import org.junit.jupiter.api.Assertions.assertEquals

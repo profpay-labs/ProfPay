@@ -24,6 +24,9 @@ interface TronAddressApi {
     /** Проверяет, активирован ли адрес в блокчейне (имеет активные permissions). */
     suspend fun isAddressActivated(address: String): Boolean
 
+    /** Возвращает null, пока подтверждённая цепочка не прошла указанное время. */
+    suspend fun isAddressActivatedOnSolidChain(address: String, afterMillis: Long): Boolean?
+
     /** Проверяет, является ли адрес смарт-контрактом. */
     fun isContractAddress(address: String): Boolean
 

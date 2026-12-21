@@ -7,12 +7,15 @@ import com.profpay.core.database.dao.wallet.AddressActivationDao
 import com.profpay.core.network.auth.WalletAuthProvider
 import com.profpay.core.network.client.RetrofitFactory
 import com.profpay.core.tron.Tron
+import com.profpay.core.tron.api.TronAddressApi
 import com.profpay.core.tron.api.TronTransactionsApi
 import com.profpay.data.transfer.api.Activation
 import com.profpay.data.transfer.api.ActivationResult
 import com.profpay.data.transfer.api.ReserveApi
 import com.profpay.domain.user.repository.local.ProfileLocalRepository
 import com.profpay.domain.wallet.model.local.CentralAddressLocal
+import com.profpay.domain.wallet.model.local.WalletAddressLocal
+import com.profpay.domain.wallet.repository.local.AddressLocalRepository
 import com.profpay.domain.wallet.repository.local.CentralAddressLocalRepository
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -22,6 +25,7 @@ import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
 import io.mockk.verify
 import java.io.IOException
+import java.math.BigInteger
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -79,6 +83,33 @@ class SotActivationTest {
         verify(exactly = 0) { transactions.getSignedTrxTransaction(any(), any(), any(), any()) }
         verify(exactly = 0) { transactions.broadcastSignedTrx(any()) }
         coVerify(exactly = 0) { dao.finishRequest(any(), any()) }
+    }
+
+    @Test
+    fun otherDevicesConfirmedActivationIsNeverPaidAgainEvenIfTheNodeInitiallyLags() = runTest {
+        val pending = Activation("other", 120_000L)
+        coEvery { api.activation(any()) } returns ActivationResult(false, pending)
+        every { transactions.activationCanBeReleased(pending.txId, pending.expiresAt) } returns true
+        val chain = mockk<TronAddressApi>()
+        every { tron.addressUtilities } returns chain
+        every { chain.getTrxBalance("reserve") } returns BigInteger.valueOf(10_000_000)
+        coEvery { chain.isAddressActivatedOnSolidChain("cell", pending.expiresAt) } returnsMany listOf(null, true)
+        val addresses = mockk<AddressLocalRepository>()
+        coEvery { addresses.getByAddress("cell") } returns WalletAddressLocal(2, 1, "Tron", "cell", "public", false, 1, 7)
+        coEvery { dao.finishRequest("reserve", "cell") } returns Unit
+        val dispatcher = StandardTestDispatcher(testScheduler)
+
+        SotActivation(db, auth, addresses, central, tron, profiles, factory, dispatcher).resume()
+
+        coVerify(exactly = 0) { dao.finishRequest(any(), any()) }
+        verify(exactly = 0) { transactions.broadcastSignedTrx(any()) }
+
+        SotActivation(db, auth, addresses, central, tron, profiles, factory, dispatcher).resume()
+
+        coVerify(exactly = 1) { dao.finishRequest("reserve", "cell") }
+        coVerify(exactly = 0) { api.activation(match { it.next != null }) }
+        verify(exactly = 0) { transactions.getSignedTrxTransaction(any(), any(), any(), any()) }
+        verify(exactly = 0) { transactions.broadcastSignedTrx(any()) }
     }
 
     @Test

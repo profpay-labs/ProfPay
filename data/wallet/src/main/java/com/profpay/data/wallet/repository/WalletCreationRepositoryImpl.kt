@@ -2,6 +2,7 @@ package com.profpay.data.wallet.repository
 
 import androidx.room.withTransaction
 import com.profpay.core.database.AppDatabase
+import com.profpay.core.database.entities.wallet.AddressActivationRequest
 import com.profpay.core.database.entities.wallet.AddressEntity
 import com.profpay.core.database.entities.wallet.BalanceRefresh
 import com.profpay.core.database.entities.wallet.TokenEntity
@@ -156,8 +157,9 @@ class WalletCreationRepositoryImpl @Inject constructor(
         }
 
         database.withTransaction {
-            check(addresses.getWalletAddresses(walletId) == stored)
             check(database.getWalletProfileDao().getWalletNameById(walletId) != null)
+            if (addresses.getSortedDerivationIndices(walletId) == indices) return@withTransaction
+            check(addresses.getWalletAddresses(walletId) == stored)
 
             for ((before, after) in stored.zip(updated)) {
                 if (before.sotIndex != after.sotIndex) {
@@ -172,7 +174,15 @@ class WalletCreationRepositoryImpl @Inject constructor(
             val balances = added.flatMap { row ->
                 TokenType.entries.map { BalanceRefresh(owner, row.address, it.tokenName) }
             }
-            database.getWalletSyncDao().enqueue(balances)
+            val sync = database.getWalletSyncDao()
+            sync.enqueue(balances)
+
+            // Записываем активные соты вместе с очередью, чтобы перезапуск не потерял активацию.
+            val reserve = sync.central()
+            if (reserve != null) {
+                val requests = added.filter { it.sotIndex > 0 }.map { AddressActivationRequest(reserve, it.address) }
+                database.getAddressActivationDao().enqueue(requests)
+            }
         }
     }
 

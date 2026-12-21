@@ -9,14 +9,19 @@ import com.profpay.core.tron.api.TronAddressApi
 import com.profpay.core.tron.api.TronTransactionsApi
 import com.profpay.core.tron.model.BandwidthEstimate
 import com.profpay.core.tron.model.SignedTransactionData
+import com.profpay.core.tron.network.TronUnavailableException
 import com.profpay.data.transfer.api.TransferApi
 import com.profpay.data.transfer.dto.CreateTransferRequest
 import com.profpay.data.transfer.repository.TransferRepositoryImpl
 import com.profpay.domain.config.model.FeeConfiguration
 import com.profpay.domain.security.PrivateKeyProvider
+import com.profpay.domain.transfer.exception.TransferError
 import com.profpay.domain.transfer.model.EstimateCommissionResult
+import com.profpay.domain.transfer.model.RecipientStatus
 import com.profpay.domain.transfer.model.TransferUiResult
 import com.profpay.domain.transfer.usecase.WalletTransfers
+import com.profpay.domain.wallet.model.TokenType
+import com.profpay.domain.wallet.model.local.CentralAddressLocal
 import com.profpay.domain.wallet.model.local.TokenBalanceLocal
 import com.profpay.domain.wallet.model.local.WalletAddressLocal
 import io.mockk.coEvery
@@ -25,6 +30,8 @@ import io.mockk.coVerifyOrder
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
+import io.mockk.verify
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
@@ -34,12 +41,57 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
+import java.math.BigDecimal
 import java.math.BigInteger
 import java.net.SocketTimeoutException
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class TransactionProcessorTest {
+    @Test
+    fun recipientCheckChargesAccountCreationOnlyForTrxAndKeepsTheCorrectFeePayer() = runTest {
+        val sender = WalletAddressLocal(2, 1, "Tron", "sender", "public", false, 1, 1)
+        val addressApi = mockk<TronAddressApi> {
+            every { isValidTronAddress("recipient") } returns true
+            every { isContractAddress("recipient") } returns true
+            coEvery { isAddressActivated("recipient") } returns false
+            every { getCreateNewAccountFeeInSystemContract() } returns BigInteger.valueOf(250_000)
+        }
+        val transfers = recipientChecks(addressApi, StandardTestDispatcher(testScheduler))
+
+        assertEquals(true, transfers.isValidRecipientAddress("recipient"))
+        assertEquals(false, transfers.isAddressActivated("recipient"))
+        assertEquals(
+            RecipientStatus(isContract = true, isActivated = false, activationFee = null, feePayer = "reserve"),
+            transfers.checkRecipient(sender, "recipient", TokenType.USDT),
+        )
+        verify(exactly = 0) { addressApi.getCreateNewAccountFeeInSystemContract() }
+
+        assertEquals(
+            RecipientStatus(isContract = true, isActivated = false, activationFee = BigDecimal("0.25"), feePayer = "sender"),
+            transfers.checkRecipient(sender, "recipient", TokenType.TRX),
+        )
+        verify(exactly = 1) { addressApi.getCreateNewAccountFeeInSystemContract() }
+    }
+
+    @Test
+    fun unavailableContractLookupReportsTheDomainNetworkError() = runTest {
+        val unavailable = TronUnavailableException(IOException("Test RPC temporarily unavailable"))
+        val addressApi = mockk<TronAddressApi> {
+            coEvery { isAddressActivated("recipient") } returns true
+            every { isContractAddress("recipient") } throws unavailable
+        }
+        val transfers = recipientChecks(addressApi, StandardTestDispatcher(testScheduler))
+
+        val failure = runCatching { transfers.checkRecipient(null, "recipient", TokenType.TRX) }.exceptionOrNull()
+
+        val cause = (failure as TransferError.NetworkError).cause
+        assertTrue(cause is TronUnavailableException)
+        assertEquals(unavailable.cause?.message, generateSequence(cause) { it.cause }.last().message)
+    }
+
     @Test
     fun postTimeoutPreservesTheRequestAndNeverSubmitsAConcurrentDuplicate() = runTest {
         val sender = WalletAddressLocal(2, 1, "Tron", "sender", "public", false, 1, 1)
@@ -125,4 +177,26 @@ class TransactionProcessorTest {
         coVerify(exactly = 1) { keys.resolve(sender) }
         coVerify(exactly = 0) { recovery.accepted(any(), any()) }
     }
+
+    private fun recipientChecks(addresses: TronAddressApi, dispatcher: CoroutineDispatcher): WalletTransfers =
+        TransactionProcessor(
+            addressLocalRepository = mockk(),
+            centralAddressLocalRepository = mockk {
+                coEvery { get() } returns CentralAddressLocal(
+                    address = "reserve",
+                    publicKey = "public",
+                    privateKey = "fixture",
+                )
+            },
+            profileLocalRepository = mockk(),
+            recovery = mockk(),
+            transferRepository = mockk(),
+            privateKeyProvider = mockk(),
+            validateTransfer = mockk(),
+            tron = mockk<Tron> { every { addressUtilities } returns addresses },
+            dispatcher = dispatcher,
+            configRepository = mockk(),
+            network = mockk(),
+        )
+
 }

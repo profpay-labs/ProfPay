@@ -1,12 +1,20 @@
 package com.profpay.domain.transfer.usecase
 
 import com.profpay.domain.transfer.model.EstimateCommissionResult
+import com.profpay.domain.transfer.model.RecipientStatus
 import com.profpay.domain.transfer.model.TransferUiResult
+import com.profpay.domain.wallet.model.TokenType
 import com.profpay.domain.wallet.model.local.TokenBalanceLocal
 import com.profpay.domain.wallet.model.local.WalletAddressLocal
 import java.math.BigInteger
 
 interface WalletTransfers {
+    fun isValidRecipientAddress(address: String): Boolean
+
+    suspend fun isAddressActivated(address: String): Boolean
+
+    suspend fun checkRecipient(sender: WalletAddressLocal?, receiver: String, token: TokenType): RecipientStatus
+
     suspend fun estimateCommission(
         sender: WalletAddressLocal,
         receiver: String,

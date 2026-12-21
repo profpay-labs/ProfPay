@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import com.profpay.domain.transfer.exception.TransferError
 import com.profpay.domain.transfer.model.EstimateCommissionResult
+import com.profpay.domain.transfer.model.RecipientStatus
 import com.profpay.domain.transfer.model.TransferOutcome
 import com.profpay.domain.transfer.model.TransferUiResult
 import com.profpay.wallet.presentation.ui.screens.wallet.SendForm
@@ -39,7 +40,6 @@ import com.profpay.wallet.presentation.ui.theme.WalletNavigationBottomBarTheme
 import com.profpay.wallet.presentation.viewmodel.dto.TokenName
 import com.profpay.wallet.presentation.viewmodel.dto.transfer.TransferErrorMapper
 import com.profpay.wallet.presentation.viewmodel.dto.transfer.TransferUiEvent
-import com.profpay.wallet.presentation.viewmodel.wallet.send.RecipientStatus
 import com.profpay.wallet.presentation.viewmodel.wallet.send.TransferReview
 import java.io.File
 import java.math.BigDecimal

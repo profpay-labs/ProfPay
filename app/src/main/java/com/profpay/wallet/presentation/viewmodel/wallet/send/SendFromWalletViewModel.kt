@@ -5,10 +5,9 @@ import androidx.lifecycle.viewModelScope
 import com.profpay.core.common.converter.toSunAmount
 import com.profpay.core.common.converter.toTokenAmount
 import com.profpay.core.common.di.IoDispatcher
-import com.profpay.core.tron.Tron
-import com.profpay.core.tron.network.TronUnavailableException
 import com.profpay.domain.market.model.BinanceSymbol
 import com.profpay.domain.market.repository.ExchangeRatesLocalRepository
+import com.profpay.domain.transfer.exception.TransferError
 import com.profpay.domain.transfer.model.TransferUiResult
 import com.profpay.domain.transfer.usecase.WalletTransfers
 import com.profpay.domain.wallet.model.local.AddressWithTokensLocal
@@ -22,14 +21,12 @@ import io.sentry.Sentry
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.math.BigDecimal
@@ -53,7 +50,6 @@ class SendFromWalletViewModel @Inject constructor(
     private val addressLocalRepository: AddressLocalRepository,
     private val transfers: WalletTransfers,
     private val exchangeRatesLocalRepository: ExchangeRatesLocalRepository,
-    private val tron: Tron,
     @param:IoDispatcher private val ioDispatcher: CoroutineDispatcher,
 ) : ViewModel() {
 
@@ -102,7 +98,11 @@ class SendFromWalletViewModel @Inject constructor(
         reviewJob = viewModelScope.launch {
             try {
                 val status = withTimeoutOrNull(COMMISSION_TIMEOUT_MS.milliseconds) {
-                    checkRecipient(transfer)
+                    transfers.checkRecipient(
+                        sender = transfer.addressWithTokens?.address,
+                        receiver = transfer.addressReceiver,
+                        token = transfer.tokenName.tokenType,
+                    )
                 }
                 ensureActive()
 
@@ -117,30 +117,11 @@ class SendFromWalletViewModel @Inject constructor(
             } catch (error: Exception) {
                 ensureActive()
                 _review.value = null
-                if (error !is TronUnavailableException) Sentry.captureException(error)
+                if (error !is TransferError.NetworkError) Sentry.captureException(error)
                 networkUnavailable()
             }
         }
     }
-
-    private suspend fun checkRecipient(transfer: ModelTransferFromBS): RecipientStatus =
-        withContext(ioDispatcher) {
-            val api = tron.addressUtilities
-            val address = transfer.addressReceiver
-            val contract = async { runInterruptible { api.isContractAddress(address) } }
-            val activated = api.isAddressActivated(address)
-            val activationFee = if (!activated && transfer.tokenName == TokenName.TRX) {
-                runInterruptible { api.getCreateNewAccountFeeInSystemContract() }.toTokenAmount()
-            } else {
-                null
-            }
-
-            val payer = transfer.addressWithTokens?.address?.let {
-                transfers.commissionPayer(it, transfer.tokenName.tokenName)
-            }
-
-            RecipientStatus(contract.await(), activated, activationFee, payer)
-        }
 
     internal fun suspendReview() {
         if (_transferEvent.value != TransferUiEvent.Idle) return
@@ -157,12 +138,6 @@ class SendFromWalletViewModel @Inject constructor(
         _review.value = null
     }
 
-    /**
-     * Проверить валидность TRON-адреса (синхронно, pure function).
-     */
-    fun isValidTronAddress(address: String): Boolean =
-        tron.addressUtilities.isValidTronAddress(address)
-
     suspend fun loadAddressWithTokens(
         addressId: Long,
         blockchain: String,
@@ -174,9 +149,7 @@ class SendFromWalletViewModel @Inject constructor(
             return@withContext
         }
         try {
-            val isActivated = tron.addressUtilities.isAddressActivated(
-                addressWithTokens.address.address,
-            )
+            val isActivated = transfers.isAddressActivated(addressWithTokens.address.address)
             ensureActive()
             val token = addressWithTokens.tokens.find { it.tokenName == tokenName }
             val balance = token?.availableBalance?.toTokenAmount() ?: BigDecimal.ZERO
@@ -188,7 +161,7 @@ class SendFromWalletViewModel @Inject constructor(
                     tokenBalance = balance.toSunAmount(),
                 )
             }
-        } catch (e: TronUnavailableException) {
+        } catch (e: TransferError.NetworkError) {
             networkUnavailable()
         }
     }
@@ -225,7 +198,7 @@ class SendFromWalletViewModel @Inject constructor(
         val amount = sum.toBigDecimalOrNull()
         val amountInSun = amount?.toSunAmount() ?: BigInteger.ZERO
         val isSelfTransfer = sender?.address?.address == addressTo
-        val isValidAddress = !isSelfTransfer && isValidTronAddress(addressTo)
+        val isValidAddress = !isSelfTransfer && transfers.isValidRecipientAddress(addressTo)
         val isEnough = amount == null || amount <= balance.toTokenAmount()
         val canEstimate = sender != null && amount != null && isValidAddress && isEnough && amountInSun.signum() > 0
 
@@ -248,12 +221,12 @@ class SendFromWalletViewModel @Inject constructor(
         commissionJob = viewModelScope.launch {
             try {
                 val estimate = withTimeoutOrNull(COMMISSION_TIMEOUT_MS.milliseconds) {
-                    withContext(ioDispatcher) {
-                        transfers.estimateCommission(sender.address, addressTo, tokenName.tokenName, amountInSun)
-                    }
+                    transfers.estimateCommission(sender.address, addressTo, tokenName.tokenName, amountInSun)
                 }
-                val commission = estimate?.commission?.toBigIntegerOrNull()?.toTokenAmount()
-                if (estimate == null || commission == null || commission.signum() <= 0) {
+                ensureActive()
+
+                val commission = estimate?.positiveCommissionSun?.toTokenAmount()
+                if (estimate == null || commission == null) {
                     showCommissionError()
                     return@launch
                 }
@@ -271,7 +244,7 @@ class SendFromWalletViewModel @Inject constructor(
                 }
             } catch (error: CancellationException) {
                 throw error
-            } catch (_: TronUnavailableException) {
+            } catch (_: TransferError.NetworkError) {
                 ensureActive()
                 networkUnavailable()
             } catch (error: Exception) {

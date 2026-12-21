@@ -27,6 +27,7 @@ import org.bitcoinj.crypto.DeterministicKey
 import org.bitcoinj.crypto.HDKeyDerivation
 import org.bitcoinj.crypto.HDPath
 import org.bouncycastle.jcajce.provider.digest.Keccak
+import org.tron.trident.api.GrpcAPI
 import org.tron.trident.core.ApiWrapper
 import org.tron.trident.core.contract.Contract
 import org.tron.trident.core.contract.Trc20Contract
@@ -67,6 +68,28 @@ class AddressUtilitiesImpl @Inject constructor() : TronAddressApi {
 
                 try {
                     wrapper.getAccount(address).activePermissionList.isNotEmpty()
+                } finally {
+                    safeClose(wrapper)
+                }
+            }
+        }
+
+    override suspend fun isAddressActivatedOnSolidChain(address: String, afterMillis: Long): Boolean? =
+        TronNodeManager.executeWithFailoverSuspend { node ->
+            runInterruptible {
+                val wrapper = node.client(KeyPair.generate().toPrivateKey(), ACTIVATION_TIMEOUT_MS)
+
+                try {
+                    val stub = wrapper.blockingStubSolidity
+                    if (afterMillis > 0) {
+                        val solid = stub.getNowBlock2(GrpcAPI.EmptyMessage.getDefaultInstance())
+                        if (solid.blockHeader.rawData.timestamp <= afterMillis) return@runInterruptible null
+                    }
+
+                    val request = GrpcAPI.AccountAddressMessage.newBuilder()
+                        .setAddress(ApiWrapper.parseAddress(address))
+                        .build()
+                    !stub.getAccount(request).address.isEmpty
                 } finally {
                     safeClose(wrapper)
                 }

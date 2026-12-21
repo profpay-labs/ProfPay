@@ -63,7 +63,8 @@ class SotActivation @Inject constructor(
             nextSweepAt = now + 30_000L
 
             try {
-                dao.find(central.address)?.let { pending ->
+                val local = dao.find(central.address)
+                local?.let { pending ->
                     val settled = runInterruptible {
                         tron.transactions.activationCanBeReleased(pending.txId, pending.expiresAt)
                     }
@@ -86,13 +87,25 @@ class SotActivation @Inject constructor(
                 val balance = runInterruptible { tron.addressUtilities.getTrxBalance(central.address) }
                 if (balance < MINIMUM_SYSTEM_BALANCE) return@withLock
 
+                // Отсутствие аккаунта на отставшей ноде не даёт права заплатить повторно.
+                val after = maxOf(local?.expiresAt ?: 0L, previous?.expiresAt ?: 0L)
                 val address = candidates.firstOrNull { candidate ->
                     val existing = addresses.getByAddress(candidate)
-                    val done = existing == null || tron.addressUtilities.isAddressActivated(candidate)
-                    if (done) dao.finishRequest(central.address, candidate)
+                    if (existing == null || existing.sotIndex <= 0) {
+                        dao.finishRequest(central.address, candidate)
+                        return@firstOrNull false
+                    }
 
-                    !done
+                    val confirmed = tron.addressUtilities.isAddressActivatedOnSolidChain(candidate, after)
+                        ?: return@withLock
+                    if (confirmed) {
+                        dao.finishRequest(central.address, candidate)
+                        return@firstOrNull false
+                    }
+
+                    !tron.addressUtilities.isAddressActivated(candidate)
                 } ?: return@withLock
+
                 val fee = runInterruptible { tron.addressUtilities.getCreateNewAccountFeeInSystemContract() }
                 val cost = fee + AMOUNT
                 val key = ByteUtils.parseHex(central.privateKey)

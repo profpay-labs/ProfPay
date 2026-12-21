@@ -1,6 +1,7 @@
 package com.profpay.data.transfer.service
 
 import android.util.Log
+import com.profpay.core.common.converter.toSunAmount
 import com.profpay.core.common.converter.toTokenAmount
 import com.profpay.core.common.di.IoDispatcher
 import com.profpay.core.crypto.util.ByteUtils
@@ -20,8 +21,10 @@ import com.profpay.domain.transfer.exception.TransferError
 import com.profpay.domain.transfer.model.CreateTransferParams
 import com.profpay.domain.transfer.model.EstimateCommissionParams
 import com.profpay.domain.transfer.model.EstimateCommissionResult
+import com.profpay.domain.transfer.model.RecipientStatus
 import com.profpay.domain.transfer.model.TransactionData
 import com.profpay.domain.transfer.model.TransferCommissionData
+import com.profpay.domain.transfer.model.TransferCosts
 import com.profpay.domain.transfer.model.TransferToken
 import com.profpay.domain.transfer.model.TransferUiResult
 import com.profpay.domain.transfer.repository.TransferRepository
@@ -35,6 +38,8 @@ import com.profpay.domain.wallet.repository.local.AddressLocalRepository
 import com.profpay.domain.wallet.repository.local.CentralAddressLocalRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -71,6 +76,30 @@ internal class TransactionProcessor @Inject constructor(
 ) : WalletTransfers {
 
     private val inFlight = ConcurrentHashMap<String, String>()
+
+    override fun isValidRecipientAddress(address: String): Boolean = tron.addressUtilities.isValidTronAddress(address)
+
+    override suspend fun isAddressActivated(address: String): Boolean = transferIo {
+        tron.addressUtilities.isAddressActivated(address)
+    }
+
+    override suspend fun checkRecipient(
+        sender: WalletAddressLocal?,
+        receiver: String,
+        token: TokenType,
+    ): RecipientStatus = transferIo {
+        val contract = async { runInterruptible { tron.addressUtilities.isContractAddress(receiver) } }
+        val activated = tron.addressUtilities.isAddressActivated(receiver)
+        val activationFee = if (!activated && token == TokenType.TRX) accountCreationFee().toTokenAmount() else null
+        val payer = sender?.let { commissionPayer(it, token.tokenName) }
+
+        RecipientStatus(
+            isContract = contract.await(),
+            isActivated = activated,
+            activationFee = activationFee,
+            feePayer = payer,
+        )
+    }
 
     /**
      * Отправить транзакцию.
@@ -147,8 +176,8 @@ internal class TransactionProcessor @Inject constructor(
     ): PreparedTransfer {
         val sender = senderEntity.address
         val tokenName = tokenEntity.tokenName
-        val isTrx = tokenName == TokenType.TRX.tokenName
-        val token = if (isTrx) TransferToken.TRX else TransferToken.USDT_TRC20
+        val tokenType = TokenType.fromName(tokenName) ?: TokenType.USDT
+        val token = if (tokenType == TokenType.TRX) TransferToken.TRX else TransferToken.USDT_TRC20
         val privateKey = privateKeyProvider.resolve(senderEntity)
 
         try {
@@ -158,8 +187,14 @@ internal class TransactionProcessor @Inject constructor(
                     throw TransferError.ValidationError("commission", "Плательщик комиссии изменился. Проверьте перевод заново.")
                 }
 
-                val activationFee = if (isTrx) activationFee(receiver) else BigInteger.ZERO
-                val actualAmount = if (isTrx) amount - commission - activationFee else amount
+                val activationFee = if (tokenType == TokenType.TRX) activationFee(receiver) else BigInteger.ZERO
+                val costs = TransferCosts(
+                    token = tokenType,
+                    amount = amount.toTokenAmount(),
+                    commission = commission.toTokenAmount(),
+                    activationFee = activationFee.toTokenAmount(),
+                )
+                val actualAmount = costs.receivedAmount.toSunAmount()
                 if (actualAmount != expectedReceived) {
                     throw TransferError.ValidationError("amount", "Расходы изменились. Проверьте сумму заново.")
                 }
@@ -168,11 +203,11 @@ internal class TransactionProcessor @Inject constructor(
                     ValidateTransferUseCase.Params(
                         senderAddress = sender,
                         commissionAddress = payer.address,
-                        tokenType = TokenType.fromName(tokenName) ?: TokenType.USDT,
+                        tokenType = tokenType,
                         tokenBalance = tokenEntity.availableBalance.toTokenAmount(),
-                        amount = amount.toTokenAmount(),
-                        commission = commission.toTokenAmount(),
-                        activationFee = activationFee.toTokenAmount(),
+                        amount = costs.amount,
+                        commission = costs.commission,
+                        activationFee = costs.activationFee,
                     ),
                 ).getOrThrow()
                 val feeAddress = getFeeAddress() ?: throw TransferError.FeeAddressUnavailable
@@ -244,7 +279,7 @@ internal class TransactionProcessor @Inject constructor(
         receiver: String,
         tokenName: String,
         amount: BigInteger,
-    ): EstimateCommissionResult = withContext(dispatcher) {
+    ): EstimateCommissionResult = transferIo {
         val token = TokenType.fromName(tokenName) ?: throw TransferError.TokenNotFound
         val privateKey = privateKeyProvider.resolve(sender)
 
@@ -289,10 +324,17 @@ internal class TransactionProcessor @Inject constructor(
         }
     }
 
-    override suspend fun activationFee(receiver: String): BigInteger {
-        if (tron.addressUtilities.isAddressActivated(receiver)) return BigInteger.ZERO
+    override suspend fun activationFee(receiver: String): BigInteger = transferIo {
+        if (tron.addressUtilities.isAddressActivated(receiver)) BigInteger.ZERO else accountCreationFee()
+    }
 
-        return runInterruptible(dispatcher) { tron.addressUtilities.getCreateNewAccountFeeInSystemContract() }
+    private suspend fun accountCreationFee(): BigInteger =
+        runInterruptible { tron.addressUtilities.getCreateNewAccountFeeInSystemContract() }
+
+    private suspend fun <T> transferIo(block: suspend CoroutineScope.() -> T): T = try {
+        withContext(dispatcher, block)
+    } catch (error: TronUnavailableException) {
+        throw TransferError.NetworkError(error)
     }
 
     private suspend fun getFeeAddress(): String? =
