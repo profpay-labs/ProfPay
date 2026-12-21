@@ -66,9 +66,9 @@ internal fun WalletBackupScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val create = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("application/octet-stream"), viewModel::documentReturned,
+        ActivityResultContracts.CreateDocument("application/octet-stream"), viewModel::saveDocumentReturned,
     )
-    val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument(), viewModel::documentReturned)
+    val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument(), viewModel::openDocumentReturned)
 
     DisposableEffect(viewModel) {
         onDispose { viewModel.leaveScreen() }
@@ -78,13 +78,14 @@ internal fun WalletBackupScreen(
         viewModel.start(restoreOnly)
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             viewModel.picker.collect { request ->
-                viewModel.documentLaunched()
+                if (!viewModel.documentLaunched(request.create)) return@collect
+
                 try {
                     if (request.create) create.launch(request.name) else open.launch(arrayOf("*/*"))
                 } catch (_: ActivityNotFoundException) {
-                    viewModel.pickerFailed()
+                    viewModel.pickerFailed(request.create)
                 } catch (_: SecurityException) {
-                    viewModel.pickerFailed()
+                    viewModel.pickerFailed(request.create)
                 }
             }
         }

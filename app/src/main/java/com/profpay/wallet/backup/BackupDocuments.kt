@@ -12,6 +12,7 @@ import java.security.MessageDigest
 import javax.inject.Inject
 
 internal class WrongDrive : IOException()
+internal class DriveBackupDestinationUnavailable(cause: Throwable? = null) : IOException(cause)
 
 internal class BackupDocuments @Inject constructor(@ApplicationContext private val context: Context) {
     private val resolver = context.contentResolver
@@ -27,13 +28,18 @@ internal class BackupDocuments @Inject constructor(@ApplicationContext private v
     fun remember(uri: Uri) {
         if (!isDrive(uri)) throw WrongDrive()
         resolver.takePersistableUriPermission(uri, permissions)
-        check(resolver.persistedUriPermissions.any { it.uri == uri && it.isReadPermission && it.isWritePermission })
+        check(hasAccess(uri))
     }
 
+    fun hasAccess(uri: Uri): Boolean =
+        resolver.persistedUriPermissions.any { it.uri == uri && it.isReadPermission && it.isWritePermission }
+
     fun release(uri: Uri) {
-        if (resolver.persistedUriPermissions.any { it.uri == uri }) {
-            resolver.releasePersistableUriPermission(uri, permissions)
-        }
+        val grant = resolver.persistedUriPermissions.firstOrNull { it.uri == uri } ?: return
+        val read = if (grant.isReadPermission) Intent.FLAG_GRANT_READ_URI_PERMISSION else 0
+        val write = if (grant.isWritePermission) Intent.FLAG_GRANT_WRITE_URI_PERMISSION else 0
+
+        resolver.releasePersistableUriPermission(uri, read or write)
     }
 
     fun read(uri: Uri): ByteArray {

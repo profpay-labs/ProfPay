@@ -35,6 +35,7 @@ import com.profpay.domain.user.repository.local.ProfileLocalRepository
 import com.profpay.domain.wallet.ActiveWalletManager
 import com.profpay.domain.wallet.model.RecoveryResult
 import com.profpay.domain.wallet.model.WalletAddressesData
+import com.profpay.domain.wallet.repository.WalletEnrollment
 import com.profpay.domain.wallet.repository.WalletRepository
 import com.profpay.wallet.presentation.ui.feature.createOrRecoveryWallet.activeCellAddresses
 import com.profpay.wallet.presentation.ui.screens.createOrRecoveryWallet.RecoverWalletScreen
@@ -42,7 +43,9 @@ import com.profpay.wallet.presentation.ui.screens.createOrRecoveryWallet.Recover
 import com.profpay.wallet.presentation.ui.theme.WalletNavigationBottomBarTheme
 import com.profpay.wallet.presentation.viewmodel.createorrecovery.RecoverWalletViewModel
 import com.profpay.wallet.presentation.viewmodel.createorrecovery.WalletAddedViewModel
+import com.profpay.wallet.security.ProfileRecoveryFile
 import com.profpay.wallet.wallet.RevealWalletSeed
+import com.profpay.wallet.wallet.WalletOnboarding
 import java.math.BigInteger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -297,13 +300,16 @@ class WalletReimportTest {
 
                     composable("confirm") {
                         val added = viewModel {
-                            WalletAddedViewModel(
-                                Mockito.mock(com.profpay.domain.wallet.repository.WalletEnrollment::class.java),
+                            val lock = AppLockManager(Mockito.mock(PinManager::class.java)).apply { unlock() }
+                            val onboarding = WalletOnboarding(
+                                Mockito.mock(WalletEnrollment::class.java),
                                 creation,
                                 active,
-                                Mockito.mock(com.profpay.wallet.security.ProfileRecoveryFile::class.java),
-                                Mockito.mock(com.profpay.core.security.lock.AppLockManager::class.java),
+                                ProfileRecoveryFile(Dispatchers.IO),
+                                lock,
                             )
+
+                            WalletAddedViewModel(onboarding, lock)
                         }
 
                         RecoveringWalletAddingScreen(

@@ -1,0 +1,227 @@
+package com.profpay.wallet.presentation.viewmodel.settings
+
+import android.net.Uri
+import android.os.SystemClock
+import androidx.lifecycle.viewModelScope
+import com.profpay.core.crypto.WalletFile
+import com.profpay.core.security.lock.AppLockManager
+import com.profpay.domain.user.repository.ProfileAccessRequired
+import com.profpay.domain.user.repository.ProfileMergeOffer
+import com.profpay.domain.user.repository.ProfileMergeRequired
+import com.profpay.domain.user.repository.RestoreAdmission
+import com.profpay.domain.wallet.ActiveWalletManager
+import com.profpay.wallet.backup.BackupDocuments
+import com.profpay.wallet.backup.BackupImportAccess
+import com.profpay.wallet.backup.BackupImportInterrupted
+import com.profpay.wallet.backup.ImportWalletBackup
+import com.profpay.wallet.backup.WalletArchive
+import com.profpay.wallet.backup.WalletBackupRestore
+import com.profpay.wallet.backup.WalletBackupStore
+import com.profpay.wallet.backup.WalletEntry
+import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.mockkStatic
+import io.mockk.unmockkStatic
+import io.mockk.verify
+import java.util.UUID
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class WalletBackupViewModelTest {
+    private val dispatcher = StandardTestDispatcher()
+    private val lock = AppLockManager(mockk())
+    private val selection = MutableStateFlow(ActiveWalletManager.Selection(1L))
+    private val wallets = mockk<ActiveWalletManager> {
+        every { activeWalletSelection } returns selection
+    }
+
+    private val documents = mockk<BackupDocuments>()
+    private val store = mockk<WalletBackupStore>(relaxUnitFun = true)
+    private val importer = mockk<ImportWalletBackup>()
+    private val uri = mockk<Uri>()
+    private val address = "T" + "A".repeat(33)
+    private val password = UUID.randomUUID().toString().toCharArray()
+    private lateinit var model: WalletBackupViewModel
+
+    @BeforeEach
+    fun setUp() {
+        Dispatchers.setMain(dispatcher)
+        mockkStatic(SystemClock::class)
+        every { SystemClock.elapsedRealtime() } returns 100L
+        every { store.isCurrent(any()) } answers { isCurrent(firstArg()) }
+        coEvery { store.requireAccess(any()) } coAnswers {
+            if (!isCurrent(firstArg())) throw BackupImportInterrupted()
+        }
+
+        lock.unlock()
+        val restoration = WalletBackupRestore(documents, store, importer, wallets, lock, dispatcher)
+        model = WalletBackupViewModel(store, mockk(), documents, restoration, lock)
+        model.start(restore = true)
+    }
+
+    @AfterEach
+    fun tearDown() {
+        model.leaveScreen()
+        model.viewModelScope.cancel()
+        password.fill('\u0000')
+        unmockkStatic(SystemClock::class)
+        Dispatchers.resetMain()
+    }
+
+    @Test
+    fun switchingWalletAwayAndBackWhilePickerIsOpenDiscardsItsResult() = runTest(dispatcher) {
+        launchPicker()
+        lock.onBackground()
+        selection.value = ActiveWalletManager.Selection(2L)
+        selection.value = ActiveWalletManager.Selection(1L)
+
+        model.openDocumentReturned(uri)
+        lock.onForeground(101L, deviceUnlocked = true)
+        runCurrent()
+
+        assertTrue(lock.isLocked.value)
+        assertEquals(BackupPage.Restore, model.state.value.page)
+        assertNotNull(model.state.value.error)
+        verify(exactly = 0) { documents.read(any()) }
+        coVerify(exactly = 0) { importer.restore(any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun returningFromPickerWaitsForUnlockAndSupportsTheFirstWallet() = runTest(dispatcher) {
+        selection.value = ActiveWalletManager.Selection(ActiveWalletManager.NO_WALLET_ID)
+        stubBackup()
+        coEvery { importer.restore(any(), setOf(address), false, null, any()) } returns 7L
+
+        launchPicker()
+        lock.onBackground()
+        model.openDocumentReturned(uri)
+        runCurrent()
+        verify(exactly = 0) { documents.read(any()) }
+
+        lock.onForeground(101L, deviceUnlocked = true)
+        runCurrent()
+        assertEquals(BackupPage.Unlock, model.state.value.page)
+        model.password(password)
+        advanceUntilIdle()
+        assertEquals(BackupPage.Review, model.state.value.page)
+
+        model.restore()
+        advanceUntilIdle()
+
+        assertEquals(BackupPage.Restored, model.state.value.page)
+        coVerify(exactly = 1) { store.selectRestoredWallet(7L, selection.value) }
+    }
+
+    @Test
+    fun quickRelockWhileImportingCancelsWorkAndClosesTheArchive() = runTest(dispatcher) {
+        stubBackup()
+        val started = CompletableDeferred<WalletArchive>()
+        coEvery { importer.restore(any(), setOf(address), false, null, any()) } coAnswers {
+            started.complete(firstArg())
+            awaitCancellation()
+        }
+
+        openBackup()
+        model.restore()
+        val opened = started.await()
+        assertTrue(opened.signingSeed.any { it != 0.toByte() })
+
+        lock.lock()
+        lock.unlock()
+        advanceUntilIdle()
+
+        assertEquals(BackupPage.Restore, model.state.value.page)
+        assertFalse(model.state.value.busy)
+        assertNotNull(model.state.value.error)
+        assertTrue(opened.signingSeed.all { it == 0.toByte() })
+        assertTrue(opened.entries.single().entropy.all { it == 0.toByte() })
+        coVerify(exactly = 1) { importer.restore(any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { store.selectRestoredWallet(any(), any()) }
+    }
+
+    @Test
+    fun theSameMergePromptCannotBeConfirmedAgainEvenWhileWaitingForApproval() = runTest(dispatcher) {
+        stubBackup()
+        val offer = ProfileMergeOffer("test-offer", 1, requiresApproval = true, hasRecoveryFile = false)
+        val serverReply = CompletableDeferred<Unit>()
+        coEvery { importer.restore(any(), setOf(address), false, null, any()) } throws ProfileMergeRequired(offer)
+        coEvery { importer.restore(any(), setOf(address), false, offer.token, any()) } coAnswers {
+            serverReply.await()
+            throw ProfileAccessRequired(RestoreAdmission.Waiting)
+        }
+
+        openBackup()
+        model.restore()
+        advanceUntilIdle()
+        val prompt = requireNotNull(model.state.value.merge)
+
+        model.confirmMerge(prompt)
+        model.confirmMerge(prompt)
+        runCurrent()
+        coVerify(exactly = 1) { importer.restore(any(), any(), any(), offer.token, any()) }
+
+        serverReply.complete(Unit)
+        advanceUntilIdle()
+        assertTrue(model.state.value.waiting)
+        model.confirmMerge(prompt)
+        advanceUntilIdle()
+        coVerify(exactly = 1) { importer.restore(any(), any(), any(), offer.token, any()) }
+
+        coEvery { importer.restore(any(), setOf(address), false, offer.token, any()) } returns 7L
+        model.restore()
+        advanceUntilIdle()
+
+        assertEquals(BackupPage.Restored, model.state.value.page)
+        assertNull(model.state.value.merge)
+        coVerify(exactly = 2) { importer.restore(any(), any(), any(), offer.token, any()) }
+        coVerify(exactly = 1) { store.selectRestoredWallet(7L, selection.value) }
+    }
+
+    private fun isCurrent(access: BackupImportAccess): Boolean =
+        selection.value === access.wallet && lock.unlockedSession.value === access.session
+
+    private fun stubBackup() {
+        val entry = WalletEntry("Test wallet", address, ByteArray(16) { 1 }, (1..6).toList(), emptyList())
+        val bytes = WalletArchive(1L, listOf(entry), null).use { archive ->
+            WalletFile.derive(password).use(archive::seal)
+        }
+        every { documents.read(uri) } returns bytes
+    }
+
+    private suspend fun launchPicker() {
+        model.choose(drive = false)
+        assertFalse(model.picker.first().create)
+        assertTrue(model.documentLaunched(create = false))
+    }
+
+    private suspend fun openBackup() {
+        launchPicker()
+        model.openDocumentReturned(uri)
+        model.state.first { it.page == BackupPage.Unlock && !it.busy }
+        model.password(password)
+        model.state.first { it.page == BackupPage.Review && !it.busy }
+        assertTrue(password.all { it == '\u0000' })
+    }
+}

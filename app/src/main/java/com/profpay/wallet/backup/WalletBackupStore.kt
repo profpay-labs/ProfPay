@@ -40,9 +40,18 @@ internal class WalletBackupStore @Inject constructor(
     private val wallets get() = db.getWalletProfileDao()
     private val addresses get() = db.getAddressDao()
 
-    suspend fun requireAccess() {
-        check(WalletSpace.current == WalletSpace.Primary && !lock.requiresUnlock())
+    fun isCurrent(access: BackupImportAccess): Boolean =
+        active.activeWalletSelection.value === access.wallet && lock.unlockedSession.value === access.session
+
+    suspend fun requireAccess(access: BackupImportAccess? = null) {
         currentCoroutineContext().ensureActive()
+        check(WalletSpace.current == WalletSpace.Primary)
+
+        if (access == null) {
+            check(!lock.requiresUnlock())
+        } else if (!isCurrent(access)) {
+            throw BackupImportInterrupted()
+        }
     }
 
     suspend fun inventory(): BackupInventory {
@@ -158,19 +167,34 @@ internal class WalletBackupStore @Inject constructor(
         }
     }
 
-    suspend fun commit(incoming: List<PreparedWallet>, reserve: CentralAddressLocal?, verified: UserProfile) {
-        val first = db.withTransaction {
-            validateLocal(incoming, reserve)
-            profiles.create(verified)
+    suspend fun commit(
+        incoming: List<PreparedWallet>,
+        reserve: CentralAddressLocal?,
+        verified: UserProfile,
+        access: BackupImportAccess,
+    ): Long = db.withTransaction {
+        validateLocal(incoming, reserve)
+        requireAccess(access)
+        profiles.create(verified)
 
-            val ids = incoming.map { saveWallet(it) }
-            if (reserve != null) saveReserve(reserve)
-            requireAccess()
-
-            ids.first()
+        val ids = incoming.map { wallet ->
+            requireAccess(access)
+            saveWallet(wallet)
         }
 
-        if (!active.hasActiveWallet()) active.setActiveWallet(first)
+        if (reserve != null) {
+            requireAccess(access)
+            saveReserve(reserve)
+        }
+
+        requireAccess(access)
+        ids.first()
+    }
+
+    suspend fun selectRestoredWallet(id: Long, expected: ActiveWalletManager.Selection) {
+        if (active.activeWalletSelection.value === expected && expected.walletId <= 0) {
+            active.setActiveWallet(id)
+        }
     }
 
     private suspend fun saveWallet(wallet: PreparedWallet): Long {

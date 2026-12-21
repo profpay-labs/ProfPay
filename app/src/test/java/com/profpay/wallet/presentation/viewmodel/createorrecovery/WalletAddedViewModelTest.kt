@@ -17,6 +17,7 @@ import com.profpay.domain.wallet.repository.WalletCreationRepository
 import com.profpay.domain.wallet.repository.WalletEnrollment
 import com.profpay.wallet.initializer.DeviceUnavailable
 import com.profpay.wallet.security.ProfileRecoveryFile
+import com.profpay.wallet.wallet.WalletOnboarding
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.coVerifyOrder
@@ -55,7 +56,7 @@ class WalletAddedViewModelTest {
     @BeforeEach
     fun setUp() {
         Dispatchers.setMain(StandardTestDispatcher())
-        model = WalletAddedViewModel(registration, storage, active, file, lock)
+        model = WalletAddedViewModel(WalletOnboarding(registration, storage, active, file, lock), lock)
 
         every { wallet.entropy } returns byteArrayOf()
         every { profile.mergeAttemptId } returns null
@@ -254,6 +255,32 @@ class WalletAddedViewModelTest {
             storage.insertNewCryptoAddresses(any(), profile)
             registration.completeMerge(attempt)
         }
+    }
+
+    @Test
+    fun localSaveCanBeRetriedWithoutOpeningTheRecoveryFileAgain() = runTest {
+        val recovery = pendingImport()
+        val password = UUID.randomUUID().toString().toCharArray()
+        coEvery { registration.enroll(any(), true, 7L) } throws ProfileAccessRequired(RestoreAdmission.Waiting)
+        coEvery { lock.requiresUnlock() } returns false
+        coEvery { file.open(any(), any(), any()) } returns "test-file-code"
+        coEvery { registration.recover(any(), 7L, "test-file-code") } returns profile
+        coEvery { storage.insertNewCryptoAddresses(any(), profile) } throws IOException() andThen 42L
+
+        model.onWalletRecoveryClicked(recovery).join()
+        model.restoreFromFile(recovery, mockk(), mockk(), password).join()
+
+        val failure = assertInstanceOf(WalletCreationState.Failed::class.java, model.creation.value)
+        assertEquals(true, failure.retryable)
+        assertEquals(false, failure.canOpenRecoveryFile)
+        assertEquals(true, password.all { it == '\u0000' })
+
+        model.onWalletRecoveryClicked(recovery).join()
+
+        assertEquals(WalletCreationState.Saved(needsSelection = false), model.creation.value)
+        coVerify(exactly = 1) { file.open(any(), any(), any()) }
+        coVerify(exactly = 1) { registration.recover(any(), 7L, "test-file-code") }
+        coVerify(exactly = 2) { storage.insertNewCryptoAddresses(any(), profile) }
     }
 
     @Test

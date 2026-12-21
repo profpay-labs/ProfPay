@@ -57,6 +57,8 @@ import com.profpay.domain.wallet.model.local.WalletAddressLocal
 import com.profpay.domain.wallet.repository.WalletRepository
 import com.profpay.wallet.PrefKeys
 import com.profpay.wallet.backup.BackupDocuments
+import com.profpay.wallet.backup.BackupImportAccess
+import com.profpay.wallet.backup.BackupImportInterrupted
 import com.profpay.wallet.backup.ImportWalletBackup
 import com.profpay.wallet.backup.ReserveConflict
 import com.profpay.wallet.backup.WalletArchive
@@ -219,6 +221,7 @@ class EnrollmentStorageTest {
         val fileBytes = WalletArchive(99L, listOf(entry), null)
             .use { archive -> WalletFile.derive(password).use(archive::seal) }
         var approvedAttempt: String? = null
+        var attempts = 0
         val api = object : ProfileRestoreRepository {
             override suspend fun restore(
                 profile: LocalProfileForRestore,
@@ -235,6 +238,11 @@ class EnrollmentStorageTest {
                 } else {
                     assertEquals(approvedAttempt, attempt)
                     assertEquals(null, profile.mergeToken)
+                }
+
+                if (++attempts == 2) {
+                    lock.lock()
+                    lock.unlock()
                 }
 
                 return this@EnrollmentStorageTest.profile.copy(appId = profile.appId, mergeAttemptId = attempt)
@@ -255,9 +263,11 @@ class EnrollmentStorageTest {
 
         val sqlite = db.openHelper.writableDatabase
         sqlite.execSQL("CREATE TRIGGER stop_import BEFORE INSERT ON wallet_profile BEGIN SELECT RAISE(ABORT, 'test stop'); END")
+        val initialAccess = BackupImportAccess(active.activeWalletSelection.value, checkNotNull(lock.unlockedSession.value))
+
         try {
             WalletArchive.open(fileBytes, password).use { archive ->
-                val failed = runCatching { importer().restore(archive, setOf(imported), false, "approved") }
+                val failed = runCatching { importer().restore(archive, setOf(imported), false, "approved", initialAccess) }
                 assertTrue(failed.exceptionOrNull() is SQLiteConstraintException)
             }
             assertTrue(approvedAttempt != null)
@@ -266,9 +276,18 @@ class EnrollmentStorageTest {
 
             sqlite.execSQL("DROP TRIGGER stop_import")
             WalletArchive.open(fileBytes, password).use { archive ->
-                importer().restore(archive, setOf(imported), false, null)
+                val interrupted = runCatching { importer().restore(archive, setOf(imported), false, null, initialAccess) }
+                assertTrue(interrupted.exceptionOrNull() is BackupImportInterrupted)
+            }
+            assertEquals(1, db.getWalletProfileDao().getWalletsCount())
+            assertEquals(null, addresses.getAddressEntityByAddress(imported))
+
+            val newAccess = BackupImportAccess(active.activeWalletSelection.value, checkNotNull(lock.unlockedSession.value))
+            WalletArchive.open(fileBytes, password).use { archive ->
+                importer().restore(archive, setOf(imported), false, null, newAccess)
             }
 
+            assertEquals(3, attempts)
             assertEquals(2, db.getWalletProfileDao().getWalletsCount())
             val savedWallet = checkNotNull(addresses.getAddressEntityByAddress(imported))
             assertEquals("Imported", db.getWalletProfileDao().getWalletNameById(savedWallet.walletId))
@@ -468,6 +487,7 @@ class EnrollmentStorageTest {
         val first = storage.insertNewCryptoAddresses(wallet(), profile)
         val other = storage.insertNewCryptoAddresses(wallet(), profile)
         active.setActiveWallet(other)
+        val access = BackupImportAccess(active.activeWalletSelection.value, checkNotNull(lock.unlockedSession.value))
         val rows = addresses.getWalletAddresses(first)
         val otherRows = addresses.getWalletAddresses(other)
         val root = rows.single { it.isGeneralAddress }
@@ -495,12 +515,12 @@ class EnrollmentStorageTest {
             val prepared = listOf(backups.prepare(entry, entry.active))
             val reserve = backups.systemAddress(checkNotNull(archive.reserve))
             val conflict = reserve.copy(address = otherRows.first().address)
-            val failure = runCatching { backups.commit(prepared, conflict, profile) }.exceptionOrNull()
+            val failure = runCatching { backups.commit(prepared, conflict, profile, access) }.exceptionOrNull()
             assertTrue(failure is ReserveConflict)
             assertEquals(1, db.getWalletProfileDao().getWalletsCount())
 
-            backups.commit(prepared, reserve, profile)
-            backups.commit(prepared, reserve, profile)
+            backups.commit(prepared, reserve, profile, access)
+            backups.commit(prepared, reserve, profile, access)
         }
 
         assertEquals(2, db.getWalletProfileDao().getWalletsCount())

@@ -9,30 +9,23 @@ import com.profpay.core.network.exception.ApiException
 import com.profpay.core.network.exception.NetworkError
 import com.profpay.core.security.lock.AppLockManager
 import com.profpay.domain.user.exception.UserError
-import com.profpay.domain.user.model.local.UserProfile
 import com.profpay.domain.user.repository.ProfileAccessRequired
 import com.profpay.domain.user.repository.ProfileMergeOffer
 import com.profpay.domain.user.repository.ProfileMergeRequired
 import com.profpay.domain.user.repository.RestoreAdmission
-import com.profpay.domain.wallet.ActiveWalletManager
 import com.profpay.domain.wallet.exception.WalletError
 import com.profpay.domain.wallet.model.GeneratedWalletData
-import com.profpay.domain.wallet.model.RecoveredAddressData
 import com.profpay.domain.wallet.model.RecoveryResult
-import com.profpay.domain.wallet.model.WalletAddressesData
-import com.profpay.domain.wallet.repository.WalletCreationRepository
-import com.profpay.domain.wallet.repository.WalletEnrollment
 import com.profpay.wallet.initializer.DeviceUnavailable
-import com.profpay.wallet.security.ProfileRecoveryFile
+import com.profpay.wallet.wallet.WalletLocalSaveFailed
+import com.profpay.wallet.wallet.WalletOnboarding
 import dagger.hilt.android.lifecycle.HiltViewModel
 import io.sentry.Sentry
 import io.sentry.SentryLevel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import java.io.IOException
 import javax.inject.Inject
 
 sealed interface WalletCreationState {
@@ -69,18 +62,13 @@ sealed interface WalletCreationState {
 
 @HiltViewModel
 class WalletAddedViewModel @Inject constructor(
-    private val registration: WalletEnrollment,
-    private val walletCreationRepository: WalletCreationRepository,
-    private val activeWallets: ActiveWalletManager,
-    private val recoveryFile: ProfileRecoveryFile,
+    private val onboarding: WalletOnboarding,
     private val lock: AppLockManager,
 ) : ViewModel() {
 
     // У создания и восстановления свои записи в стеке навигации и свои экземпляры ViewModel.
     private val _creation = MutableStateFlow<WalletCreationState>(WalletCreationState.Ready)
     val creation = _creation.asStateFlow()
-
-    private var verified: Pair<String, UserProfile>? = null
 
     // Живёт только до выхода с экрана. Повторный запрос после одобрения подписывает то же предложение.
     private var approvedMerge: WalletCreationState.MergeRequired? = null
@@ -91,8 +79,8 @@ class WalletAddedViewModel @Inject constructor(
         if (!_creation.compareAndSet(previous, WalletCreationState.Saving)) return@launch
 
         try {
-            val id = save(walletData.toWalletAddressesData(), importing = false, owner = null)
-            _creation.value = WalletCreationState.Saved(needsSelection = !activateIfNeeded(id))
+            val next = onboarding.create(walletData)
+            _creation.value = WalletCreationState.Saved(needsSelection = next == WalletOnboarding.NextStep.ChooseWallet)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (e: Exception) {
@@ -116,7 +104,7 @@ class WalletAddedViewModel @Inject constructor(
         if (current == WalletCreationState.Saving || current is WalletCreationState.Saved) return
 
         approvedMerge = null
-        verified = null
+        onboarding.discardVerification()
         _creation.value = WalletCreationState.Cancelled
     }
 
@@ -125,10 +113,7 @@ class WalletAddedViewModel @Inject constructor(
         resolver: ContentResolver,
         uri: Uri,
         password: CharArray,
-    ) = attemptRecovery(recovery, clear = { password.fill('\u0000') }) {
-        if (lock.requiresUnlock()) lock.isLocked.first { !it }
-        recoveryFile.open(resolver, uri, password)
-    }
+    ) = attemptRecovery(recovery, document = WalletOnboarding.RecoveryDocument(resolver, uri, password))
 
     internal fun documentLaunched() = lock.documentLaunched(SystemClock.elapsedRealtime())
 
@@ -153,8 +138,7 @@ class WalletAddedViewModel @Inject constructor(
     private fun attemptRecovery(
         recovery: RecoveryResult.Success,
         consent: WalletCreationState.MergeRequired? = null,
-        clear: () -> Unit = {},
-        openFile: (suspend () -> String)? = null,
+        document: WalletOnboarding.RecoveryDocument? = null,
     ) = viewModelScope.launch {
         val previous = _creation.value
         val failure = previous as? WalletCreationState.Failed
@@ -171,12 +155,12 @@ class WalletAddedViewModel @Inject constructor(
             consent != null -> previous === consent && consent.address == root
             previous is WalletCreationState.MergeRequired -> false
             approvedMerge != null && approvedMerge?.address != root -> false
-            openFile != null -> failure?.canOpenRecoveryFile == true
+            document != null -> failure?.canOpenRecoveryFile == true
             else -> previous == WalletCreationState.Ready || retry
         }
 
         if (!allowed || !_creation.compareAndSet(previous, WalletCreationState.Saving)) {
-            clear()
+            document?.clearPassword()
             return@launch
         }
 
@@ -185,27 +169,11 @@ class WalletAddedViewModel @Inject constructor(
         val merge = approvedMerge?.takeIf { it.address == root }
 
         try {
-            val recoveryCode = openFile?.invoke()
-
-            val id = when (recovery) {
-                is RecoveryResult.Success.Local -> {
-                    // Привязка устройства и учётная запись остальных кошельков остаются прежними.
-                    walletCreationRepository.restoreDeletedWallet(recovery)
-                    recovery.walletId
-                }
-
-                is RecoveryResult.Success.Import -> save(
-                    recovery.addressData.toWalletAddressesData(),
-                    importing = true,
-                    owner = recovery.userId,
-                    recoveryCode = recoveryCode,
-                    mergeToken = merge?.offer?.token,
-                )
-            }
-
             val offer = merge?.offer
+            val next = onboarding.restore(recovery, mergeToken = offer?.token, document = document)
+
             _creation.value = WalletCreationState.Saved(
-                needsSelection = !activateIfNeeded(id),
+                needsSelection = next == WalletOnboarding.NextStep.ChooseWallet,
                 offerRecoveryFile = offer != null && offer.protectedAfterMerge && !offer.keepsRecoveryFile,
             )
         } catch (cancelled: CancellationException) {
@@ -265,14 +233,19 @@ class WalletAddedViewModel @Inject constructor(
                 "PROFILE_MERGE_CONFLICT", "PROFILE_MERGE_UNAVAILABLE", "PROFILE_OTHER_OWNER" ->
                     WalletCreationState.Failed("Объединение недоступно", "Не удалось объединить профили. Импорт отменён.")
                 else -> when {
-                    openFile != null -> WalletCreationState.Failed(
+                    error is WalletLocalSaveFailed -> WalletCreationState.Failed(
+                        "Импорт не завершён",
+                        "Повторите проверку, чтобы завершить импорт этого кошелька.",
+                        retryable = true,
+                    )
+                    document != null -> WalletCreationState.Failed(
                         "Не удалось восстановить профиль",
                         "Проверьте пароль, резервный файл и подключение к сети.",
                         retryable = true,
                         profileAdmission = RestoreAdmission.InvalidRecoveryFile,
                         mergeApproval = merge != null,
                     )
-                    merge != null || (root != null && verified?.first == root) -> WalletCreationState.Failed(
+                    merge != null -> WalletCreationState.Failed(
                         "Импорт не завершён",
                         "Повторите проверку, чтобы завершить импорт этого кошелька.",
                         retryable = true,
@@ -284,69 +257,9 @@ class WalletAddedViewModel @Inject constructor(
                 }
             }
         } finally {
-            clear()
+            document?.clearPassword()
         }
     }
-
-    private suspend fun activateIfNeeded(id: Long): Boolean {
-        // После удаления последнего кошелька ранее выбранного профиля уже нет.
-        return try {
-            if (activeWallets.hasActiveWallet()) return true
-
-            activeWallets.setActiveWallet(id)
-            activeWallets.activeWalletIdFlow.first { it == id }
-
-            true
-        } catch (_: IOException) {
-            false
-        }
-    }
-
-    private suspend fun save(
-        data: WalletAddressesData,
-        importing: Boolean,
-        owner: Long?,
-        recoveryCode: String? = null,
-        mergeToken: String? = null,
-    ): Long {
-        val address = data.addresses.single { it.derivationIndex == 0 }.address
-        val cached = verified?.takeIf { it.first == address }?.second
-        val profile = cached ?: when {
-            mergeToken != null -> registration.merge(data, mergeToken, recoveryCode)
-            recoveryCode != null -> registration.recover(data, owner, recoveryCode)
-            else -> registration.enroll(data, importing, owner)
-        }
-        verified = address to profile
-
-        val id = walletCreationRepository.insertNewCryptoAddresses(data, profile)
-        profile.mergeAttemptId?.let(registration::completeMerge)
-
-        return id
-    }
-
-    private fun GeneratedWalletData.toWalletAddressesData(): WalletAddressesData = WalletAddressesData(
-        entropy = this.entropy,
-        addresses = this.addresses.map { addr ->
-            WalletAddressesData.AddressData(
-                address = addr.address,
-                publicKey = addr.publicKey,
-                sotIndex = addr.sotIndex,
-                derivationIndex = addr.derivationIndex,
-            )
-        }
-    )
-
-    private fun RecoveredAddressData.toWalletAddressesData(): WalletAddressesData = WalletAddressesData(
-        entropy = this.entropy,
-        addresses = this.addresses.map { addr ->
-            WalletAddressesData.AddressData(
-                address = addr.address,
-                publicKey = addr.publicKey,
-                sotIndex = addr.sotIndex,
-                derivationIndex = addr.derivationIndex,
-            )
-        }
-    )
 
     private fun Throwable.toCreationFailure(): WalletCreationState.Failed {
         if (this is NetworkError.ConnectionError || cause is NetworkError.ConnectionError) {

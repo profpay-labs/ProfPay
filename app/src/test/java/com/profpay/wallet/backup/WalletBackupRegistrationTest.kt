@@ -16,10 +16,15 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkObject
+import io.mockk.mockkStatic
 import io.mockk.unmockkObject
+import io.mockk.unmockkStatic
 import io.mockk.verify
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -138,11 +143,198 @@ class WalletBackupRegistrationTest {
         }
     }
 
+    @Test
+    fun interruptedThreeFileSaveContinuesWithOnlyTheRemainingFiles() = runTest {
+        for (written in 1..2) withDrive { drive ->
+            drive.stopAfterWrite = written
+            val failure = runCatching { drive.start() }.exceptionOrNull()
+            assertInstanceOf(CancellationException::class.java, failure)
+            assertEquals(drive.targets.take(written), drive.writes)
+            assertTrue(drive.registrations.isEmpty())
+            assertEquals(drive.targets.toSet(), drive.grants)
+
+            val restarted = drive.restart()
+            assertEquals(drive.history, restarted.history())
+
+            drive.assertPublished()
+            assertEquals(drive.targets, drive.writes)
+            assertTrue(restarted.enabled)
+            assertEquals(drive.targets.toSet(), drive.grants)
+        }
+    }
+
+    @Test
+    fun interruptionJustBeforeRegistrationKeepsTheFilesAndOriginalRegistrationId() = runTest {
+        withDrive { drive ->
+            drive.stopBeforeRegistration = true
+            val failure = runCatching { drive.start() }.exceptionOrNull()
+            assertInstanceOf(CancellationException::class.java, failure)
+            assertEquals(drive.targets, drive.writes)
+            assertTrue(drive.registrations.isEmpty())
+
+            val restarted = drive.restart()
+            assertEquals(drive.history, restarted.history())
+            assertEquals(drive.history, restarted.history())
+
+            drive.assertPublished()
+            assertEquals(drive.targets, drive.writes)
+            assertTrue(restarted.enabled)
+        }
+    }
+
+    @Test
+    fun anIncompleteSingleDriveFileResumesAndReleasesItsTemporaryGrant() = runTest {
+        withDrive(automatic = false) { drive ->
+            drive.stopDuringWrite = true
+            val failure = runCatching { drive.start() }.exceptionOrNull()
+            assertInstanceOf(CancellationException::class.java, failure)
+            assertTrue(drive.registrations.isEmpty())
+
+            val restarted = drive.restart()
+            assertEquals(drive.history, restarted.history())
+
+            drive.assertPublished()
+            assertEquals(List(2) { drive.targets.single() }, drive.writes)
+            assertFalse(restarted.enabled)
+            assertTrue(drive.grants.isEmpty())
+        }
+    }
+
+    @Test
+    fun aChangedDriveFileIsNotOverwrittenOrRegisteredOnResume() = runTest {
+        withDrive { drive ->
+            drive.stopAfterWrite = 1
+            assertInstanceOf(CancellationException::class.java, runCatching { drive.start() }.exceptionOrNull())
+            val changed = drive.targets[1]
+            val replacement = "replacement".encodeToByteArray()
+            drive.files[changed] = replacement
+
+            val restarted = drive.restart()
+            val failure = runCatching { restarted.history() }.exceptionOrNull()
+            assertInstanceOf(DriveBackupDestinationUnavailable::class.java, failure)
+
+            assertArrayEquals(replacement, drive.files.getValue(changed))
+            assertEquals(listOf(drive.targets.first()), drive.writes)
+            assertTrue(drive.registrations.isEmpty())
+            assertTrue(drive.grants.isEmpty())
+            assertFalse(drive.prefs.contains("pending_registration/15"))
+        }
+    }
+
+    @Test
+    fun disablingAutomaticBackupsKeepsTheInProgressSaveWithoutActivatingRotation() = runTest {
+        withDrive { drive ->
+            drive.stopAfterWrite = 1
+            assertInstanceOf(CancellationException::class.java, runCatching { drive.start() }.exceptionOrNull())
+            val restarted = drive.restart()
+
+            restarted.disable()
+            assertEquals(drive.targets.toSet(), drive.grants)
+            assertEquals(drive.history, restarted.history())
+
+            drive.assertPublished()
+            assertFalse(restarted.enabled)
+            assertTrue(drive.grants.isEmpty())
+        }
+    }
+
+    private suspend fun withDrive(automatic: Boolean = true, run: suspend (DriveFixture) -> Unit) {
+        mockkObject(WalletSpace.Companion)
+        mockkStatic(Uri::class)
+        try {
+            every { WalletSpace.current } returns WalletSpace.Primary
+            run(DriveFixture(automatic))
+        } finally {
+            unmockkStatic(Uri::class)
+            unmockkObject(WalletSpace.Companion)
+        }
+    }
+
+    private inner class DriveFixture(automatic: Boolean) {
+        val prefs = preferences()
+        val targets = List(if (automatic) 3 else 1) { index ->
+            val path = "content://drive/test-$index"
+            val uri = mockk<Uri>()
+            every { uri.toString() } returns path
+            every { Uri.parse(path) } returns uri
+            uri
+        }
+        val files = targets.associateWith { byteArrayOf() }.toMutableMap()
+        val grants = mutableSetOf<Uri>()
+        val writes = mutableListOf<Uri>()
+        val registrations = mutableListOf<BackupRegistration>()
+        var stopAfterWrite: Int? = null
+        var stopBeforeRegistration = false
+        var stopDuringWrite = false
+
+        private val registration = BackupRegistration("drive-test", "public", listOf("root"), "reserve", drive = true)
+        private val command = BackupRegistrationRecord("REGISTER", registration.id, "public", listOf("root"), "reserve")
+        private val file = SealedBackup(
+            byteArrayOf(11, 12, 13, 14), command, owner = 15L, revision = "r1",
+            protectedKey = if (automatic) "wrapped-test-key" else null,
+        )
+        val history = BackupHistory(listOf(BackupInfo(registration.id, "DRIVE", 1, true, 0, false)), emptyList())
+        private val context = mockk<Context> {
+            every { getSharedPreferences("wallet_copies", Context.MODE_PRIVATE) } returns prefs
+        }
+        private val devices = mockk<ProfileProtectionRepository> {
+            coEvery { registerBackup(any()) } coAnswers {
+                assertTrue(targets.all { files.getValue(it).contentEquals(file.bytes) })
+                registrations += firstArg<BackupRegistration>()
+                history
+            }
+            coEvery { listBackups() } returns history
+        }
+        private val documents = mockk<BackupDocuments> {
+            every { isDrive(any()) } returns true
+            every { hasAccess(any()) } answers { firstArg<Uri>() in grants }
+            every { remember(any()) } answers { grants += firstArg<Uri>() }
+            every { release(any()) } answers { grants -= firstArg<Uri>() }
+            every { read(any()) } answers { files.getValue(firstArg()).copyOf() }
+            every { fingerprint(any()) } answers { digest(firstArg()) }
+            every { write(any(), any(), any()) } answers {
+                val target = firstArg<Uri>()
+                val bytes = secondArg<ByteArray>()
+                assertTrue(target in grants)
+                assertTrue(prefs.contains("pending_registration/15"))
+                assertEquals(digest(files.getValue(target)), thirdArg<String>())
+
+                writes += target
+                if (stopDuringWrite) {
+                    stopDuringWrite = false
+                    files[target] = bytes.copyOf(2)
+                    throw CancellationException("Test interruption during write")
+                }
+
+                files[target] = bytes.copyOf()
+                if (writes.size == stopAfterWrite) throw CancellationException("Test interruption after write")
+            }
+        }
+
+        suspend fun start(): BackupHistory = restart().save(file, targets, requireDrive = true)
+
+        fun restart(): WalletBackups = service(context, devices, documents, onAccess = {
+            if (stopBeforeRegistration && writes.size == targets.size) {
+                stopBeforeRegistration = false
+                throw CancellationException("Test interruption before registration")
+            }
+        })
+
+        fun assertPublished() {
+            assertEquals(listOf(registration), registrations)
+            targets.forEach { assertArrayEquals(file.bytes, files.getValue(it)) }
+            assertFalse(prefs.contains("pending_registration/15"))
+        }
+
+        private fun digest(bytes: ByteArray): String = Base64.getEncoder().encodeToString(bytes)
+    }
+
     private fun service(
         context: Context,
         devices: ProfileProtectionRepository,
         documents: BackupDocuments,
         keyPresent: Boolean = true,
+        onAccess: () -> Unit = {},
     ): WalletBackups {
         val crypto = mockk<CryptoManager> {
             every { hasKey(AUTO_BACKUP_ALIAS) } returns keyPresent
@@ -153,7 +345,7 @@ class WalletBackupRegistrationTest {
         return WalletBackups(
             context = context,
             db = mockk(),
-            store = mockk { coEvery { requireAccess() } returns Unit },
+            store = mockk { coEvery { requireAccess() } coAnswers { onAccess() } },
             profile = mockk { coEvery { getUserId() } returns 15L },
             devices = devices,
             enrollment = mockk(),
@@ -166,6 +358,7 @@ class WalletBackupRegistrationTest {
         val persisted = mutableMapOf<String, String?>()
         val preferences = mockk<SharedPreferences>()
         every { preferences.all } answers { persisted.toMap() }
+        every { preferences.contains(any()) } answers { persisted.containsKey(firstArg()) }
         every { preferences.getString(any(), null) } answers { persisted[firstArg<String>()] }
         every { preferences.edit() } answers {
             val changes = mutableMapOf<String, String?>()

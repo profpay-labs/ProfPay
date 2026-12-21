@@ -1,6 +1,7 @@
 package com.profpay.wallet.presentation.viewmodel.wallet
 
 import androidx.lifecycle.viewModelScope
+import com.profpay.core.security.lock.AppLockManager
 import com.profpay.domain.user.model.local.UserProfile
 import com.profpay.domain.wallet.ActiveWalletManager
 import com.profpay.domain.wallet.model.RecoveredAddressData
@@ -8,10 +9,12 @@ import com.profpay.domain.wallet.model.RecoveryResult
 import com.profpay.domain.wallet.model.local.WalletCipherData
 import com.profpay.domain.wallet.model.local.WalletProfileSummary
 import com.profpay.domain.wallet.repository.WalletCreationRepository
+import com.profpay.domain.wallet.repository.WalletEnrollment
 import com.profpay.domain.wallet.repository.local.WalletProfileLocalRepository
 import com.profpay.wallet.initializer.RestoreLocalProfile
 import com.profpay.wallet.presentation.viewmodel.createorrecovery.WalletAddedViewModel
 import com.profpay.wallet.presentation.viewmodel.createorrecovery.WalletCreationState
+import com.profpay.wallet.wallet.WalletOnboarding
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -102,7 +105,7 @@ class WalletSystemViewModelTest {
         coEvery { registration.enroll(any(), true, 1L) } returns profile
         coEvery { creation.insertNewCryptoAddresses(any(), profile) } returns 7L
 
-        val recovery = WalletAddedViewModel(registration, creation, manager, mockk(), mockk())
+        val recovery = walletAddition(registration, creation)
         val root = RecoveredAddressData.AddressInfo("root", "public", 0, 0)
         val imported = RecoveryResult.Success.Import(RecoveredAddressData(byteArrayOf(), listOf(root)), 1L)
         recovery.onWalletRecoveryClicked(imported).join()
@@ -120,7 +123,7 @@ class WalletSystemViewModelTest {
         coEvery { creation.restoreDeletedWallet(confirmation) } coAnswers { commit.await() }
         every { manager.hasActiveWallet() } returns true
 
-        val recovery = WalletAddedViewModel(mockk(), creation, manager, mockk(), mockk())
+        val recovery = walletAddition(mockk(), creation)
         repeat(2) { recovery.onWalletRecoveryClicked(confirmation) }
         runCurrent()
         assertEquals(WalletCreationState.Saving, recovery.creation.value)
@@ -142,11 +145,16 @@ class WalletSystemViewModelTest {
         active.value = ActiveWalletManager.NO_WALLET_ID
         every { manager.hasActiveWallet() } returns false
 
-        val recovery = WalletAddedViewModel(mockk(), creation, manager, mockk(), mockk())
+        val recovery = walletAddition(mockk(), creation)
         recovery.onWalletRecoveryClicked(confirmation).join()
 
         assertEquals(WalletCreationState.Saved(needsSelection = false), recovery.creation.value)
         assertEquals(9L, active.value)
         recovery.viewModelScope.cancel()
+    }
+
+    private fun walletAddition(registration: WalletEnrollment, storage: WalletCreationRepository): WalletAddedViewModel {
+        val lock = mockk<AppLockManager>()
+        return WalletAddedViewModel(WalletOnboarding(registration, storage, manager, mockk(), lock), lock)
     }
 }

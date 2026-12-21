@@ -9,16 +9,16 @@ import com.profpay.core.security.lock.AppLockManager
 import com.profpay.domain.user.model.BackupHistory
 import com.profpay.domain.user.model.BackupInfo
 import com.profpay.domain.user.repository.BackupAccessDenied
-import com.profpay.domain.user.repository.ProfileAccessRequired
-import com.profpay.domain.user.repository.ProfileMergeRequired
-import com.profpay.domain.user.repository.RestoreAdmission
+import com.profpay.domain.user.repository.ProfileMergeOffer
 import com.profpay.wallet.backup.BackupDocuments
+import com.profpay.wallet.backup.BackupImportInterrupted
 import com.profpay.wallet.backup.BackupInventory
 import com.profpay.wallet.backup.BackupItem
-import com.profpay.wallet.backup.ImportWalletBackup
+import com.profpay.wallet.backup.DifferentBackupFile
+import com.profpay.wallet.backup.DriveBackupDestinationUnavailable
 import com.profpay.wallet.backup.ReserveConflict
 import com.profpay.wallet.backup.SealedBackup
-import com.profpay.wallet.backup.WalletArchive
+import com.profpay.wallet.backup.WalletBackupRestore
 import com.profpay.wallet.backup.WalletBackupStore
 import com.profpay.wallet.backup.WalletBackups
 import com.profpay.wallet.backup.WrongDrive
@@ -91,7 +91,7 @@ internal class WalletBackupViewModel @Inject constructor(
     private val store: WalletBackupStore,
     private val backups: WalletBackups,
     private val documents: BackupDocuments,
-    private val importer: ImportWalletBackup,
+    private val restoration: WalletBackupRestore,
     private val lock: AppLockManager,
 ) : ViewModel() {
     private val mutable = MutableStateFlow(BackupState())
@@ -103,26 +103,16 @@ internal class WalletBackupViewModel @Inject constructor(
     private val previous = ArrayDeque<BackupPage>()
     private val targets = mutableListOf<Uri>()
     private var prepared: SealedBackup? = null
-    private var encrypted: ByteArray? = null
-    private var archive: WalletArchive? = null
-    private var consent: String? = null
     private var started = false
-    private var verify: BackupInfo? = null
 
     init {
         viewModelScope.launch {
-            lock.isLocked.collect { locked ->
-                if (locked && archive != null && !current.busy) {
-                    forgetArchive()
-                    previous.clear()
-                    mutable.value = BackupState(page = BackupPage.Restore)
-                }
-            }
+            restoration.observeInvalidation { returnToRestore(importInterruptedMessage) }
         }
     }
 
     fun leaveScreen() {
-        if (archive != null && !current.busy) cancelMerge()
+        if (restoration.hasOpenedArchive && !current.busy) cancelMerge()
     }
 
     fun start(restore: Boolean) {
@@ -154,10 +144,11 @@ internal class WalletBackupViewModel @Inject constructor(
     fun back(exit: () -> Unit) {
         if (current.busy) return
         if (current.page == BackupPage.Review) {
-            forgetArchive()
+            restoration.discardDraft()
             mutable.update { it.copy(items = emptyList(), selected = emptySet(), reserve = null) }
         }
-        if (current.page in listOf(BackupPage.Unlock, BackupPage.Verify)) encrypted = null
+        if (current.page in listOf(BackupPage.Unlock, BackupPage.Verify)) restoration.discardDraft()
+
         val page = previous.removeLastOrNull()
         if (page == null) {
             exit()
@@ -168,6 +159,7 @@ internal class WalletBackupViewModel @Inject constructor(
     }
 
     fun home() {
+        restoration.discardDraft()
         previous.clear()
         mutable.value = BackupState(history = current.history)
         refresh()
@@ -190,14 +182,13 @@ internal class WalletBackupViewModel @Inject constructor(
     fun toggle(address: String) {
         if (current.busy || current.waiting) return
 
-        consent = null
+        if (current.page == BackupPage.Review) restoration.clearMerge()
         mutable.update { it.toggle(address) }
     }
 
     fun toggleAll() {
         if (current.page != BackupPage.Create || current.busy || current.waiting) return
 
-        consent = null
         mutable.update { it.selectAll(!it.allSelected) }
     }
 
@@ -212,10 +203,10 @@ internal class WalletBackupViewModel @Inject constructor(
     }
 
     fun choose(drive: Boolean, file: BackupInfo? = null) {
-        if (current.busy) return
-        verify = file
+        if (current.busy || !restoration.requestDocument(drive, file)) return
+
         mutable.update { it.copy(drive = drive, error = null) }
-        requests.trySend(PickBackup(create = false))
+        if (requests.trySend(PickBackup(create = false)).isFailure) restoration.takeDocument()
     }
 
     fun password(value: CharArray) {
@@ -243,33 +234,39 @@ internal class WalletBackupViewModel @Inject constructor(
     }
 
     private suspend fun unlock(password: CharArray) {
-        val input = checkNotNull(encrypted)
-        val opened = withContext(Dispatchers.IO) { WalletArchive.open(input, password) }
-        try {
-            store.requireAccess()
-            val expected = verify
-            if (expected != null) {
-                if (expected.id != opened.id) throw DifferentFile()
-
-                encrypted = null
-                mutable.update { it.copy(file = expected) }
+        when (val opened = restoration.open(password)) {
+            is WalletBackupRestore.Opened.Verified -> {
+                mutable.update { it.copy(file = opened.file) }
                 navigate(BackupPage.Checked)
-            } else {
-                select(BackupInventory(opened.entries.map { it.item }, opened.reserve?.address))
-                archive = opened
+            }
+
+            is WalletBackupRestore.Opened.Preview -> {
+                select(opened.inventory)
                 navigate(BackupPage.Review)
             }
-        } finally {
-            if (archive !== opened) opened.close()
         }
     }
 
-    fun documentLaunched() = lock.documentLaunched(SystemClock.elapsedRealtime())
+    fun documentLaunched(create: Boolean): Boolean {
+        if (!create && !restoration.canLaunchPicker()) {
+            restoration.takeDocument()
+            returnToRestore(importInterruptedMessage)
+            return false
+        }
 
-    fun pickerFailed() {
+        lock.documentLaunched(SystemClock.elapsedRealtime())
+        return true
+    }
+
+    fun pickerFailed(create: Boolean) {
         lock.cancelDocumentReturn()
-        prepared = null
-        targets.clear()
+        if (create) {
+            prepared = null
+            targets.clear()
+        } else {
+            restoration.takeDocument()
+        }
+
         mutable.update { it.copy(error = "Не удалось открыть системный выбор файла.") }
     }
 
@@ -279,7 +276,7 @@ internal class WalletBackupViewModel @Inject constructor(
         requests.trySend(PickBackup(true, "ProfPay-$id$suffix.ppwallet"))
     }
 
-    fun documentReturned(uri: Uri?) {
+    fun saveDocumentReturned(uri: Uri?) {
         lock.documentReturned()
         if (uri == null) {
             prepared = null
@@ -287,21 +284,29 @@ internal class WalletBackupViewModel @Inject constructor(
             return
         }
 
-        val file = prepared
-        if (file == null && current.page !in listOf(BackupPage.Restore, BackupPage.Drive, BackupPage.History)) return
+        val file = prepared ?: return
 
         execute {
             // Результат проводника может прийти до onResume и разблокировки текущего профиля.
             if (lock.requiresUnlock()) lock.isLocked.first { !it }
-            if (file != null) {
-                saveDocument(file, uri)
-            } else {
-                encrypted = withContext(Dispatchers.IO) {
-                    if (current.drive && !documents.isDrive(uri)) throw WrongDrive()
-                    documents.read(uri)
-                }
-                navigate(if (verify == null) BackupPage.Unlock else BackupPage.Verify)
-            }
+            saveDocument(file, uri)
+        }
+    }
+
+    fun openDocumentReturned(uri: Uri?) {
+        val document = restoration.takeDocument() ?: return
+        if (!restoration.matchesSelection(document)) {
+            lock.cancelDocumentReturn()
+            returnToRestore(importInterruptedMessage)
+            return
+        }
+
+        lock.documentReturned()
+        if (uri == null || current.page !in listOf(BackupPage.Restore, BackupPage.Drive, BackupPage.History)) return
+
+        execute {
+            val verifying = restoration.readDocument(document, uri)
+            navigate(if (verifying) BackupPage.Verify else BackupPage.Unlock)
         }
     }
 
@@ -327,46 +332,47 @@ internal class WalletBackupViewModel @Inject constructor(
         }
     }
 
-    fun restore() = execute {
-        val source = checkNotNull(archive)
-        val selected = current.selected
-        val reserve = current.includeReserve
-        mutable.update { it.copy(merge = null) }
+    fun restore() = restoreSelected()
 
-        try {
-            withContext(Dispatchers.IO) { importer.restore(source, selected, reserve, consent) }
-            forgetArchive()
-            encrypted = null
-            previous.clear()
-            navigate(BackupPage.Restored)
-        } catch (denied: BackupAccessDenied) {
-            returnToRestore(backupAccessMessage(denied, hasReserve = source.reserve != null))
-        } catch (required: ProfileMergeRequired) {
-            consent = null
-            val address = source.entries.first { it.address in selected }.address
-            val prompt = WalletCreationState.MergeRequired(address, required.offer)
-            mutable.update { it.copy(merge = prompt, waiting = false) }
-        } catch (required: ProfileAccessRequired) {
-            if (required.admission == RestoreAdmission.Waiting) {
-                mutable.update { it.copy(waiting = true) }
-            } else {
+    private fun restoreSelected(confirmation: ProfileMergeOffer? = null) = execute {
+        if (current.page != BackupPage.Review || current.selected.isEmpty()) return@execute
+        if (current.merge != null && confirmation == null) return@execute
+
+        mutable.update { it.copy(merge = null) }
+        when (val result = restoration.restore(current.selected, current.includeReserve, confirmation)) {
+            WalletBackupRestore.Result.Restored -> {
+                previous.clear()
+                navigate(BackupPage.Restored)
+            }
+
+            is WalletBackupRestore.Result.Denied -> {
+                returnToRestore(backupAccessMessage(result.error, result.hasReserve))
+            }
+
+            is WalletBackupRestore.Result.MergeRequired -> {
+                val prompt = WalletCreationState.MergeRequired(result.address, result.offer)
+                mutable.update { it.copy(merge = prompt, waiting = false) }
+            }
+
+            WalletBackupRestore.Result.Waiting -> mutable.update { it.copy(waiting = true) }
+            WalletBackupRestore.Result.Declined -> {
                 returnToRestore("Объединение отклонено. Кошельки не импортированы.")
             }
+            null -> Unit
         }
     }
 
     fun confirmMerge(prompt: WalletCreationState.MergeRequired) {
         if (prompt !== current.merge || current.busy) return
-        consent = prompt.offer.token
-        restore()
+        restoreSelected(prompt.offer)
     }
 
-    fun cancelMerge() = returnToRestore()
+    fun cancelMerge() {
+        if (!current.busy) returnToRestore()
+    }
 
     private fun returnToRestore(error: String? = null) {
-        forgetArchive()
-        encrypted = null
-        verify = null
+        restoration.discardDraft()
 
         // После закрытия архива не возвращаемся к его паролю по кнопке «Назад».
         val restore = previous.lastIndexOf(BackupPage.Restore)
@@ -402,16 +408,13 @@ internal class WalletBackupViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 action()
+            } catch (_: BackupImportInterrupted) {
+                returnToRestore(importInterruptedMessage)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
                 mutable.update { it.copy(error = message(error, it.page)) }
             } finally {
-                if (archive != null && lock.isLocked.value) {
-                    forgetArchive()
-                    previous.clear()
-                    mutable.value = BackupState(page = BackupPage.Restore)
-                }
                 mutable.update { it.copy(busy = false) }
             }
         }
@@ -432,7 +435,8 @@ internal class WalletBackupViewModel @Inject constructor(
 
     private fun message(error: Exception, page: BackupPage): String = when {
         error is WrongDrive -> "Выберите Google Drive в боковом меню системного проводника."
-        error is DifferentFile -> "Выбран другой файл. Откройте копию из этой записи."
+        error is DriveBackupDestinationUnavailable -> "Файл на Google Диске изменён или недоступен. Выберите новые файлы."
+        error is DifferentBackupFile -> "Выбран другой файл. Откройте копию из этой записи."
         error is ReserveConflict -> "На устройстве другой Системный TRX. Снимите отметку, чтобы сохранить его."
         error is AEADBadTagException -> "Пароль не подошёл или файл повреждён. Проверьте пароль и попробуйте ещё раз."
         error is NetworkError.HttpError && error.isForbidden ->
@@ -448,17 +452,12 @@ internal class WalletBackupViewModel @Inject constructor(
         else -> "Не удалось загрузить данные. Повторите попытку."
     }
 
-    private fun forgetArchive() {
-        archive?.close()
-        archive = null
-        consent = null
-    }
-
     override fun onCleared() {
-        forgetArchive()
+        restoration.discardDraft()
         prepared = null
-        encrypted = null
     }
 
-    private class DifferentFile : Exception()
+    private companion object {
+        const val importInterruptedMessage = "Импорт прерван. Выберите файл заново."
+    }
 }

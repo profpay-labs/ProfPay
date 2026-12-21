@@ -69,7 +69,14 @@ internal data class PendingBackupRegistration(
     val command: BackupRegistrationRecord,
     val drive: Boolean,
     val schedule: DriveSchedule?,
-)
+    val driveWrite: PendingDriveWrite? = null,
+) {
+    val destinations: List<String>
+        get() = driveWrite?.destinations ?: schedule?.versions.orEmpty().map { it.uri }
+}
+
+@Serializable
+internal data class PendingDriveWrite(val destinations: List<String>, val encryptedFile: String)
 
 @Serializable
 internal data class DriveSchedule(
@@ -164,49 +171,75 @@ internal class WalletBackups @Inject constructor(
     }
 
     suspend fun save(file: SealedBackup, targets: List<Uri>, requireDrive: Boolean): BackupHistory = writes.withLock {
-        store.requireAccess()
-        check(file.owner == profile.getUserId())
+        requireOwner(file.owner)
         finishRegistration()
 
         val automatic = file.protectedKey != null
         require(targets.size == (if (automatic) 3 else 1) && targets.distinct().size == targets.size)
-        if ((requireDrive || automatic) && targets.any { !documents.isDrive(it) }) throw WrongDrive()
+        val drive = documents.isDrive(targets.first())
+        if ((requireDrive || automatic) && (!drive || targets.drop(1).any { !documents.isDrive(it) })) throw WrongDrive()
 
-        val retained = mutableListOf<Uri>()
-        try {
-            for (target in targets) {
-                if (automatic) {
-                    documents.remember(target)
-                    retained.add(target)
-                }
-                documents.write(target, file.bytes)
-            }
+        if (drive) {
+            journalDriveSave(file, targets)
+        } else {
+            documents.write(targets.single(), file.bytes)
+            requireOwner(file.owner)
+            saveRegistration(PendingBackupRegistration(file.owner, file.registration, drive = false, schedule = null))
+        }
 
-            val initialSchedule = if (automatic) {
-                val digest = documents.fingerprint(file.bytes)
-                val versions = targets.map { DriveVersion(it.toString(), digest, file.registration.id) }
-                DriveSchedule(
-                    file.owner, file.registration.roots.toSet(), file.registration.reserve,
-                    file.revision, checkNotNull(file.protectedKey), versions,
-                )
-            } else {
-                null
-            }
+        checkNotNull(finishRegistration())
+    }
 
-            // Сохраняем тот же идентификатор после проверки записанных файлов и до HTTP-запроса.
-            store.requireAccess()
-            val pending = PendingBackupRegistration(
-                owner = file.owner,
-                command = file.registration,
-                drive = documents.isDrive(targets.first()),
-                schedule = initialSchedule,
+    private suspend fun journalDriveSave(file: SealedBackup, targets: List<Uri>) {
+        val destinations = targets.map(Uri::toString)
+        val schedule = file.protectedKey?.let { protectedKey ->
+            val digest = documents.fingerprint(file.bytes)
+            val versions = destinations.map { DriveVersion(it, digest, file.registration.id) }
+
+            DriveSchedule(
+                file.owner, file.registration.roots.toSet(), file.registration.reserve,
+                file.revision, protectedKey, versions,
             )
-            check(prefs.edit().putString(registrationKey(file.owner), sealMetadata(Json.encodeToString(pending))).commit())
-            retained.clear()
+        }
+        val write = PendingDriveWrite(destinations, Base64.getEncoder().encodeToString(file.bytes))
+        val pending = PendingBackupRegistration(file.owner, file.registration, drive = true, schedule = schedule, driveWrite = write)
+        val newGrants = targets.filterNot(documents::hasAccess)
 
-            checkNotNull(finishRegistration())
-        } finally {
-            retained.forEach(documents::release)
+        try {
+            newGrants.forEach(documents::remember)
+            requireOwner(file.owner)
+
+            // Доступ к файлам и тот же зашифрованный архив должны пережить первую запись.
+            saveRegistration(pending)
+        } catch (failure: Throwable) {
+            newGrants.forEach(documents::release)
+            throw failure
+        }
+    }
+
+    private suspend fun writeDriveCopies(owner: Long, write: PendingDriveWrite) {
+        val bytes = Base64.getDecoder().decode(write.encryptedFile)
+
+        for (destination in write.destinations) {
+            requireOwner(owner)
+
+            val uri = destination.toUri()
+            try {
+                if (!documents.isDrive(uri) || !documents.hasAccess(uri)) throw DriveBackupDestinationUnavailable()
+
+                val current = documents.read(uri)
+                if (current.contentEquals(bytes)) continue
+
+                // После прерывания записи может остаться только начало этой же копии.
+                if (current.size >= bytes.size || current.indices.any { current[it] != bytes[it] }) {
+                    throw DriveBackupDestinationUnavailable()
+                }
+
+                requireOwner(owner)
+                documents.write(uri, bytes, previous = documents.fingerprint(current))
+            } catch (error: SecurityException) {
+                throw DriveBackupDestinationUnavailable(error)
+            }
         }
     }
 
@@ -215,23 +248,25 @@ internal class WalletBackups @Inject constructor(
         val key = registrationKey(owner)
         val pending = readRegistration(key) ?: return null
         check(pending.owner == owner)
+        val initial = pending.schedule
+        val current = if (pending.destinations.isNotEmpty() && enabled) schedule() else null
 
         val history = try {
-            register(pending.command, pending.drive)
+            pending.driveWrite?.let { writeDriveCopies(owner, it) }
+            register(owner, pending.command, pending.drive)
+        } catch (error: DriveBackupDestinationUnavailable) {
+            discardRegistration(pending, current)
+            throw error
         } catch (error: ApiException) {
             if (error.errorCode == "BACKUP_CONFLICT") {
-                check(prefs.edit().remove(key).commit())
-                pending.schedule?.versions?.forEach { documents.release(it.uri.toUri()) }
+                discardRegistration(pending, current)
             }
 
             throw error
         }
-        store.requireAccess()
-        check(profile.getUserId() == owner)
+        requireOwner(owner)
 
         val update = prefs.edit().remove(key)
-        val initial = pending.schedule
-        val current = if (initial != null && enabled) schedule() else null
         val complete = initial?.versions?.all { version ->
             documents.fingerprint(documents.read(version.uri.toUri())) == version.digest
         } == true
@@ -239,19 +274,33 @@ internal class WalletBackups @Inject constructor(
         if (complete) {
             update.putString("schedule", sealMetadata(Json.encodeToString(checkNotNull(initial)))).remove("paused")
         }
+
+        requireOwner(owner)
         check(update.commit())
 
-        if (initial != null) {
-            val obsolete = if (complete) current?.versions.orEmpty() else initial.versions
-            val kept = if (complete) initial.versions else current?.versions.orEmpty()
-            obsolete.filter { old -> kept.none { it.uri == old.uri } }.forEach { documents.release(it.uri.toUri()) }
-        }
+        val replaced = if (complete) current?.versions.orEmpty().map { it.uri } else emptyList()
+        releaseDestinations(pending.destinations + replaced, keep = if (complete) initial else current)
 
         return history
     }
 
-    private suspend fun register(request: BackupRegistrationRecord, drive: Boolean): BackupHistory {
+    private fun discardRegistration(pending: PendingBackupRegistration, current: DriveSchedule?) {
+        check(prefs.edit().remove(registrationKey(pending.owner)).commit())
+        releaseDestinations(pending.destinations, keep = current)
+    }
+
+    private fun releaseDestinations(destinations: List<String>, keep: DriveSchedule?) {
+        val retained = keep?.versions.orEmpty().map { it.uri }.toSet()
+        destinations.distinct().filterNot { it in retained }.forEach { documents.release(it.toUri()) }
+    }
+
+    private suspend fun requireOwner(owner: Long) {
         store.requireAccess()
+        check(profile.getUserId() == owner)
+    }
+
+    private suspend fun register(owner: Long, request: BackupRegistrationRecord, drive: Boolean): BackupHistory {
+        requireOwner(owner)
         check(request.action == "REGISTER")
         val registration = BackupRegistration(
             id = request.id,
@@ -268,7 +317,7 @@ internal class WalletBackups @Inject constructor(
             if (error !is NetworkError.TimeoutError && error !is NetworkError.ConnectionError) throw error
 
             delay(1_000.milliseconds)
-            store.requireAccess()
+            requireOwner(owner)
             devices.registerBackup(registration)
         }
         check(history.backups.any { it.id == registration.id && !it.revoked })
@@ -283,6 +332,7 @@ internal class WalletBackups @Inject constructor(
         val key = registrationKey(profile.getUserId())
         val pending = readRegistration(key)
         val uris = (activeTargets + pending?.schedule?.versions.orEmpty()).map { it.uri.toUri() }.distinct()
+        val writing = pending?.driveWrite?.destinations.orEmpty().map { it.toUri() }.toSet()
         val settings = prefs.edit().remove("schedule").remove("paused")
         if (pending == null && !hasPendingRegistration()) {
             crypto.deleteKey(AUTO_BACKUP_ALIAS)
@@ -291,7 +341,7 @@ internal class WalletBackups @Inject constructor(
         }
         check(settings.commit())
 
-        uris.forEach(documents::release)
+        uris.filterNot { it in writing }.forEach(documents::release)
     }
 
     private fun saveSchedule(schedule: DriveSchedule) {
@@ -392,7 +442,7 @@ internal class WalletBackups @Inject constructor(
         val update = checkNotNull(plan.pending)
         val previousId = plan.versions.first().backupId
         if (digest == update.digest) {
-            register(update.registration, drive = true)
+            register(plan.owner, update.registration, drive = true)
             if (next.versions.none { it.backupId == previousId }) {
                 devices.revokeBackup(previousId)
             }
@@ -409,6 +459,11 @@ internal class WalletBackups @Inject constructor(
     }
 
     private fun registrationKey(owner: Long) = "$REGISTRATION_PREFIX$owner"
+
+    private fun saveRegistration(pending: PendingBackupRegistration) {
+        val encoded = sealMetadata(Json.encodeToString(pending))
+        check(prefs.edit().putString(registrationKey(pending.owner), encoded).commit())
+    }
 
     private fun hasPendingRegistration() = prefs.all.keys.any { it.startsWith(REGISTRATION_PREFIX) }
 

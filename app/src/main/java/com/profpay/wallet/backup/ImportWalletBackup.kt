@@ -47,8 +47,9 @@ internal class ImportWalletBackup @Inject constructor(
         selected: Set<String>,
         includeReserve: Boolean,
         consent: String?,
-    ) = imports.withLock {
-        store.requireAccess()
+        access: BackupImportAccess,
+    ): Long = imports.withLock {
+        store.requireAccess(access)
         val current = state.getAppState()
         check(current != AppState.NeedsProfileRestore)
         val owner = (current as? AppState.Registered)?.userId ?: archive.owner
@@ -67,18 +68,20 @@ internal class ImportWalletBackup @Inject constructor(
         var addressCount = anchorCount + if (reserve == null) 0 else 1
 
         val incoming = entries.map { entry ->
-            store.requireAccess()
+            store.requireAccess(access)
             val latest = wallets.getWalletData(entry.address).getOrThrow().derivedIndices.filterNot { it == 0 }
 
             // Ограничиваем объём работы до вывода ключей, в том числе для устаревшей копии.
             addressCount += 1 + (latest.maxOrNull() ?: 0)
             require(addressCount in 1..1000)
 
+            store.requireAccess(access)
             store.prepare(entry, latest)
         }
 
         store.validateLocal(incoming, reserve)
 
+        store.requireAccess(access)
         val request = LocalProfileForRestore(
             appId = initializer.installationId(),
             deviceToken = initializer.deviceToken() ?: throw DeviceUnavailable(),
@@ -95,8 +98,9 @@ internal class ImportWalletBackup @Inject constructor(
         val signers = incoming.flatMap { wallet ->
             wallet.data.addresses.map { it.address to (wallet.entry to it.derivationIndex) }
         }.toMap()
+        store.requireAccess(access)
         val verified = remote.restore(mergeAttempts.attach(request)) { address, message ->
-            store.requireAccess()
+            store.requireAccess(access)
             val key = when (address) {
                 anchor?.address -> privateKeys.resolveHex(checkNotNull(anchor))
                 reserve?.address -> checkNotNull(reserve).privateKey
@@ -109,9 +113,12 @@ internal class ImportWalletBackup @Inject constructor(
             EcdsaSigner.sign(message, key).toHex()
         }
 
+        store.requireAccess(access)
         check(verified.userId == owner && verified.appId == request.appId)
-        store.commit(incoming, reserve, verified)
+
+        val id = store.commit(incoming, reserve, verified, access)
         verified.mergeAttemptId?.let(mergeAttempts::complete)
+        id
     }
 
     private fun proofs(incoming: List<PreparedWallet>, anchor: WalletAddressLocal?): List<WalletForRestore> = buildList {
