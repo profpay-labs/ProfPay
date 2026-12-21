@@ -40,25 +40,20 @@ class AppLockManager @Inject constructor(
         cancelDocumentReturn()
     }
 
-    fun documentLaunched(elapsedMillis: Long) {
-        beginDocumentReturn(elapsedMillis)
-    }
-
     fun beginDocumentReturn(elapsedMillis: Long): DocumentReturn? {
         if (_isLocked.value) return null
 
         return DocumentReturn(elapsedMillis).also { _pendingDocument.value = it }
     }
 
-    fun documentReturned() {
-        _pendingDocument.value?.let(::documentReturned)
+    fun documentReturned(document: DocumentReturn): Boolean {
+        if (_pendingDocument.value !== document || document.returned) return false
+
+        document.returned = true
+        return true
     }
 
-    fun documentReturned(document: DocumentReturn) {
-        if (_pendingDocument.value === document) document.returned = true
-    }
-
-    fun cancelDocumentReturn() {
+    private fun cancelDocumentReturn() {
         _pendingDocument.value = null
     }
 

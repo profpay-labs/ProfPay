@@ -1,0 +1,350 @@
+package com.profpay.data.transfer.service
+
+import androidx.room.Room
+import androidx.test.platform.app.InstrumentationRegistry
+import com.profpay.core.database.AppDatabase
+import com.profpay.core.database.entities.ProfileEntity
+import com.profpay.core.database.entities.wallet.AddressEntity
+import com.profpay.core.database.entities.wallet.CentralAddressEntity
+import com.profpay.core.database.entities.wallet.PendingTransactionEntity
+import com.profpay.core.database.entities.wallet.TokenEntity
+import com.profpay.core.database.entities.wallet.TransactionEntity
+import com.profpay.core.database.entities.wallet.TransactionStatusCode
+import com.profpay.core.database.entities.wallet.TransactionType
+import com.profpay.core.database.entities.wallet.TransferAttempt
+import com.profpay.core.database.entities.wallet.WalletProfileEntity
+import com.profpay.core.tron.Tron
+import com.profpay.core.tron.api.TronAccountsApi
+import com.profpay.core.tron.api.TronAddressApi
+import com.profpay.core.tron.api.TronEstimateApi
+import com.profpay.core.tron.api.TronHttpApi
+import com.profpay.core.tron.api.TronSmartContractApi
+import com.profpay.core.tron.api.TronStakingApi
+import com.profpay.core.tron.api.TronTransactionsApi
+import com.profpay.core.tron.model.Trc20TokenInfo
+import com.profpay.core.tron.model.Trc20TransactionData
+import com.profpay.core.tron.model.TronTransaction
+import com.profpay.core.tron.model.TrxContract
+import com.profpay.core.tron.model.TrxContractParameter
+import com.profpay.core.tron.model.TrxContractValue
+import com.profpay.core.tron.model.TrxRawData
+import com.profpay.core.tron.model.TrxTransactionData
+import com.profpay.core.tron.model.TrxTransactionRet
+import com.profpay.data.transfer.api.ConfirmedTransfer
+import com.profpay.data.transfer.api.HistoryPage
+import com.profpay.domain.transfer.usecase.ActivateSots
+import com.profpay.domain.wallet.model.local.AddressWithTokensLocal
+import com.profpay.domain.wallet.model.local.CentralAddressSummary
+import com.profpay.domain.wallet.model.local.WalletAddressLocal
+import com.profpay.domain.wallet.repository.local.AddressLocalRepository
+import com.profpay.domain.wallet.repository.local.CentralAddressLocalRepository
+import com.profpay.domain.wallet.repository.local.TokenLocalRepository
+import java.math.BigInteger
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.mockito.Mockito
+
+class ConfirmedTransferSourcesTest {
+    private enum class Source { Push, WalletApi, Tron }
+
+    private val context = InstrumentationRegistry.getInstrumentation().targetContext
+    private val addresses = Mockito.mock(AddressLocalRepository::class.java)
+    private val tokens = Mockito.mock(TokenLocalRepository::class.java)
+    private val reserves = Mockito.mock(CentralAddressLocalRepository::class.java)
+    private val activation = Mockito.mock(ActivateSots::class.java)
+    private val node = Mockito.mock(TronAddressApi::class.java)
+    private val http = HistoryResponses()
+    private val tron = Tron(
+        node,
+        Mockito.mock(TronAccountsApi::class.java),
+        Mockito.mock(TronTransactionsApi::class.java),
+        Mockito.mock(TronStakingApi::class.java),
+        Mockito.mock(TronSmartContractApi::class.java),
+        Mockito.mock(TronEstimateApi::class.java),
+        http,
+    )
+
+    private lateinit var db: AppDatabase
+    private lateinit var history: HistoryStore
+    private lateinit var push: IncomingTransactionProcessor
+    private lateinit var fallback: TransactionSyncService
+
+    @Before
+    fun openDatabase() {
+        db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
+        val transfers = ConfirmedTransferStore(db)
+        history = HistoryStore(db, transfers)
+        push = IncomingTransactionProcessor(transfers, tokens, reserves, activation, tron)
+        fallback = TransactionSyncService(addresses, tokens, reserves, transfers, tron)
+    }
+
+    @After
+    fun closeDatabase() = db.close()
+
+    @Test
+    fun everyOrderAndReplayKeepsTheFirstIdAndQueuesAmlOnlyOnce() = runTest {
+        seedWallet()
+        val orders = listOf(
+            listOf(Source.Push, Source.WalletApi, Source.Tron),
+            listOf(Source.Push, Source.Tron, Source.WalletApi),
+            listOf(Source.WalletApi, Source.Push, Source.Tron),
+            listOf(Source.WalletApi, Source.Tron, Source.Push),
+            listOf(Source.Tron, Source.Push, Source.WalletApi),
+            listOf(Source.Tron, Source.WalletApi, Source.Push),
+        )
+
+        for ((index, order) in orders.withIndex()) {
+            val event = event(index + 1)
+            var firstId: Long? = null
+            var receivedPush = false
+
+            for (source in order + order.reversed()) {
+                when (source) {
+                    Source.Push -> {
+                        push(event)
+                        receivedPush = true
+                    }
+                    Source.WalletApi -> savePage(event)
+                    Source.Tron -> fallbackUsdt(event)
+                }
+
+                val row = db.getTransactionsDao().events(event.txId, WALLET_ID).single()
+                if (firstId == null) firstId = row.transactionId
+
+                assertNotNull(firstId)
+                assertEquals("$order, $source", firstId, row.transactionId)
+                val jobs = db.getAutomaticAmlJobDao().jobs(WALLET_ID, 100).filter { it.txId == event.txId }
+                assertEquals("$order, $source", if (receivedPush) 1 else 0, jobs.size)
+            }
+
+            val row = db.getTransactionsDao().events(event.txId, WALLET_ID).single()
+            assertEquals(event.eventKey, row.eventKey)
+            assertEquals("Success", row.status)
+        }
+    }
+
+    @Test
+    fun concurrentSourcesCommitOneOperationAndOneAmlJob() = runTest {
+        seedWallet()
+        val event = event(1)
+
+        coroutineScope {
+            listOf(
+                async { push(event) },
+                async { fallbackUsdt(event) },
+                async { savePage(event) },
+            ).awaitAll()
+        }
+
+        val row = db.getTransactionsDao().events(event.txId, WALLET_ID).single()
+        assertEquals(event.eventKey, row.eventKey)
+        assertEquals(1, db.getAutomaticAmlJobDao().jobs(WALLET_ID, 100).size)
+    }
+
+    @Test
+    fun unindexedObservationsKeepDistinctAmountsAndPromoteIdsToExactLogs() = runTest {
+        seedWallet()
+        val first = event(1)
+        val second = first.copy(eventKey = "log:2", amount = "3000000")
+        fallbackUsdt(second, first, second)
+
+        val before = db.getTransactionsDao().events(first.txId, WALLET_ID)
+            .associate { it.amount to it.transactionId }
+        assertEquals(2, before.size)
+
+        savePage(first, second, first.copy(eventKey = "log:3"))
+        push(second)
+        fallbackUsdt(first, second)
+
+        val rows = db.getTransactionsDao().events(first.txId, WALLET_ID).associateBy { it.eventKey }
+        assertEquals(setOf("log:0", "log:2", "log:3"), rows.keys)
+        assertEquals(before[first.amount.toBigInteger()], rows.getValue("log:0").transactionId)
+        assertEquals(before[second.amount.toBigInteger()], rows.getValue("log:2").transactionId)
+        assertEquals(1, db.getAutomaticAmlJobDao().jobs(WALLET_ID, 100).size)
+    }
+
+    @Test
+    fun reserveAndWalletHistoryBothKeepTheirIdsOnTronConfirmation() = runTest {
+        seedWallet()
+        val other = addWallet(8, "second-wallet")
+        db.getCentralAddressDao().insertNewCentralAddress(CentralAddressEntity("reserve", "public-reserve", ""))
+        Mockito.`when`(reserves.observeSummary()).thenReturn(flowOf(CentralAddressSummary("reserve", BigInteger.ZERO, false)))
+
+        val event = event(1).copy(
+            token = "TRX", eventKey = "trx", sender = RECIPIENT, recipient = "reserve", amount = "6000000",
+        )
+        val dao = db.getTransactionsDao()
+        dao.insertRow(legacyRow(event, walletId = WALLET_ID))
+        dao.insertRow(legacyRow(event, walletId = other.walletId).copy(receiverAddress = other.address))
+        val local = dao.events(event.txId, WALLET_ID).single()
+        val unrelated = dao.events(event.txId, other.walletId).single()
+        val attempt = TransferAttempt("request", RECIPIENT, RECIPIENT, "reserve", "TRX", event.amount, event.txId, 1000)
+        db.getTransferAttemptDao().claim(attempt)
+        val address = checkNotNull(db.getAddressDao().getAddressEntityByAddress(RECIPIENT))
+        val tokenId = db.getTokenDao().insert(
+            TokenEntity(addressId = checkNotNull(address.addressId), tokenName = "TRX", balance = BigInteger.TEN),
+        )
+        db.getPendingTransactionDao().insert(
+            PendingTransactionEntity(tokenId = tokenId, txid = event.txId, amount = event.amount.toBigInteger()),
+        )
+
+        val contract = TrxContract(
+            TrxContractParameter(TrxContractValue(amount = 6_000_000L, ownerAddress = RECIPIENT, toAddress = "reserve")),
+            "TransferContract",
+        )
+        val observed = TrxTransactionData(
+            ret = listOf(TrxTransactionRet("SUCCESS")),
+            txId = event.txId,
+            blockTimestamp = event.timestamp,
+            rawData = TrxRawData(listOf(contract)),
+        )
+        for (address in listOf(RECIPIENT, "reserve")) {
+            Mockito.`when`(node.hexToBase58CheckAddress(address)).thenReturn(address)
+            Mockito.`when`(node.getTrxBalance(address)).thenReturn(BigInteger.TEN)
+            http.trx[address] = listOf(observed)
+        }
+
+        fallback.startSync(WALLET_ID)
+        val reserveId = dao.events(event.txId, 0).single().transactionId
+
+        savePage(event)
+        repeat(2) {
+            push.processCentralAddressTransaction(
+                event.txId, event.sender, event.recipient, event.amount, event.token,
+                event.timestamp, event.eventKey, activateAddresses = true,
+            )
+        }
+
+        assertEquals(unrelated, dao.events(event.txId, other.walletId).single())
+        val confirmed = dao.events(event.txId, WALLET_ID).single()
+        assertEquals(local.transactionId, confirmed.transactionId)
+        assertEquals(local.isProcessed, confirmed.isProcessed)
+        assertEquals(local.commission, confirmed.commission)
+        assertEquals("ONLY_MAIN", confirmed.status)
+        assertEquals(reserveId, dao.events(event.txId, 0).single().transactionId)
+        assertTrue(db.getPendingTransactionDao().pendingTransactionIsExistsByTxId(event.txId))
+        assertTrue(db.getAutomaticAmlJobDao().jobs(WALLET_ID, 100).isEmpty())
+        Mockito.verify(activation).activate(null)
+    }
+
+    @Test
+    fun historyReplayAndIneligiblePushesDoNotStartAutoAml() = runTest {
+        seedWallet()
+        val optOut = event(1)
+        val exactThreshold = event(2).copy(amount = "1000000")
+        val own = addWallet(8, "second-wallet")
+        val betweenWallets = event(3).copy(sender = own.address)
+        val syncOnly = event(4)
+
+        savePage(optOut, exactThreshold, betweenWallets, syncOnly)
+        push(optOut, enabled = false)
+        push(optOut, enabled = true)
+        push(exactThreshold)
+        push(betweenWallets)
+        fallbackUsdt(syncOnly)
+
+        assertTrue(db.getAutomaticAmlJobDao().jobs(WALLET_ID, 100).isEmpty())
+        assertEquals(1, db.getTransactionsDao().events(betweenWallets.txId, own.walletId).size)
+        assertEquals(1, db.getTransactionsDao().events(betweenWallets.txId, WALLET_ID).size)
+    }
+
+    private suspend fun seedWallet() {
+        db.getProfileDao().insertNewProfile(ProfileEntity(userId = 19L))
+        val address = addWallet(WALLET_ID, RECIPIENT)
+        Mockito.`when`(addresses.getSotsWithTokensByBlockchain("Tron", WALLET_ID))
+            .thenReturn(listOf(AddressWithTokensLocal(address, emptyList())))
+        Mockito.`when`(reserves.observeSummary()).thenReturn(flowOf(null))
+    }
+
+    private suspend fun addWallet(walletId: Long, address: String): WalletAddressLocal {
+        db.getWalletProfileDao().insert(WalletProfileEntity(walletId, address, byteArrayOf(1), byteArrayOf(2)))
+        val id = db.getAddressDao().insert(AddressEntity(null, walletId, "Tron", address, "public-$address", true, 0, 0))
+
+        Mockito.`when`(node.getUsdtBalance(address)).thenReturn(BigInteger.TEN)
+        Mockito.`when`(node.getTrxBalance(address)).thenReturn(BigInteger.TEN)
+
+        return WalletAddressLocal(id, walletId, "Tron", address, "public-$address", true, 0, 0)
+    }
+
+    private suspend fun push(event: ConfirmedTransfer, enabled: Boolean = true) {
+        push.processNewTransaction(
+            event.txId, event.recipient, event.sender, event.recipient, event.amount, event.token,
+            TransactionToken.USDT, event.timestamp, enabled, event.eventKey,
+        )
+    }
+
+    private suspend fun savePage(vararg events: ConfirmedTransfer) {
+        val after = history.position(RECIPIENT)
+        val page = events.mapIndexed { index, event -> event.copy(id = after + index + 1L) }
+
+        history.save(RECIPIENT, after, HistoryPage(RECIPIENT, page, hasMore = false))
+    }
+
+    private suspend fun fallbackUsdt(vararg events: ConfirmedTransfer) {
+        val rows = events.map {
+            Trc20TransactionData(
+                it.txId, Trc20TokenInfo("USDT", USDT_CONTRACT_ADDRESS, 6), it.timestamp,
+                it.sender, it.recipient, "Transfer", it.amount,
+            )
+        }
+        http.usdt[RECIPIENT] = rows
+
+        fallback.startSync(WALLET_ID)
+    }
+
+    private fun legacyRow(event: ConfirmedTransfer, walletId: Long) = TransactionEntity(
+        txId = event.txId,
+        senderAddressId = null,
+        receiverAddressId = null,
+        senderAddress = event.sender,
+        receiverAddress = event.recipient,
+        walletId = walletId,
+        tokenName = event.token,
+        amount = event.amount.toBigInteger(),
+        timestamp = 1L,
+        status = "ONLY_MAIN",
+        isProcessed = true,
+        type = TransactionType.SEND.index,
+        statusCode = TransactionStatusCode.PENDING.index,
+    )
+
+    private fun event(index: Int) = ConfirmedTransfer(
+        id = 1L,
+        txId = index.toString(16).padStart(64, '0'),
+        eventKey = "log:0",
+        blockHeight = 5L,
+        timestamp = 1_700_000_000_000L,
+        sender = "external-sender",
+        recipient = RECIPIENT,
+        token = "USDT",
+        amount = "2000000",
+    )
+
+    private class HistoryResponses : TronHttpApi {
+        val trx = mutableMapOf<String, List<TrxTransactionData>>()
+        val usdt = mutableMapOf<String, List<Trc20TransactionData>>()
+
+        override suspend fun getTrxTransactions(address: String, limit: Int) =
+            Result.success(trx[address].orEmpty())
+
+        override suspend fun getTrc20Transactions(address: String, contractAddress: String?, limit: Int) =
+            Result.success(usdt[address].orEmpty())
+
+        override suspend fun getAllTransactions(address: String, limit: Int): Result<List<TronTransaction>> =
+            error("Unexpected history endpoint")
+    }
+
+    private companion object {
+        const val WALLET_ID = 7L
+        const val RECIPIENT = "recipient"
+    }
+}

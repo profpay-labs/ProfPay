@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.profpay.core.network.monitor.ConnectionState
 import com.profpay.core.network.monitor.NetworkMonitor
 import com.profpay.core.security.lock.AppLockManager
+import com.profpay.wallet.security.WalletDocumentAccess
 import com.profpay.domain.transfer.repository.WalletHistorySync
 import com.profpay.domain.user.model.AppState
 import com.profpay.domain.user.repository.AppStateRepository
@@ -58,6 +59,8 @@ class AppStateViewModelTest {
     private val wallets = mockk<ActiveWalletManager>()
     private val history = mockk<WalletHistorySync>()
     private val lock = AppLockManager(mockk())
+    private val selectedWallet = MutableStateFlow(ActiveWalletManager.Selection(7L))
+    private val documentAccess = WalletDocumentAccess(wallets, lock)
     private val connection = MutableStateFlow(ConnectionState())
     private val reserve = MutableStateFlow<String?>(null)
     private val registered = AppState.Registered(1L, "app", 1)
@@ -74,6 +77,7 @@ class AppStateViewModelTest {
         }
 
         every { wallets.activeWalletId } returns 7L
+        every { wallets.activeWalletSelection } returns selectedWallet
         every { history.reserveAddress } returns reserve
         every { history.requestBalanceRefresh(7L) } returns true
         coEvery { repo.getAppState() } returns AppState.NeedsProfileRestore
@@ -82,8 +86,8 @@ class AppStateViewModelTest {
     }
 
     private fun start() {
-        val recovery = ProfileRecovery(repo, recover, file, network, lock, wallets, history)
-        model = AppStateViewModel(repo, recovery, lock)
+        val recovery = ProfileRecovery(repo, recover, file, network, lock, wallets, history, documentAccess)
+        model = AppStateViewModel(repo, recovery, documentAccess)
     }
 
     @AfterEach
@@ -237,9 +241,9 @@ class AppStateViewModelTest {
         runCurrent()
         assertEquals(ProfileRestoreState.DeviceApproval, model.profileRestore.value)
 
-        model.recoverKnownProfile(resolver, uri, password)
+        model.recoverKnownProfile(checkNotNull(documentAccess.current()), resolver, uri, password)
         runCurrent()
-        model.recoverKnownProfile(resolver, uri, duplicate)
+        model.recoverKnownProfile(checkNotNull(documentAccess.current()), resolver, uri, duplicate)
         model.retryConnection()
         runCurrent()
 
@@ -271,7 +275,7 @@ class AppStateViewModelTest {
 
         start()
         runCurrent()
-        model.recoverKnownProfile(resolver, uri, password)
+        model.recoverKnownProfile(checkNotNull(documentAccess.current()), resolver, uri, password)
         runCurrent()
         assertEquals(ProfileRestoreState.Restoring, model.profileRestore.value)
 
@@ -308,7 +312,7 @@ class AppStateViewModelTest {
 
         start()
         runCurrent()
-        model.recoverKnownProfile(resolver, uri, password)
+        model.recoverKnownProfile(checkNotNull(documentAccess.current()), resolver, uri, password)
         runCurrent()
 
         connection.value = connection.value.copy(internet = false)

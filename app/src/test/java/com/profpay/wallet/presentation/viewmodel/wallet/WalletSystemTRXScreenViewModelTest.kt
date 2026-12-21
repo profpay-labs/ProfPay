@@ -3,12 +3,13 @@ package com.profpay.wallet.presentation.viewmodel.wallet
 import android.content.ContentResolver
 import android.net.Uri
 import android.os.SystemClock
-import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import com.profpay.core.security.lock.AppLockManager
 import com.profpay.domain.security.repository.PinManager
 import com.profpay.domain.wallet.ActiveWalletManager
 import com.profpay.domain.wallet.repository.local.CentralAddressLocalRepository
+import com.profpay.wallet.security.DocumentAccessExpired
+import com.profpay.wallet.security.WalletDocumentAccess
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -20,6 +21,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestDispatcher
@@ -29,7 +31,6 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertArrayEquals
-import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -40,10 +41,9 @@ import java.io.ByteArrayOutputStream
 @OptIn(ExperimentalCoroutinesApi::class)
 class WalletSystemTRXScreenViewModelTest {
     private val lock = AppLockManager(mockk<PinManager> { coEvery { hasPin() } returns true })
-    private val savedState = SavedStateHandle()
-    private var activeWalletId = 1L
+    private val selection = MutableStateFlow(ActiveWalletManager.Selection(1L))
     private val active = mockk<ActiveWalletManager> {
-        every { activeWalletId } answers { this@WalletSystemTRXScreenViewModelTest.activeWalletId }
+        every { activeWalletSelection } returns selection
     }
     private val repository = mockk<CentralAddressLocalRepository>(relaxUnitFun = true) {
         every { observeSummary() } returns flowOf(null)
@@ -68,29 +68,21 @@ class WalletSystemTRXScreenViewModelTest {
 
     @Test
     fun switchingWalletWhileThePickerIsOpenStopsBothFileOperations() = runTest {
-        val dispatcher = StandardTestDispatcher(testScheduler)
+        val model = viewModel(StandardTestDispatcher(testScheduler))
+        val request = checkNotNull(model.beginDocument())
 
-        for (kind in ReserveDocument.entries) {
-            activeWalletId = 1
-            lock.unlock()
-            assertTrue(viewModel(dispatcher).launchDocumentPicker(kind) {})
-            lock.onBackground()
-            activeWalletId = 2
+        lock.onBackground()
+        selection.value = ActiveWalletManager.Selection(2L)
 
-            val returned = viewModel(dispatcher)
-            val pickedWallet = returned.documentReturned(kind)
-            assertEquals(1L, pickedWallet)
+        assertFalse(model.documentReturned(request))
+        lock.onForeground(elapsedMillis = 101L, deviceUnlocked = true)
+        lock.unlock()
 
-            val result = runCatching {
-                when (kind) {
-                    ReserveDocument.Save -> returned.saveBackup(files, uri, pickedWallet)
-                    ReserveDocument.Restore -> returned.restoreBackup(files, uri, pickedWallet)
-                }
-            }
+        val save = runCatching { model.saveBackup(files, uri, request) }
+        val restore = runCatching { model.restoreBackup(files, uri, request) }
 
-            assertInstanceOf(ReserveBackupWalletChanged::class.java, result.exceptionOrNull())
-        }
-
+        assertInstanceOf(DocumentAccessExpired::class.java, save.exceptionOrNull())
+        assertInstanceOf(DocumentAccessExpired::class.java, restore.exceptionOrNull())
         verify(exactly = 0) { files.openInputStream(any()) }
         verify(exactly = 0) { files.openOutputStream(any(), any()) }
         coVerify(exactly = 0) { repository.exportBackup(any()) }
@@ -98,19 +90,20 @@ class WalletSystemTRXScreenViewModelTest {
     }
 
     @Test
-    fun changingWalletWhileWaitingForPinStopsTheRestoreBeforeReadingTheFile() = runTest {
+    fun lockingWhileWaitingForPickerResumePreventsReadingAfterPinUnlock() = runTest {
         val model = viewModel(StandardTestDispatcher(testScheduler))
-        assertTrue(model.launchDocumentPicker(ReserveDocument.Restore) {})
+        val request = checkNotNull(model.beginDocument())
         lock.onBackground()
-        val pickedWallet = model.documentReturned(ReserveDocument.Restore)
+        assertTrue(model.documentReturned(request))
 
-        val attempt = async { runCatching { model.restoreBackup(files, uri, pickedWallet) } }
+        val attempt = async { runCatching { model.restoreBackup(files, uri, request) } }
         runCurrent()
         assertFalse(attempt.isCompleted)
 
-        activeWalletId = 2
+        lock.lock()
         lock.unlock()
-        assertInstanceOf(ReserveBackupWalletChanged::class.java, attempt.await().exceptionOrNull())
+
+        assertInstanceOf(DocumentAccessExpired::class.java, attempt.await().exceptionOrNull())
         verify(exactly = 0) { files.openInputStream(any()) }
         coVerify(exactly = 0) { repository.restoreBackup(any(), any()) }
     }
@@ -118,31 +111,34 @@ class WalletSystemTRXScreenViewModelTest {
     @Test
     fun changingWalletDuringFileReadStopsTheRestoreBeforeWritingTheReserve() = runTest {
         val model = viewModel(StandardTestDispatcher(testScheduler))
-        assertTrue(model.launchDocumentPicker(ReserveDocument.Restore) {})
-        val pickedWallet = model.documentReturned(ReserveDocument.Restore)
+        val request = checkNotNull(model.beginDocument())
+        assertTrue(model.documentReturned(request))
         every { files.openInputStream(uri) } answers {
-            activeWalletId = 2
+            selection.value = ActiveWalletManager.Selection(2L)
             byteArrayOf(1).inputStream()
         }
 
-        val result = runCatching { model.restoreBackup(files, uri, pickedWallet) }
+        val result = runCatching { model.restoreBackup(files, uri, request) }
 
-        assertInstanceOf(ReserveBackupWalletChanged::class.java, result.exceptionOrNull())
+        assertInstanceOf(DocumentAccessExpired::class.java, result.exceptionOrNull())
         coVerify(exactly = 0) { repository.restoreBackup(any(), any()) }
     }
 
     @Test
     fun savingVerifiesTheFileForThePickedWalletWithoutRestoringTheReserve() = runTest {
         val model = viewModel(StandardTestDispatcher(testScheduler))
-        assertTrue(model.launchDocumentPicker(ReserveDocument.Save) {})
-        val pickedWallet = model.documentReturned(ReserveDocument.Save)
+        val request = checkNotNull(model.beginDocument())
+        lock.onBackground()
+        assertTrue(model.documentReturned(request))
+        lock.onForeground(elapsedMillis = 101L, deviceUnlocked = true)
+
         val output = ByteArrayOutputStream()
         val backup = byteArrayOf(1, 2, 3)
         every { files.openOutputStream(uri, "wt") } returns output
         every { files.openInputStream(uri) } answers { output.toByteArray().inputStream() }
         coEvery { repository.exportBackup(1) } returns backup
 
-        model.saveBackup(files, uri, pickedWallet)
+        model.saveBackup(files, uri, request)
 
         assertArrayEquals(backup, output.toByteArray())
         coVerify(exactly = 1) { repository.verifyBackup(1, match { it.contentEquals(backup) }) }
@@ -152,6 +148,7 @@ class WalletSystemTRXScreenViewModelTest {
     private fun viewModel(dispatcher: TestDispatcher): WalletSystemTRXScreenViewModel {
         Dispatchers.setMain(dispatcher)
 
-        return WalletSystemTRXScreenViewModel(repository, active, lock, savedState, dispatcher).also(models::add)
+        return WalletSystemTRXScreenViewModel(repository, lock, WalletDocumentAccess(active, lock), dispatcher)
+            .also(models::add)
     }
 }

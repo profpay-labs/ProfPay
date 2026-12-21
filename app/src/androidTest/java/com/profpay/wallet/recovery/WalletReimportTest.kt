@@ -23,6 +23,7 @@ import com.profpay.core.database.entities.wallet.WalletSync
 import com.profpay.core.network.monitor.NetworkMonitor
 import com.profpay.core.security.KeystoreCryptoManager
 import com.profpay.core.security.lock.AppLockManager
+import com.profpay.wallet.security.WalletDocumentAccess
 import com.profpay.core.tron.impl.AddressUtilitiesImpl
 import com.profpay.core.tron.model.AddressGenerateResult
 import com.profpay.data.wallet.repository.WalletCreationRepositoryImpl
@@ -301,15 +302,16 @@ class WalletReimportTest {
                     composable("confirm") {
                         val added = viewModel {
                             val lock = AppLockManager(Mockito.mock(PinManager::class.java)).apply { unlock() }
+                            val documentAccess = WalletDocumentAccess(active, lock)
                             val onboarding = WalletOnboarding(
                                 Mockito.mock(WalletEnrollment::class.java),
                                 creation,
                                 active,
                                 ProfileRecoveryFile(Dispatchers.IO),
-                                lock,
+                                documentAccess,
                             )
 
-                            WalletAddedViewModel(onboarding, lock)
+                            WalletAddedViewModel(onboarding, documentAccess)
                         }
 
                         RecoveringWalletAddingScreen(

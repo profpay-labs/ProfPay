@@ -1,11 +1,9 @@
 package com.profpay.wallet.presentation.viewmodel.settings
 
 import android.net.Uri
-import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.profpay.core.network.exception.NetworkError
-import com.profpay.core.security.lock.AppLockManager
 import com.profpay.domain.user.model.BackupHistory
 import com.profpay.domain.user.model.BackupInfo
 import com.profpay.domain.user.repository.BackupAccessDenied
@@ -23,6 +21,10 @@ import com.profpay.wallet.backup.WalletBackupStore
 import com.profpay.wallet.backup.WalletBackups
 import com.profpay.wallet.backup.WrongDrive
 import com.profpay.wallet.presentation.viewmodel.createorrecovery.WalletCreationState
+import com.profpay.wallet.security.DocumentAccessExpired
+import com.profpay.wallet.security.WalletDocumentAccess
+import com.profpay.wallet.security.WalletDocumentAccess.Request
+import com.profpay.wallet.security.WalletDocumentAccess.Session
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.io.IOException
 import javax.crypto.AEADBadTagException
@@ -32,7 +34,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -84,7 +85,13 @@ internal data class BackupState(
     }
 }
 
-internal data class PickBackup(val create: Boolean, val name: String = "")
+internal class PickBackup(
+    val origin: Session,
+    val name: String = "",
+    val source: WalletBackupRestore.Document? = null,
+) {
+    val create: Boolean get() = source == null
+}
 
 @HiltViewModel
 internal class WalletBackupViewModel @Inject constructor(
@@ -92,7 +99,7 @@ internal class WalletBackupViewModel @Inject constructor(
     private val backups: WalletBackups,
     private val documents: BackupDocuments,
     private val restoration: WalletBackupRestore,
-    private val lock: AppLockManager,
+    private val documentAccess: WalletDocumentAccess,
 ) : ViewModel() {
     private val mutable = MutableStateFlow(BackupState())
     val state = mutable.asStateFlow()
@@ -101,8 +108,17 @@ internal class WalletBackupViewModel @Inject constructor(
     val picker = requests.receiveAsFlow()
 
     private val previous = ArrayDeque<BackupPage>()
-    private val targets = mutableListOf<Uri>()
-    private var prepared: SealedBackup? = null
+    private class PreparedCopy(
+        val file: SealedBackup,
+        val automatic: Boolean,
+        val drive: Boolean,
+        var session: Session,
+        val targets: MutableList<Uri> = mutableListOf(),
+    )
+
+    private var prepared: PreparedCopy? = null
+    private var pending: PickBackup? = null
+    private var launched: Request? = null
     private var started = false
 
     init {
@@ -112,6 +128,7 @@ internal class WalletBackupViewModel @Inject constructor(
     }
 
     fun leaveScreen() {
+        discardPicker()
         if (restoration.hasOpenedArchive && !current.busy) cancelMerge()
     }
 
@@ -143,6 +160,8 @@ internal class WalletBackupViewModel @Inject constructor(
 
     fun back(exit: () -> Unit) {
         if (current.busy) return
+
+        discardPicker()
         if (current.page == BackupPage.Review) {
             restoration.discardDraft()
             mutable.update { it.copy(items = emptyList(), selected = emptySet(), reserve = null) }
@@ -159,6 +178,7 @@ internal class WalletBackupViewModel @Inject constructor(
     }
 
     fun home() {
+        discardPicker()
         restoration.discardDraft()
         previous.clear()
         mutable.value = BackupState(history = current.history)
@@ -203,14 +223,16 @@ internal class WalletBackupViewModel @Inject constructor(
     }
 
     fun choose(drive: Boolean, file: BackupInfo? = null) {
-        if (current.busy || !restoration.requestDocument(drive, file)) return
+        if (current.busy || pending != null) return
+        val origin = documentAccess.current() ?: return
+        val source = restoration.prepareDocument(drive, file)
 
         mutable.update { it.copy(drive = drive, error = null) }
-        if (requests.trySend(PickBackup(create = false)).isFailure) restoration.takeDocument()
+        requestPicker(PickBackup(origin, source = source))
     }
 
     fun password(value: CharArray) {
-        if (current.busy) {
+        if (current.busy || pending != null) {
             value.fill('\u0000')
             return
         }
@@ -218,11 +240,16 @@ internal class WalletBackupViewModel @Inject constructor(
         execute {
             try {
                 if (current.page == BackupPage.Password) {
-                    val reserve = current.reserve.takeIf { current.includeReserve }
-                    prepared = withContext(Dispatchers.IO) {
-                        backups.prepare(current.selected, reserve, value, current.automatic)
+                    val session = documentAccess.current() ?: throw DocumentAccessExpired()
+                    val state = current
+                    val reserve = state.reserve.takeIf { state.includeReserve }
+                    val file = documentAccess.whileCurrent(session) {
+                        withContext(Dispatchers.IO) {
+                            backups.prepare(state.selected, reserve, value, state.automatic)
+                        }
                     }
-                    targets.clear()
+
+                    prepared = PreparedCopy(file, state.automatic, state.drive, session)
                     nextDocument()
                 } else {
                     unlock(value)
@@ -247,87 +274,104 @@ internal class WalletBackupViewModel @Inject constructor(
         }
     }
 
-    fun documentLaunched(create: Boolean): Boolean {
-        if (!create && !restoration.canLaunchPicker()) {
-            restoration.takeDocument()
-            returnToRestore(importInterruptedMessage)
-            return false
+    fun documentLaunched(pick: PickBackup): Request? {
+        if (pending !== pick || launched != null) return null
+
+        val request = documentAccess.begin(pick.origin)
+        if (request == null) {
+            discardPicker()
+            if (pick.create) mutable.update { it.copy(error = saveInterruptedMessage) }
+            else returnToRestore(importInterruptedMessage)
         }
 
-        lock.documentLaunched(SystemClock.elapsedRealtime())
-        return true
+        launched = request
+        return request
     }
 
-    fun pickerFailed(create: Boolean) {
-        lock.cancelDocumentReturn()
-        if (create) {
-            prepared = null
-            targets.clear()
-        } else {
-            restoration.takeDocument()
-        }
+    fun pickerFailed(pick: PickBackup, request: Request) {
+        documentAccess.cancel(request)
+        if (pending !== pick || launched !== request) return
 
+        discardPicker()
         mutable.update { it.copy(error = "Не удалось открыть системный выбор файла.") }
     }
 
-    private fun nextDocument() {
-        val id = checkNotNull(prepared).registration.id.take(8)
-        val suffix = if (current.automatic) "-${targets.size + 1}" else ""
-        requests.trySend(PickBackup(true, "ProfPay-$id$suffix.ppwallet"))
-    }
+    fun documentReturned(pick: PickBackup, request: Request, uri: Uri?) {
+        if (pending !== pick || launched !== request) return
 
-    fun saveDocumentReturned(uri: Uri?) {
-        lock.documentReturned()
+        pending = null
+        launched = null
+
+        if (!documentAccess.returned(request)) {
+            prepared = null
+            if (pick.create) mutable.update { it.copy(error = saveInterruptedMessage) }
+            else returnToRestore(importInterruptedMessage)
+            return
+        }
+
         if (uri == null) {
             prepared = null
-            targets.clear()
             return
         }
 
-        val file = prepared ?: return
-
         execute {
-            // Результат проводника может прийти до onResume и разблокировки текущего профиля.
-            if (lock.requiresUnlock()) lock.isLocked.first { !it }
-            saveDocument(file, uri)
+            try {
+                val session = documentAccess.awaitSession(request)
+                if (pick.create) {
+                    val copy = prepared ?: throw DocumentAccessExpired()
+                    saveDocument(copy, session, uri)
+                } else if (current.page in listOf(BackupPage.Restore, BackupPage.Drive, BackupPage.History)) {
+                    val verifying = restoration.readDocument(checkNotNull(pick.source), uri, session)
+                    navigate(if (verifying) BackupPage.Verify else BackupPage.Unlock)
+                }
+            } catch (_: DocumentAccessExpired) {
+                prepared = null
+                if (pick.create) mutable.update { it.copy(error = saveInterruptedMessage) }
+                else returnToRestore(importInterruptedMessage)
+            }
         }
     }
 
-    fun openDocumentReturned(uri: Uri?) {
-        val document = restoration.takeDocument() ?: return
-        if (!restoration.matchesSelection(document)) {
-            lock.cancelDocumentReturn()
-            returnToRestore(importInterruptedMessage)
-            return
-        }
+    private fun nextDocument() {
+        val copy = checkNotNull(prepared)
+        val id = copy.file.registration.id.take(8)
+        val suffix = if (copy.automatic) "-${copy.targets.size + 1}" else ""
 
-        lock.documentReturned()
-        if (uri == null || current.page !in listOf(BackupPage.Restore, BackupPage.Drive, BackupPage.History)) return
-
-        execute {
-            val verifying = restoration.readDocument(document, uri)
-            navigate(if (verifying) BackupPage.Verify else BackupPage.Unlock)
-        }
+        requestPicker(PickBackup(copy.session, name = "ProfPay-$id$suffix.ppwallet"))
     }
 
-    private suspend fun saveDocument(file: SealedBackup, uri: Uri) {
-        if (current.automatic && targets.size < 2) {
+    private fun requestPicker(pick: PickBackup) {
+        pending = pick
+        if (requests.trySend(pick).isFailure) discardPicker()
+    }
+
+    private fun discardPicker() {
+        launched?.let(documentAccess::cancel)
+        launched = null
+        pending = null
+        prepared = null
+    }
+
+    private suspend fun saveDocument(copy: PreparedCopy, session: Session, uri: Uri) {
+        if (copy.automatic && copy.targets.size < 2) {
             if (!documents.isDrive(uri)) throw WrongDrive()
-            check(uri !in targets)
-            targets.add(uri)
+            check(uri !in copy.targets)
+            copy.targets.add(uri)
+            copy.session = session
             nextDocument()
             return
         }
 
-        targets.add(uri)
+        copy.targets.add(uri)
         try {
-            val (history, enabled) = withContext(Dispatchers.IO) {
-                backups.save(file, targets.toList(), current.drive) to backups.enabled
+            val (history, enabled) = documentAccess.whileCurrent(session) {
+                withContext(Dispatchers.IO) {
+                    backups.save(copy.file, copy.targets.toList(), copy.drive) to backups.enabled
+                }
             }
             mutable.update { it.copy(history = history, autoEnabled = enabled) }
             navigate(BackupPage.Saved)
         } finally {
-            targets.clear()
             prepared = null
         }
     }
@@ -434,6 +478,7 @@ internal class WalletBackupViewModel @Inject constructor(
     }
 
     private fun message(error: Exception, page: BackupPage): String = when {
+        error is DocumentAccessExpired -> saveInterruptedMessage
         error is WrongDrive -> "Выберите Google Drive в боковом меню системного проводника."
         error is DriveBackupDestinationUnavailable -> "Файл на Google Диске изменён или недоступен. Выберите новые файлы."
         error is DifferentBackupFile -> "Выбран другой файл. Откройте копию из этой записи."
@@ -454,10 +499,11 @@ internal class WalletBackupViewModel @Inject constructor(
 
     override fun onCleared() {
         restoration.discardDraft()
-        prepared = null
+        discardPicker()
     }
 
     private companion object {
         const val importInterruptedMessage = "Импорт прерван. Выберите файл заново."
+        const val saveInterruptedMessage = "Сохранение прервано. Откройте выбор файла заново."
     }
 }

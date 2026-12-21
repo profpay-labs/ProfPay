@@ -1,7 +1,6 @@
 package com.profpay.wallet.presentation.ui.screens.settings
 
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -34,6 +33,7 @@ import com.profpay.wallet.presentation.ui.screens.lockScreen.PinScreenLayout
 import com.profpay.wallet.presentation.viewmodel.settings.EmergencyState
 import com.profpay.wallet.presentation.viewmodel.settings.EmergencyStep
 import com.profpay.wallet.presentation.viewmodel.settings.EmergencyViewModel
+import com.profpay.wallet.presentation.ui.shared.rememberDocumentLauncher
 import kotlinx.coroutines.launch
 
 @Composable
@@ -41,7 +41,7 @@ internal fun EmergencyScreen(goToBack: () -> Unit, viewModel: EmergencyViewModel
     SecureSeedWindow()
 
     val state by viewModel.state.collectAsStateWithLifecycle()
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument(), viewModel::fileReturned)
+    val picker = rememberDocumentLauncher(ActivityResultContracts.OpenDocument())
     val back = if (state.step == EmergencyStep.Overview) goToBack else viewModel::back
 
     BackHandler(enabled = state.busy || state.step != EmergencyStep.Overview) { viewModel.back() }
@@ -58,7 +58,11 @@ internal fun EmergencyScreen(goToBack: () -> Unit, viewModel: EmergencyViewModel
                     EmergencyAction.Disable -> viewModel.requestDisable()
                     EmergencyAction.Disarm -> viewModel.disarm()
                     EmergencyAction.Verify -> viewModel.startVerification()
-                    EmergencyAction.PickFile -> viewModel.pickFile { picker.launch(arrayOf("*/*")) }
+                    EmergencyAction.PickFile -> viewModel.pickFile { request ->
+                        picker.launch(arrayOf("*/*"), onAbandoned = { viewModel.pickerFailed(request) }) { uri ->
+                            viewModel.fileReturned(request, uri)
+                        }
+                    }
                     EmergencyAction.ConfirmRemoval -> viewModel.confirmRemoval()
                     EmergencyAction.Retry -> viewModel.reload()
                 }

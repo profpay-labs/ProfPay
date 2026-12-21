@@ -2,6 +2,7 @@ package com.profpay.wallet.presentation.viewmodel.wallet
 
 import androidx.lifecycle.viewModelScope
 import com.profpay.core.security.lock.AppLockManager
+import com.profpay.wallet.security.WalletDocumentAccess
 import com.profpay.domain.user.model.local.UserProfile
 import com.profpay.domain.wallet.ActiveWalletManager
 import com.profpay.domain.wallet.model.RecoveredAddressData
@@ -155,6 +156,9 @@ class WalletSystemViewModelTest {
 
     private fun walletAddition(registration: WalletEnrollment, storage: WalletCreationRepository): WalletAddedViewModel {
         val lock = mockk<AppLockManager>()
-        return WalletAddedViewModel(WalletOnboarding(registration, storage, manager, mockk(), lock), lock)
+        val documentAccess = WalletDocumentAccess(manager, lock)
+        val onboarding = WalletOnboarding(registration, storage, manager, mockk(), documentAccess)
+
+        return WalletAddedViewModel(onboarding, documentAccess)
     }
 }

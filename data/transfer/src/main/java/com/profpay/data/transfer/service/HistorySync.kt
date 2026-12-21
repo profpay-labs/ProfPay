@@ -14,6 +14,7 @@ import com.profpay.data.transfer.api.HistoryApi
 import com.profpay.data.transfer.api.HistoryPage
 import com.profpay.data.transfer.api.HistoryRequest
 import com.profpay.data.transfer.api.ReserveAccess
+import com.profpay.domain.transfer.model.SyncFreshness
 import com.profpay.domain.transfer.model.TransferOutcome
 import com.profpay.domain.transfer.model.WalletHistoryStatus
 import com.profpay.domain.transfer.repository.WalletHistorySync
@@ -69,8 +70,6 @@ class HistorySync @Inject internal constructor(
     private val sockets = client.newBuilder().pingInterval(30, TimeUnit.SECONDS).build()
     private val request = Request.Builder().url("${baseUrl}transfers/updates").build()
     private val refreshWallet = MutableStateFlow<Long?>(null)
-    private val reserveConflictWallet = MutableStateFlow<Long?>(null)
-    private val balanceFailureWallet = MutableStateFlow<Long?>(null)
 
     override val reserveAddress: Flow<String?> get() = store.sync.observeCentral().distinctUntilChanged()
 
@@ -78,15 +77,23 @@ class HistorySync @Inject internal constructor(
         store.sync.observe(walletId),
         store.attempts.partial(walletId),
         refreshWallet,
-        reserveConflictWallet,
-        balanceFailureWallet,
-    ) { state, attempt, requestedWallet, conflictWallet, failedBalanceWallet ->
+        reserveAddress,
+    ) { state, attempt, requestedWallet, reserve ->
+        val reserveStatus = reserve?.let { address ->
+            if (state?.reserveAddress == address) {
+                SyncFreshness(state.reserveLastSuccessAt, state.reserveUnavailable)
+            } else {
+                SyncFreshness()
+            }
+        }
+
         WalletHistoryStatus(
-            state?.lastSuccessAt, state?.unavailable ?: false,
-            attempt?.outcome?.let(TransferOutcome::valueOf), attempt?.requestId,
+            history = SyncFreshness(state?.lastSuccessAt, state?.unavailable ?: false),
+            balances = SyncFreshness(state?.balanceLastSuccessAt, state?.balanceUnavailable ?: false),
+            reserve = reserveStatus,
+            partial = attempt?.outcome?.let(TransferOutcome::valueOf),
+            requestId = attempt?.requestId,
             refreshing = requestedWallet == walletId,
-            reserveHistoryUnavailable = conflictWallet == walletId,
-            balanceUnavailable = failedBalanceWallet == walletId,
         )
     }
 
@@ -116,85 +123,99 @@ class HistorySync @Inject internal constructor(
             try {
                 if (owner == null || addresses.getGeneralAddressByWalletId(walletId) != owner) return@collect
 
-                if (initial || manual) {
+                val queued = if (initial || manual) runPhase("Очередь балансов") {
                     store.requestBalances(owner, walletId)
-                    initial = false
+                } else SyncResult.Complete
+                if (queued == SyncResult.Complete) initial = false
+
+                val reconciled = runPhase("Статус переводов") { check(recovery.reconcile(owner)) }
+                val history = runPhase("История") { synchronizeHistory(walletId, owner) }
+                if (!isCurrent(owner)) return@collect
+                store.recordHistory(owner, history == SyncResult.Complete)
+
+                val reserve = store.sync.central()
+                val reserveHistory = reserve?.let { address ->
+                    runPhase("История Системного TRX") { synchronizeReserve(owner, address) }
                 }
+                if (!isCurrent(owner)) return@collect
 
-                val history = synchronize(walletId, owner)
-                if (auth.getWalletAddress() != owner) return@collect
+                val balances = runPhase("Балансы") {
+                    val probe = BalanceRefresh(owner, owner, if (owner == reserve) "USDT" else "TRX")
+                    refreshBalances(probe) { store.sync.pendingWalletBalances(owner, reserve) }
+                }
+                if (!isCurrent(owner)) return@collect
+                store.recordBalances(owner, queued == SyncResult.Complete && balances == SyncResult.Complete)
 
-                // Даже при недоступности API завершаем задания, оставшиеся после перезапуска.
-                val balancesAvailable = refreshBalances(owner)
-                if (auth.getWalletAddress() == owner) {
-                    balanceFailureWallet.value = walletId.takeUnless { balancesAvailable }
-                    reserveConflictWallet.value = walletId.takeIf { history == HistoryResult.ReserveConflict }
-                    store.finish(owner, history == HistoryResult.Complete || history == HistoryResult.ReserveConflict)
-
-                    if (history == HistoryResult.Complete) activation.resume()
-
-                    // При отказе API сверяем через TRON в том же цикле, не сдвигая серверный курсор.
-                    if (history == HistoryResult.ServerUnavailable) {
-                        if (!fallbackUsed || manual) {
-                            fallbackUsed = true
-                            rpcHistory.startSync(walletId)
+                if (reserve != null) {
+                    val reserveBalance = runPhase("Баланс Системного TRX") {
+                        refreshBalances(BalanceRefresh(owner, reserve, "TRX")) {
+                            store.sync.pendingReserveBalance(owner, reserve)
                         }
-                    } else {
-                        fallbackUsed = false
                     }
+                    if (!isCurrent(owner)) return@collect
+
+                    store.recordReserve(
+                        owner, reserve, reserveHistory == SyncResult.Complete && reserveBalance == SyncResult.Complete,
+                    )
                 }
+
+                val historySettled = history == SyncResult.Complete &&
+                    (reserveHistory == null || reserveHistory == SyncResult.Complete)
+                if (reconciled == SyncResult.Complete && historySettled && store.sync.central() == reserve) {
+                    activation.resume()
+                }
+
+                // Резервный источник восстанавливает видимость операций без сдвига курсора Wallet API.
+                val apiUnavailable = history == SyncResult.ServerUnavailable || reserveHistory == SyncResult.ServerUnavailable
+                if (apiUnavailable && (!fallbackUsed || manual)) {
+                    fallbackUsed = true
+                    rpcHistory.startSync(walletId)
+                }
+                if (!apiUnavailable) fallbackUsed = false
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.w("HistorySync", "Синхронизация отложена (" + e.javaClass.simpleName + ")")
-                if (owner != null && auth.getWalletAddress() == owner) store.finish(owner, false)
             } finally {
                 if (manual) refreshWallet.compareAndSet(walletId, null)
             }
         }
     }
 
-    private enum class HistoryResult { Complete, ReserveConflict, ServerUnavailable, Failed }
+    private enum class SyncResult { Complete, ServerUnavailable, Failed }
 
-    private suspend fun synchronize(walletId: Long, address: String): HistoryResult {
+    private suspend fun runPhase(name: String, action: suspend () -> Unit): SyncResult {
         return try {
-            val statusesAvailable = recovery.reconcile(address)
-            var after = store.position(address)
-            do {
-                val page = fetchPage(HistoryRequest(after))
-                check(auth.getWalletAddress() == address)
-                check(page.address == address)
+            action()
+            SyncResult.Complete
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            currentCoroutineContext().ensureActive()
+            Log.w("HistorySync", "$name: обновление отложено (${error.javaClass.simpleName})")
+            if (error is HistoryApiUnavailable) SyncResult.ServerUnavailable else SyncResult.Failed
+        }
+    }
 
-                // Добавляем адрес до сохранения курсора, даже если на странице пока нет переводов.
-                page.derivedIndices?.let { indices ->
-                    wallets.synchronizeCells(walletId, address, indices)
-                }
+    private suspend fun isCurrent(owner: String): Boolean {
+        currentCoroutineContext().ensureActive()
+        return auth.getWalletAddress() == owner
+    }
 
-                store.save(address, after, page)
-                after = page.transfers.lastOrNull()?.id ?: after
-            } while (page.hasMore)
+    private suspend fun synchronizeHistory(walletId: Long, address: String) {
+        var after = store.position(address)
+        do {
+            val page = fetchPage(HistoryRequest(after))
+            check(isCurrent(address) && page.address == address)
 
-            val reserve = store.sync.central()
-            if (reserve != null) {
-                try {
-                    synchronizeReserve(address, reserve)
-                } catch (error: HttpException) {
-                    if (error.code() != 409 || !statusesAvailable) throw error
-
-                    // Отказ в истории резерва не отменяет уже загруженную историю кошелька.
-                    // До успешной сверки резерва не возобновляем платные активации.
-                    return HistoryResult.ReserveConflict
-                }
+            // Добавляем адрес до сохранения курсора, даже если на странице пока нет переводов.
+            page.derivedIndices?.let { indices ->
+                wallets.synchronizeCells(walletId, address, indices)
             }
 
-            if (statusesAvailable) HistoryResult.Complete else HistoryResult.Failed
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            currentCoroutineContext().ensureActive()
-            Log.w("HistorySync", "История недоступна (" + e.javaClass.simpleName + ")")
-            if (e is HistoryApiUnavailable) HistoryResult.ServerUnavailable else HistoryResult.Failed
-        }
+            store.save(address, after, page)
+            after = page.transfers.lastOrNull()?.id ?: after
+        } while (page.hasMore)
     }
 
     private class HistoryApiUnavailable(cause: Exception) : IOException(cause)
@@ -225,7 +246,7 @@ class HistorySync @Inject internal constructor(
 
         do {
             val page = fetchPage(HistoryRequest(after, reserve = reserve))
-            check(auth.getWalletAddress() == owner && store.sync.central() == address)
+            check(isCurrent(owner) && store.sync.central() == address)
             check(page.address == address)
 
             store.save(address, after, page, balanceOwner = owner)
@@ -233,34 +254,42 @@ class HistorySync @Inject internal constructor(
         } while (page.hasMore)
     }
 
-    private suspend fun refreshBalances(owner: String): Boolean {
-        // Без новых переводов достаточно проверить доступность ноды на основном адресе.
-        if (store.sync.pending(owner).isEmpty()) {
-            store.sync.enqueue(listOf(BalanceRefresh(owner, owner, "TRX")))
+    private suspend fun refreshBalances(
+        probe: BalanceRefresh,
+        pending: suspend () -> List<BalanceRefresh>,
+    ) {
+        val owner = probe.owner
+        var targets = pending()
+        if (targets.isEmpty()) {
+            store.sync.enqueue(listOf(probe))
+            targets = pending()
         }
+        check(targets.isNotEmpty())
+
         var complete = true
-        for (target in store.sync.pending(owner)) {
-            if (auth.getWalletAddress() != owner) return false
+        for (target in targets) {
+            if (!isCurrent(owner)) return
             val balance = try {
                 if (target.token == "USDT") {
                     tron.addressUtilities.getUsdtBalance(target.address)
                 } else {
                     tron.addressUtilities.getTrxBalance(target.address)
                 }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.w("HistorySync", "Баланс не обновлён (" + e.javaClass.simpleName + ")")
-                if (e is TronUnavailableException) return false
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (error is TronUnavailableException) throw error
 
+                Log.w("HistorySync", "Баланс адреса не обновлён (${error.javaClass.simpleName})")
                 complete = false
                 continue
             }
-            if (auth.getWalletAddress() != owner) return false
-            currentCoroutineContext().ensureActive()
-            store.sync.complete(target, balance)
+            if (!isCurrent(owner)) return
+
+            complete = store.sync.complete(target, balance) && complete
         }
-        return complete
+
+        check(complete)
     }
 
     private fun updates(): Flow<Unit> = callbackFlow {

@@ -3,8 +3,8 @@ package com.profpay.wallet.presentation.ui.screens.settings
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
+import com.profpay.wallet.presentation.ui.shared.rememberDocumentLauncher
 import android.provider.Settings
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -149,34 +149,28 @@ internal fun SettingsDevicesScreen(
     val context = LocalContext.current
     val session = state.session
     var securityEnabled by remember { mutableStateOf(true) }
-    var pendingDocument by remember { mutableStateOf<Document?>(null) }
     var pickedFile by remember { mutableStateOf<Pair<Document, Uri>?>(null) }
     var passwordSession by remember { mutableStateOf<Session?>(null) }
     var fileError by remember { mutableStateOf<String?>(null) }
 
-    val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
-        viewModel.documentReturned()
-        passwordSession = null
-        pickedFile = pendingDocument?.let { document -> uri?.let { document to it } }
-        pendingDocument = null
-    }
+    val save = rememberDocumentLauncher(ActivityResultContracts.CreateDocument("application/octet-stream"))
 
     LaunchedEffect(pickedFile) {
         passwordSession = pickedFile?.first?.let { viewModel.awaitDocumentSession(it) }
     }
 
     fun createFile() {
-        if (pendingDocument != null) return
-        pendingDocument = viewModel.documentLaunched(session) ?: return
+        val document = viewModel.documentLaunched(session) ?: return
         try {
-            save.launch("ProfPay-profile.ppprofile")
+            save.launch("ProfPay-profile.ppprofile", onAbandoned = { viewModel.documentCancelled(document) }) { uri ->
+                if (viewModel.documentReturned(document)) {
+                    passwordSession = null
+                    pickedFile = uri?.let { document to it }
+                }
+            }
         } catch (_: ActivityNotFoundException) {
-            pendingDocument = null
-            viewModel.documentCancelled()
             fileError = "Не удалось открыть приложение для выбора файла."
         } catch (_: SecurityException) {
-            pendingDocument = null
-            viewModel.documentCancelled()
             fileError = "Android не разрешил открыть выбор файла."
         }
     }

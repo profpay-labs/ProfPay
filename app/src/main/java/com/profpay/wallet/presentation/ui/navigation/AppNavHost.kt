@@ -2,11 +2,11 @@ package com.profpay.wallet.presentation.ui.navigation
 
 import android.content.ActivityNotFoundException
 import android.net.Uri
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -37,11 +37,14 @@ import com.profpay.wallet.presentation.ui.navigation.graphs.mainNavGraph
 import com.profpay.wallet.presentation.ui.navigation.graphs.onboardingNavGraph
 import com.profpay.wallet.presentation.ui.screens.lockScreen.CreateLockScreen
 import com.profpay.wallet.presentation.ui.screens.lockScreen.LockScreen
+import com.profpay.wallet.presentation.ui.shared.rememberDocumentLauncher
 import com.profpay.wallet.presentation.ui.shared.sharedPref
 import com.profpay.wallet.presentation.viewmodel.AppStateUiState
 import com.profpay.wallet.presentation.viewmodel.AppStateViewModel
 import com.profpay.wallet.presentation.viewmodel.pinlock.LockState
 import com.profpay.wallet.presentation.viewmodel.pinlock.PinLockViewModel
+import com.profpay.wallet.security.WalletDocumentAccess.Request
+import com.profpay.wallet.security.WalletDocumentAccess.Session
 
 @Composable
 fun AppNavHost(
@@ -58,10 +61,18 @@ fun AppNavHost(
     val connection by networkMonitor.state.collectAsStateWithLifecycle()
     val profileRestore by appStateViewModel.profileRestore.collectAsStateWithLifecycle()
     val resolver = LocalContext.current.contentResolver
-    var profileFile by remember { mutableStateOf<Uri?>(null) }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        appStateViewModel.recoveryDocumentReturned()
-        profileFile = uri
+    var profileFile by remember { mutableStateOf<Pair<Request, Uri>?>(null) }
+    var fileSession by remember { mutableStateOf<Session?>(null) }
+    val picker = rememberDocumentLauncher(ActivityResultContracts.OpenDocument())
+
+    LaunchedEffect(profileFile) {
+        val file = profileFile ?: return@LaunchedEffect
+        val access = appStateViewModel.awaitDocumentSession(file.first)
+        fileSession = access
+
+        if (access != null) appStateViewModel.awaitDocumentInvalidation(access)
+        profileFile = null
+        fileSession = null
     }
 
     val loaded = appState as? AppStateUiState.Loaded
@@ -93,17 +104,28 @@ fun AppNavHost(
     ) {
         val file = profileFile
         val canRecover = profileRestore == ProfileRestoreState.DeviceApproval || profileRestore == ProfileRestoreState.InvalidFile
-        if (file != null && lock == LockState.None && canRecover) {
-            ProfileRecoveryFileDialog(fileToOpen = file, dismiss = { profileFile = null }) { password ->
+        val access = fileSession
+        if (file != null && access != null && lock == LockState.None && canRecover &&
+            appStateViewModel.canUseRecoveryDocument(access)
+        ) {
+            ProfileRecoveryFileDialog(fileToOpen = file.second, dismiss = { profileFile = null }) { password ->
                 profileFile = null
-                appStateViewModel.recoverKnownProfile(resolver, file, password)
+                appStateViewModel.recoverKnownProfile(access, resolver, file.second, password)
             }
         }
 
-        ConnectionHost(connection, appStateViewModel::retryConnection, profileRestore, openProfileFile = {
-            appStateViewModel.recoveryDocumentLaunched()
+        ConnectionHost(connection, appStateViewModel::retryConnection, profileRestore, openProfileFile = open@{
+            val request = appStateViewModel.recoveryDocumentLaunched() ?: return@open
             try {
-                picker.launch(arrayOf("application/octet-stream", "*/*"))
+                picker.launch(
+                    arrayOf("application/octet-stream", "*/*"),
+                    onAbandoned = { appStateViewModel.recoveryDocumentCancelled(request) },
+                ) { uri ->
+                    if (appStateViewModel.recoveryDocumentReturned(request)) {
+                        fileSession = null
+                        profileFile = uri?.let { request to it }
+                    }
+                }
             } catch (_: ActivityNotFoundException) {
                 appStateViewModel.recoveryDocumentUnavailable()
             } catch (_: SecurityException) {

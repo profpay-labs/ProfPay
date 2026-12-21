@@ -4,14 +4,9 @@ import androidx.room.withTransaction
 import com.profpay.core.database.AppDatabase
 import com.profpay.core.database.entities.wallet.BalanceRefresh
 import com.profpay.core.database.entities.wallet.HistoryCursor
-import com.profpay.core.database.entities.wallet.TransactionEntity
 import com.profpay.core.database.entities.wallet.WalletSync
 import com.profpay.core.tron.model.InternalTransferKey
-import com.profpay.data.transfer.api.ConfirmedTransfer
 import com.profpay.data.transfer.api.HistoryPage
-import com.profpay.domain.wallet.model.TransactionStatusCode
-import com.profpay.domain.wallet.model.TransactionType
-import java.math.BigInteger
 import javax.inject.Inject
 
 internal fun HistoryPage.validate(address: String, after: Long) {
@@ -31,7 +26,8 @@ internal fun HistoryPage.validate(address: String, after: Long) {
 private val TX_ID = Regex("[0-9a-f]{64}")
 
 internal class HistoryStore @Inject constructor(
-    private val db: AppDatabase
+    private val db: AppDatabase,
+    private val transfers: ConfirmedTransferStore,
 ) {
     private val dao get() = db.getTransactionsDao()
 
@@ -49,11 +45,43 @@ internal class HistoryStore @Inject constructor(
         sync.enqueue(targets)
     }
 
-    suspend fun finish(owner: String, successful: Boolean) = db.withTransaction {
-        val complete = successful && sync.pending(owner).isEmpty()
-        val timestamp = if (complete) System.currentTimeMillis() else sync.lastSuccess(owner)
-        sync.save(WalletSync(owner, timestamp, unavailable = !complete))
+    suspend fun recordHistory(owner: String, successful: Boolean) = db.withTransaction {
+        val previous = state(owner)
+        sync.save(
+            previous.copy(
+                lastSuccessAt = if (successful) System.currentTimeMillis() else previous.lastSuccessAt,
+                unavailable = !successful,
+            ),
+        )
     }
+
+    suspend fun recordBalances(owner: String, successful: Boolean) = db.withTransaction {
+        val previous = state(owner)
+        val complete = successful && sync.pendingWalletBalances(owner, sync.central()).isEmpty()
+        sync.save(
+            previous.copy(
+                balanceLastSuccessAt = if (complete) System.currentTimeMillis() else previous.balanceLastSuccessAt,
+                balanceUnavailable = !complete,
+            ),
+        )
+    }
+
+    suspend fun recordReserve(owner: String, address: String, successful: Boolean) = db.withTransaction {
+        if (sync.central() != address) return@withTransaction
+
+        val previous = state(owner)
+        val complete = successful && sync.pendingReserveBalance(owner, address).isEmpty()
+        val lastSuccess = previous.reserveLastSuccessAt.takeIf { previous.reserveAddress == address }
+        sync.save(
+            previous.copy(
+                reserveAddress = address,
+                reserveLastSuccessAt = if (complete) System.currentTimeMillis() else lastSuccess,
+                reserveUnavailable = !complete,
+            ),
+        )
+    }
+
+    private suspend fun state(owner: String) = sync.load(owner) ?: WalletSync(owner, null, false)
 
     suspend fun position(address: String): Long = dao.historyPosition(address) ?: 0L
 
@@ -66,38 +94,24 @@ internal class HistoryStore @Inject constructor(
         db.withTransaction {
             check(position(address) == after)
 
-            val central = db.getCentralAddressDao().getCentralAddress()?.address
-            val addresses = db.getAddressDao()
-
             for (event in page.transfers) {
-                val sender = addresses.getAddressEntityByAddress(event.sender)
-                val receiver = addresses.getAddressEntityByAddress(event.recipient)
+                val operation = ConfirmedOperation(
+                    txId = event.txId,
+                    eventKey = event.eventKey,
+                    sender = event.sender,
+                    recipient = event.recipient,
+                    token = event.token,
+                    amount = event.amount.toBigInteger(),
+                    timestamp = event.timestamp,
+                )
+                val saved = checkNotNull(transfers.save(operation))
 
-                if (sender != null || central == event.sender) {
+                if (saved.sender != null || saved.reserveAddress == event.sender) {
                     changed.add(BalanceRefresh(balanceOwner, event.sender, event.token))
                 }
 
-                if (receiver != null || central == event.recipient) {
+                if (saved.recipient != null || saved.reserveAddress == event.recipient) {
                     changed.add(BalanceRefresh(balanceOwner, event.recipient, event.token))
-                }
-
-                val wallets = setOfNotNull(sender?.walletId, receiver?.walletId)
-                for (walletId in wallets) {
-                    val type = when {
-                        sender != null && receiver != null -> TransactionType.BETWEEN_YOURSELF
-                        sender != null -> TransactionType.SEND
-                        else -> TransactionType.RECEIVE
-                    }
-
-                    dao.mergeConfirmed(event.row(walletId, sender?.addressId, receiver?.addressId, type))
-                }
-
-                if (central == event.sender || central == event.recipient) {
-                    dao.mergeConfirmed(event.row(0, sender?.addressId, receiver?.addressId, TransactionType.CENTRAL_ADDRESS))
-                }
-
-                if (sender != null || central == event.sender) {
-                    db.getPendingTransactionDao().deleteUntracked(event.txId)
                 }
             }
 
@@ -105,13 +119,4 @@ internal class HistoryStore @Inject constructor(
             dao.saveHistoryPosition(HistoryCursor(address, page.transfers.last().id))
         }
     }
-
-    private fun ConfirmedTransfer.row(wallet: Long, from: Long?, to: Long?, type: TransactionType) = TransactionEntity(
-        txId = txId, eventKey = eventKey, walletId = wallet,
-        senderAddressId = from, receiverAddressId = to,
-        senderAddress = sender, receiverAddress = recipient,
-        tokenName = token, amount = amount.toBigInteger(), timestamp = timestamp,
-        status = "Success", statusCode = TransactionStatusCode.SUCCESS.code,
-        type = type.code, commission = BigInteger.ZERO,
-    )
 }

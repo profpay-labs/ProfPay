@@ -16,23 +16,28 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
-class WalletDeviceAccess @Inject constructor(
+class WalletDeviceAccess @Inject internal constructor(
     private val devices: ProfileProtectionRepository,
     private val wallets: ActiveWalletManager,
     private val auth: WalletAuthProvider,
     private val lock: AppLockManager,
     private val recoveryFile: ProfileRecoveryFile,
+    private val documentAccess: WalletDocumentAccess,
 ) {
     internal data class Session(
         val selection: ActiveWalletManager.Selection,
         val unlock: AppLockManager.UnlockedSession,
     )
 
-    internal class Document(val selection: ActiveWalletManager.Selection, val wallet: String) {
+    internal class Document(val request: WalletDocumentAccess.Request, val wallet: String) {
+        var granted: Session? = null
+            private set
+
+        fun authorize(session: Session): Session = session.also { granted = it }
+
         private val submitted = AtomicBoolean()
 
         fun takeForRegistration(): Boolean = submitted.compareAndSet(false, true)
@@ -48,14 +53,21 @@ class WalletDeviceAccess @Inject constructor(
 
     internal fun isCurrent(session: Session): Boolean = currentSession() == session
 
-    internal fun prepareDocument(session: Session, wallet: String): Document? =
-        if (isCurrent(session) && auth.getWalletAddress() == wallet) Document(session.selection, wallet) else null
+    internal fun prepareDocument(session: Session, wallet: String, elapsedMillis: Long): Document? {
+        if (!isCurrent(session) || auth.getWalletAddress() != wallet) return null
 
-    internal suspend fun awaitDocumentSession(document: Document): Session =
-        combine(wallets.activeWalletSelection, lock.unlockedSession) { selection, unlock ->
-            if (selection !== document.selection) throw SessionEnded()
-            session(selection, unlock)
-        }.filterNotNull().first()
+        val origin = WalletDocumentAccess.Session(session.selection, session.unlock)
+        return documentAccess.begin(origin, elapsedMillis)?.let { Document(it, wallet) }
+    }
+
+    internal fun documentReturned(document: Document) = documentAccess.returned(document.request)
+
+    internal fun cancelDocument(document: Document) = documentAccess.cancel(document.request)
+
+    internal suspend fun awaitDocumentSession(document: Document): Session {
+        val access = documentAccess.awaitSession(document.request)
+        return document.authorize(Session(access.selection, access.unlock))
+    }
 
     internal suspend fun load(
         session: Session,
@@ -99,7 +111,7 @@ class WalletDeviceAccess @Inject constructor(
         password: CharArray,
     ): Update {
         try {
-            if (session.selection !== document.selection || shown.wallet != document.wallet) throw SessionEnded()
+            if (session != document.granted || shown.wallet != document.wallet) throw SessionEnded()
 
             return authorized(session, expectedWallet = document.wallet) { access ->
                 if (!document.takeForRegistration()) throw SessionEnded()

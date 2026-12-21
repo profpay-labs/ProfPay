@@ -1,5 +1,6 @@
 package com.profpay.core.database.entities.wallet
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -17,6 +18,11 @@ data class WalletSync(
     @PrimaryKey val owner: String,
     val lastSuccessAt: Long?,
     val unavailable: Boolean,
+    val balanceLastSuccessAt: Long? = null,
+    @ColumnInfo(defaultValue = "0") val balanceUnavailable: Boolean = false,
+    val reserveAddress: String? = null,
+    val reserveLastSuccessAt: Long? = null,
+    @ColumnInfo(defaultValue = "0") val reserveUnavailable: Boolean = false,
 )
 
 @Entity(tableName = "shown_notifications")

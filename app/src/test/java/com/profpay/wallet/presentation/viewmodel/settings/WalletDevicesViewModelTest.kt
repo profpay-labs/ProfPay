@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.profpay.core.network.auth.WalletAuthProvider
 import com.profpay.core.network.monitor.NetworkMonitor
 import com.profpay.core.security.lock.AppLockManager
+import com.profpay.wallet.security.WalletDocumentAccess
 import com.profpay.domain.user.model.DeviceStatus
 import com.profpay.domain.user.model.LinkedDevice
 import com.profpay.domain.user.model.LoginAlert
@@ -70,7 +71,7 @@ class WalletDevicesViewModelTest {
         every { auth.getWalletAddress() } returns "wallet"
         coEvery { repository.load(any(), null) } returns status
 
-        access = WalletDeviceAccess(repository, wallets, auth, lock, file)
+        access = WalletDeviceAccess(repository, wallets, auth, lock, file, WalletDocumentAccess(wallets, lock))
         model = WalletDevicesViewModel(access, lock, network)
     }
 
@@ -298,13 +299,16 @@ class WalletDevicesViewModelTest {
     fun pickerCanResumeAfterUnlockOnlyForTheOriginalSelection() = runTest(dispatcher) {
         lock.unlock()
         val original = checkNotNull(access.currentSession())
-        val document = checkNotNull(access.prepareDocument(original, status.wallet))
+        val document = checkNotNull(access.prepareDocument(original, status.wallet, elapsedMillis = 100L))
 
         lock.onBackground()
+        assertTrue(model.documentReturned(document))
         val waiting = async { model.awaitDocumentSession(document) }
         runCurrent()
-        lock.unlock()
-        assertNotEquals(original, waiting.await())
+
+        lock.onForeground(elapsedMillis = 101L, deviceUnlocked = true)
+        val returned = checkNotNull(waiting.await())
+        assertNotEquals(original, returned)
 
         selection.value = ActiveWalletManager.Selection(2L)
         selection.value = ActiveWalletManager.Selection(1L)
@@ -326,8 +330,10 @@ class WalletDevicesViewModelTest {
         model.refresh()
         runCurrent()
         val session = checkNotNull(model.state.value.session)
-        val document = checkNotNull(access.prepareDocument(session, status.wallet))
-        model.saveRecoveryFile(session, document, resolver, uri, password)
+        val document = checkNotNull(access.prepareDocument(session, status.wallet, elapsedMillis = 100L))
+        assertTrue(model.documentReturned(document))
+        val returned = checkNotNull(model.awaitDocumentSession(document))
+        model.saveRecoveryFile(returned, document, resolver, uri, password)
         started.await()
 
         lock.lock()
@@ -354,11 +360,13 @@ class WalletDevicesViewModelTest {
         model.refresh()
         runCurrent()
         val session = checkNotNull(model.state.value.session)
-        val document = checkNotNull(access.prepareDocument(session, status.wallet))
-        model.saveRecoveryFile(session, document, resolver, uri, password)
+        val document = checkNotNull(access.prepareDocument(session, status.wallet, elapsedMillis = 100L))
+        assertTrue(model.documentReturned(document))
+        val returned = checkNotNull(model.awaitDocumentSession(document))
+        model.saveRecoveryFile(returned, document, resolver, uri, password)
         runCurrent()
         val repeatedPassword = "another test password".toCharArray()
-        model.saveRecoveryFile(session, document, resolver, uri, repeatedPassword)
+        model.saveRecoveryFile(returned, document, resolver, uri, repeatedPassword)
         runCurrent()
 
         assertEquals(protected, model.state.value.status)

@@ -35,6 +35,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
+import com.profpay.domain.transfer.model.SyncFreshness
 import com.profpay.domain.transfer.model.WalletHistoryStatus
 import com.profpay.wallet.presentation.ui.components.custom.CustomScaffoldWallet
 import com.profpay.wallet.presentation.ui.components.custom.CustomTopAppBar
@@ -71,7 +72,7 @@ class WalletPullRefreshTest {
                             true
                         }) {
                             WalletInfoCardInfoFeature(
-                                WalletHistoryStatus(1797382800000L), BigInteger.valueOf(342_560_000), 1.25, {}, {},
+                                WalletHistoryStatus(balances = SyncFreshness(1797382800000L)), BigInteger.valueOf(342_560_000), 1.25, {}, {},
                             )
                             HorizontalPager(rememberPagerState { 2 }, Modifier.testTag("pages")) { page ->
                                 if (page == 0) {

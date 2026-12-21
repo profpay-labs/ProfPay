@@ -282,9 +282,9 @@ class PinScreenLayoutTest {
                 })
 
                 val contract = ActivityResultContracts.StartActivityForResult()
-                val launcher = host.activityResultRegistry.register("pick", contract) { lock.documentReturned() }
+                val document = checkNotNull(lock.beginDocumentReturn(SystemClock.elapsedRealtime()))
+                val launcher = host.activityResultRegistry.register("pick", contract) { lock.documentReturned(document) }
 
-                lock.documentLaunched(SystemClock.elapsedRealtime())
                 launcher.launch(Intent(host, ComponentActivity::class.java))
             }
 

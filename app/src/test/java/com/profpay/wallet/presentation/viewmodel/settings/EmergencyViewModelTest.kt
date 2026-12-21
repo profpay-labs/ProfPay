@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.profpay.core.common.WalletSpace
 import com.profpay.core.security.lock.AppLockManager
 import com.profpay.core.security.pin.PinManagerImpl
+import com.profpay.domain.wallet.ActiveWalletManager
 import com.profpay.wallet.security.BackupCheck
 import com.profpay.wallet.security.BackupRoot
 import com.profpay.wallet.security.EmergencyProtection
@@ -23,6 +24,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
@@ -43,6 +45,9 @@ class EmergencyViewModelTest {
     private val pins = mockk<PinManagerImpl>()
     private val protection = mockk<EmergencyProtection>()
     private val lock = AppLockManager(pins)
+    private val wallets = mockk<ActiveWalletManager> {
+        every { activeWalletSelection } returns MutableStateFlow(ActiveWalletManager.Selection(1L))
+    }
     private val context = mockk<Context>()
     private val root = BackupRoot(1, "wallet")
     private lateinit var model: EmergencyViewModel
@@ -60,7 +65,7 @@ class EmergencyViewModelTest {
         coEvery { protection.secondaryWalletReady() } returns true
 
         lock.unlock()
-        model = EmergencyViewModel(pins, protection, lock, context, dispatcher)
+        model = EmergencyViewModel(pins, protection, lock, wallets, context, dispatcher)
     }
 
     @AfterEach
@@ -177,12 +182,13 @@ class EmergencyViewModelTest {
         assertEquals(EmergencyStep.Reserve, model.state.value.step)
 
         model.pickFile(elapsedMillis = 100) {}
+        val document = checkNotNull(lock.pendingDocument.value)
         lock.onBackground()
         runCurrent()
-        model.fileReturned(uri)
+        model.fileReturned(document, uri)
         lock.onForeground(elapsedMillis = 200, deviceUnlocked = true)
         runCurrent()
-        model.fileReturned(uri)
+        model.fileReturned(document, uri)
 
         assertNotSame(previousSession, model.state.value.session)
         assertEquals(EmergencyStep.Confirm, model.state.value.step)
@@ -200,10 +206,11 @@ class EmergencyViewModelTest {
         model.verifyPhrase("test input")
         runCurrent()
         model.pickFile(elapsedMillis = 100) {}
+        val document = checkNotNull(lock.pendingDocument.value)
 
         lock.onBackground()
         lock.lock()
-        model.fileReturned(uri)
+        model.fileReturned(document, uri)
         lock.onForeground(elapsedMillis = 200, deviceUnlocked = true)
         runCurrent()
         assertNull(model.state.value.session)
@@ -226,9 +233,10 @@ class EmergencyViewModelTest {
         model.verifyPhrase("test input")
         runCurrent()
         model.pickFile(elapsedMillis = 100) {}
+        val document = checkNotNull(lock.pendingDocument.value)
 
         lock.onBackground()
-        model.fileReturned(uri)
+        model.fileReturned(document, uri)
         lock.onForeground(elapsedMillis = 60_100, deviceUnlocked = true)
         lock.unlock()
         runCurrent()

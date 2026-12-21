@@ -119,34 +119,19 @@ fun WalletInfoCardInfoFeature(
             }
         }
 
-        AnimatedContent(
-            targetState = issue,
+        Column(
             modifier = Modifier.padding(top = if (compact) 4.dp else 8.dp, bottom = if (compact) 12.dp else 18.dp),
-            transitionSpec = { fadeIn() togetherWith fadeOut() },
-            label = "Состояние баланса",
-        ) { problem ->
-            if (problem != null) {
-                FlowRow(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            AnimatedContent(
+                targetState = issue,
+                transitionSpec = { fadeIn() togetherWith fadeOut() },
+                label = "Состояние баланса",
+            ) { problem ->
+                if (problem != null) {
                     StatusChip(problem, prism = true, onClick = connection.details)
-                    Text(
-                        syncStatus.lastSyncLabel()?.let { "Данные на $it" } ?: "Нет данных об обновлении",
-                        Modifier.align(Alignment.CenterVertically),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = muted,
-                    )
-                }
-            } else {
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
+                } else {
                     Row(
-                        modifier = Modifier.align(Alignment.CenterVertically).padding(end = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
@@ -167,19 +152,19 @@ fun WalletInfoCardInfoFeature(
                                 Modifier.size(15.dp).scale(1f, if (positive) 1f else -1f),
                                 tint = changeColor,
                             )
-                            Text(pricePercentage24h?.percentChange() ?: "—", style = MaterialTheme.typography.labelMedium, color = changeColor)
+                            Text(
+                                pricePercentage24h?.percentChange() ?: "—",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = changeColor,
+                            )
                         }
 
                         Text("за 24 ч", style = MaterialTheme.typography.labelSmall, color = muted)
                     }
-
-                    WalletSyncStatus(
-                        status = syncStatus,
-                        textColor = if (dark) muted else Color.White.copy(alpha = 0.94f),
-                        modifier = Modifier.align(Alignment.CenterVertically),
-                    )
                 }
             }
+
+            WalletSyncStatus(status = syncStatus, textColor = muted)
         }
 
         BoxWithConstraints(Modifier.fillMaxWidth()) {

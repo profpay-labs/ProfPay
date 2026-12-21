@@ -10,6 +10,7 @@ import com.profpay.core.network.monitor.NetworkMonitor
 import com.profpay.core.security.lock.AppLockManager
 import com.profpay.domain.user.model.DeviceStatus
 import com.profpay.domain.user.model.PendingProfileDevice
+import com.profpay.wallet.security.DocumentAccessExpired
 import com.profpay.wallet.security.WalletDeviceAccess
 import com.profpay.wallet.security.WalletDeviceAccess.Document
 import com.profpay.wallet.security.WalletDeviceAccess.Session
@@ -98,19 +99,16 @@ class WalletDevicesViewModel @Inject constructor(
         val wallet = state.value.status?.wallet ?: return null
         if (session == null || state.value.session != session || state.value.busy) return null
 
-        val document = access.prepareDocument(session, wallet) ?: return null
-        lock.documentLaunched(SystemClock.elapsedRealtime())
-
-        return document
+        return access.prepareDocument(session, wallet, SystemClock.elapsedRealtime())
     }
 
-    internal fun documentReturned() = lock.documentReturned()
+    internal fun documentReturned(document: Document) = access.documentReturned(document)
 
-    internal fun documentCancelled() = lock.cancelDocumentReturn()
+    internal fun documentCancelled(document: Document) = access.cancelDocument(document)
 
     internal suspend fun awaitDocumentSession(document: Document): Session? = try {
         access.awaitDocumentSession(document)
-    } catch (_: WalletDeviceAccess.SessionEnded) {
+    } catch (_: DocumentAccessExpired) {
         null
     }
 

@@ -4,6 +4,7 @@ import android.util.Log
 import com.profpay.core.database.dao.wallet.TransferAttemptDao
 import com.profpay.core.database.dao.wallet.WalletSyncDao
 import com.profpay.core.database.entities.wallet.BalanceRefresh
+import com.profpay.core.database.entities.wallet.WalletSync
 import com.profpay.core.network.auth.WalletAuthProvider
 import com.profpay.core.network.client.RetrofitFactory
 import com.profpay.core.network.auth.WalletRequestAuthorizationRejected
@@ -34,7 +35,9 @@ import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -51,6 +54,7 @@ class HistorySyncTest {
     private val store = mockk<HistoryStore>(relaxUnitFun = true)
     private val activation = mockk<SotActivation>(relaxUnitFun = true)
     private val wallets = mockk<WalletCreationRepository>(relaxUnitFun = true)
+    private val recovery = mockk<TransferRecovery>()
     private val queue = mockk<WalletSyncDao>()
     private val profiles = mockk<ProfileLocalRepository>()
     private val balances = mockk<TronAddressApi>()
@@ -58,6 +62,7 @@ class HistorySyncTest {
     private val trx = BalanceRefresh("owner", "first", "TRX", 1)
     private val usdt = BalanceRefresh("owner", "second", "USDT", 2)
     private val page = HistoryPage("owner", emptyList(), false)
+    private val reserveTrx = BalanceRefresh("owner", "reserve", "TRX", 3)
     private lateinit var sync: HistorySync
 
     @Before
@@ -68,7 +73,6 @@ class HistorySyncTest {
         val factory = mockk<RetrofitFactory>()
         val client = mockk<OkHttpClient>()
         val addresses = mockk<AddressLocalRepository>()
-        val recovery = mockk<TransferRecovery>()
         val attempts = mockk<TransferAttemptDao>()
         val tron = mockk<Tron>()
 
@@ -85,10 +89,11 @@ class HistorySyncTest {
         every { store.attempts } returns attempts
         every { attempts.partial(any()) } returns flowOf(null)
         every { queue.observe(any()) } returns flowOf(null)
+        every { queue.observeCentral() } returns flowOf(null)
 
         coEvery { store.position("owner") } returns 0L
         coEvery { queue.central() } returns null
-        coEvery { queue.pending("owner") } returns listOf(trx, usdt)
+        coEvery { queue.pendingWalletBalances("owner", any()) } returns listOf(trx, usdt)
         coEvery { queue.complete(any(), any()) } returns true
 
         every { tron.addressUtilities } returns balances
@@ -109,37 +114,33 @@ class HistorySyncTest {
     @Test
     fun importedReserveUsesItsOwnCursorAndRefreshesTheActiveWallet() = runTest {
         val reserve = HistoryPage("reserve", emptyList(), false)
-        coEvery { queue.central() } returns "reserve"
-        coEvery { profiles.getAppId() } returns "installation"
-        coEvery { profiles.getDeviceToken() } returns "test"
-        coEvery { store.position("reserve") } returns 17L
+        configureReserve()
         coEvery { api.page(match { it.after == 17L && it.reserve?.address == "reserve" }) } returns reserve
 
         val observer = backgroundScope.launch { sync.observe(1) }
         runCurrent()
 
         coVerify { store.save("reserve", 17L, reserve, balanceOwner = "owner") }
-        coVerify { store.finish("owner", true) }
+        coVerify { store.recordHistory("owner", true) }
+        coVerify { store.recordBalances("owner", true) }
+        coVerify { store.recordReserve("owner", "reserve", true) }
         observer.cancelAndJoin()
     }
 
     @Test
     fun rejectedReserveDoesNotBlockTheWalletOrAdvanceTheReserveCursor() = runTest {
         val conflict = HttpException(Response.error<HistoryPage>(409, "{}".toResponseBody()))
-        coEvery { queue.central() } returns "reserve"
-        coEvery { profiles.getAppId() } returns "installation"
-        coEvery { profiles.getDeviceToken() } returns "test"
-        coEvery { store.position("reserve") } returns 17L
+        configureReserve()
         coEvery { api.page(match { it.reserve != null }) } throws conflict
 
         val observer = backgroundScope.launch { sync.observe(1) }
         runCurrent()
 
-        assertTrue(sync.status(1).first().reserveHistoryUnavailable)
-        assertFalse(sync.status(2).first().reserveHistoryUnavailable)
+        coVerify { store.recordReserve("owner", "reserve", false) }
+        coVerify { queue.complete(reserveTrx, BigInteger.TEN) }
         coVerify { store.save("owner", 0L, page) }
         coVerify { queue.complete(usdt, BigInteger.ONE) }
-        coVerify { store.finish("owner", true) }
+        coVerify { store.recordHistory("owner", true) }
         coVerify(exactly = 0) { store.save("reserve", any(), any(), any()) }
         coVerify(exactly = 0) { activation.resume() }
         coVerify(exactly = 0) { rpcHistory.startSync(any()) }
@@ -150,7 +151,7 @@ class HistorySyncTest {
         assertTrue(sync.requestBalanceRefresh(1))
         runCurrent()
 
-        assertFalse(sync.status(1).first().reserveHistoryUnavailable)
+        coVerify { store.recordReserve("owner", "reserve", true) }
         coVerify { store.save("reserve", 17L, reserve, balanceOwner = "owner") }
         coVerify(exactly = 1) { activation.resume() }
         observer.cancelAndJoin()
@@ -179,8 +180,8 @@ class HistorySyncTest {
         backgroundScope.launch { sync.observe(1) }
         runCurrent()
 
-        coVerify { store.finish("owner", false) }
-        assertFalse(sync.status(1).first().balanceUnavailable)
+        coVerify { store.recordHistory("owner", false) }
+        coVerify { store.recordBalances("owner", true) }
 
         coEvery { api.page(any()) } returns page
         every { balances.getTrxBalance("first") } throws TronUnavailableException(IOException())
@@ -188,16 +189,86 @@ class HistorySyncTest {
         sync.requestBalanceRefresh(1)
         runCurrent()
 
-        coVerify { store.finish("owner", true) }
-        assertTrue(sync.status(1).first().balanceUnavailable)
-        assertFalse(sync.status(2).first().balanceUnavailable)
+        coVerify { store.recordHistory("owner", true) }
+        coVerify { store.recordBalances("owner", false) }
 
         every { balances.getTrxBalance("first") } returns BigInteger.ONE
 
         sync.requestBalanceRefresh(1)
         runCurrent()
 
-        assertFalse(sync.status(1).first().balanceUnavailable)
+        coVerify(exactly = 2) { store.recordBalances("owner", true) }
+    }
+
+    @Test
+    fun failedWalletHistoryDoesNotStopReserveOrBalances() = runTest {
+        configureReserve()
+        coEvery { api.page(match { it.reserve == null }) } throws IOException()
+        coEvery { api.page(match { it.reserve != null }) } returns HistoryPage("reserve", emptyList(), false)
+
+        backgroundScope.launch { sync.observe(1) }
+        runCurrent()
+
+        coVerify { store.recordHistory("owner", false) }
+        coVerify { store.recordBalances("owner", true) }
+        coVerify { store.recordReserve("owner", "reserve", true) }
+        coVerify(exactly = 0) { activation.resume() }
+    }
+
+    @Test
+    fun walletRpcFailureStillRefreshesReserveAndHistory() = runTest {
+        configureReserve()
+        coEvery { api.page(match { it.reserve != null }) } returns HistoryPage("reserve", emptyList(), false)
+        every { balances.getTrxBalance("first") } throws TronUnavailableException(IOException())
+
+        backgroundScope.launch { sync.observe(1) }
+        runCurrent()
+
+        coVerify { store.recordHistory("owner", true) }
+        coVerify { store.recordBalances("owner", false) }
+        coVerify { store.recordReserve("owner", "reserve", true) }
+    }
+
+    @Test
+    fun reserveRpcFailureLeavesWalletStatusesSuccessful() = runTest {
+        configureReserve()
+        coEvery { api.page(match { it.reserve != null }) } returns HistoryPage("reserve", emptyList(), false)
+        every { balances.getTrxBalance("reserve") } throws TronUnavailableException(IOException())
+
+        backgroundScope.launch { sync.observe(1) }
+        runCurrent()
+
+        coVerify { store.recordReserve("owner", "reserve", false) }
+        coVerify { store.recordHistory("owner", true) }
+        coVerify { store.recordBalances("owner", true) }
+    }
+
+    @Test
+    fun unavailableTransferStatusDoesNotChangeHistoryFreshness() = runTest {
+        coEvery { recovery.reconcile("owner") } returns false
+
+        backgroundScope.launch { sync.observe(1) }
+        runCurrent()
+
+        coVerify { store.recordHistory("owner", true) }
+        coVerify { store.recordBalances("owner", true) }
+        coVerify(exactly = 0) { activation.resume() }
+    }
+
+    @Test
+    fun replacedReserveCannotInheritThePreviousAddressStatus() = runTest {
+        every { queue.observe(1) } returns flowOf(
+            WalletSync("owner", 100, false, 200, true, "old-reserve", 300, true),
+        )
+        every { queue.observeCentral() } returns flowOf("new-reserve")
+
+        val state = sync.status(1).first()
+
+        assertEquals(100L, state.history.lastSuccessAt)
+        assertEquals(200L, state.balances.lastSuccessAt)
+        assertTrue(state.balances.unavailable)
+        assertNull(state.reserve?.lastSuccessAt)
+        assertFalse(requireNotNull(state.reserve).unavailable)
     }
 
     @Test
@@ -206,10 +277,10 @@ class HistorySyncTest {
         backgroundScope.launch { sync.observe(1) }
         runCurrent()
 
-        coVerify { store.finish("owner", false) }
+        coVerify { store.recordHistory("owner", false) }
         coVerify(exactly = 0) { store.save(any(), any(), any(), any()) }
         coVerify(exactly = 0) { rpcHistory.startSync(any()) }
-        assertFalse(sync.status(1).first().balanceUnavailable)
+        coVerify { store.recordBalances("owner", true) }
     }
 
     @Test
@@ -218,7 +289,7 @@ class HistorySyncTest {
         backgroundScope.launch { sync.observe(1) }
         runCurrent()
 
-        coVerify { store.finish("owner", false) }
+        coVerify { store.recordHistory("owner", false) }
         coVerify(exactly = 0) { rpcHistory.startSync(any()) }
     }
 
@@ -267,7 +338,7 @@ class HistorySyncTest {
         coVerify(exactly = 2) { store.requestBalances("owner", 1) }
         coVerify(exactly = 2) { queue.complete(trx, BigInteger.TEN) }
         coVerify(exactly = 2) { queue.complete(usdt, BigInteger.ONE) }
-        coVerify(exactly = 2) { store.finish("owner", true) }
+        coVerify(exactly = 2) { store.recordHistory("owner", true) }
     }
 
     @Test
@@ -284,7 +355,7 @@ class HistorySyncTest {
         assertFalse(sync.status(1).first().refreshing)
 
         coVerify(exactly = 0) { queue.complete(any(), any()) }
-        coVerify(exactly = 0) { store.finish(any(), any()) }
+        coVerify(exactly = 0) { store.recordHistory(any(), any()) }
         assertTrue(sync.requestBalanceRefresh(1))
     }
 
@@ -302,6 +373,17 @@ class HistorySyncTest {
         assertFalse(sync.status(1).first().refreshing)
         verify(exactly = 0) { balances.getUsdtBalance(any()) }
         coVerify(exactly = 0) { queue.complete(any(), any()) }
-        coVerify(exactly = 0) { store.finish(any(), any()) }
+        coVerify { store.recordHistory("owner", true) }
+        coVerify(exactly = 0) { store.recordBalances(any(), any()) }
+    }
+
+    private fun configureReserve() {
+        coEvery { queue.central() } returns "reserve"
+        every { queue.observeCentral() } returns flowOf("reserve")
+        coEvery { profiles.getAppId() } returns "installation"
+        coEvery { profiles.getDeviceToken() } returns "test"
+        coEvery { store.position("reserve") } returns 17L
+        coEvery { queue.pendingReserveBalance("owner", "reserve") } returns listOf(reserveTrx)
+        every { balances.getTrxBalance("reserve") } returns BigInteger.TEN
     }
 }

@@ -8,7 +8,6 @@ import com.profpay.core.database.dao.TransactionsDao
 import com.profpay.data.wallet.local.mapper.TransactionMapper.toDomain
 import com.profpay.data.wallet.local.mapper.TransactionMapper.toEntity
 import com.profpay.domain.wallet.model.Transaction
-import com.profpay.domain.wallet.model.TransactionStatusCode
 import com.profpay.domain.wallet.model.TransactionSummary
 import com.profpay.domain.wallet.repository.local.TransactionLocalRepository
 import kotlinx.coroutines.flow.Flow
@@ -23,9 +22,6 @@ class TransactionLocalRepositoryImpl @Inject constructor(
 
     override suspend fun insertIfMissing(transaction: Transaction): Boolean =
         transactionsDao.insertIfMissing(transaction.toEntity())
-
-    override suspend fun recordIncoming(transaction: Transaction, eventKey: String, enqueueAml: Boolean): Boolean =
-        transactionsDao.recordIncoming(transaction.toEntity().copy(eventKey = eventKey), enqueueAml)
 
     override suspend fun countByTxId(txId: String): Int {
         return transactionsDao.transactionExistsViaTxid(txId)
@@ -74,20 +70,8 @@ class TransactionLocalRepositoryImpl @Inject constructor(
         ).map { list -> list.map { it.toDomain() } }
     }
 
-    override suspend fun isPending(txId: String): Boolean {
-        return transactionsDao.isTransactionPending(txId)
-    }
-
     override suspend fun isSuccessful(txId: String): Boolean {
         return transactionsDao.isTransactionSuccessful(txId)
-    }
-
-    override suspend fun updateStatusAndTimestamp(
-        txId: String,
-        statusCode: TransactionStatusCode,
-        timestamp: Long,
-    ) {
-        transactionsDao.updateStatusAndTimestampByTxId(statusCode.code, timestamp, txId)
     }
 
     override suspend fun markAsProcessed(transactionId: Long) {

@@ -48,7 +48,6 @@ dependencies {
     implementation(project(":domain:user"))
     implementation(project(":domain:config"))
     implementation(project(":domain:security"))
-    implementation(project(":domain:aml"))
 
     // Protobuf для ByteString
     implementation(libs.protobuf.java)
@@ -64,6 +63,8 @@ dependencies {
     implementation(libs.room.ktx)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.kotlinx.coroutines.test)
+    androidTestImplementation(libs.mockito.android)
 
     testImplementation(libs.junit)
     testImplementation(libs.mockk)

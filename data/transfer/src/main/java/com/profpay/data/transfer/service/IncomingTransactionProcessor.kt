@@ -1,38 +1,23 @@
 package com.profpay.data.transfer.service
 
+import com.profpay.core.database.entities.wallet.AddressEntity
 import com.profpay.core.tron.Tron
-import com.profpay.domain.transfer.repository.PendingTransactionLocalRepository
-import com.profpay.domain.wallet.model.Transaction
-import com.profpay.domain.wallet.model.TransactionStatusCode
-import com.profpay.domain.wallet.model.TransactionType
-import com.profpay.domain.wallet.repository.local.AddressLocalRepository
+import com.profpay.data.transfer.service.ConfirmedTransferStore.PushReceipt
+import com.profpay.domain.transfer.usecase.ActivateSots
 import com.profpay.domain.wallet.repository.local.CentralAddressLocalRepository
 import com.profpay.domain.wallet.repository.local.TokenLocalRepository
-import com.profpay.domain.wallet.repository.local.TransactionLocalRepository
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import java.math.BigInteger
 import javax.inject.Inject
 import javax.inject.Singleton
 
-/**
- * Процессор входящих транзакций из push-уведомлений.
- */
 @Singleton
-class IncomingTransactionProcessor @Inject constructor(
-    private val pendingTransactionLocalRepository: PendingTransactionLocalRepository,
-    private val transactionLocalRepository: TransactionLocalRepository,
-    private val addressLocalRepository: AddressLocalRepository,
+class IncomingTransactionProcessor @Inject internal constructor(
+    private val transfers: ConfirmedTransferStore,
     private val tokenLocalRepository: TokenLocalRepository,
     private val centralAddressLocalRepository: CentralAddressLocalRepository,
-    private val activation: SotActivation,
+    private val activation: ActivateSots,
     private val tron: Tron,
 ) {
-
-    /**
-     * Результат обработки транзакции.
-     */
     sealed class ProcessResult {
         data class Sent(val amount: BigInteger, val tokenSymbol: String, val toAddress: String) : ProcessResult()
 
@@ -47,11 +32,7 @@ class IncomingTransactionProcessor @Inject constructor(
         data object Skipped : ProcessResult()
     }
 
-    /**
-     * Обрабатывает входящую транзакцию.
-     *
-     * @param autoCheckAml сохранять задание AML для подходящего подтверждённого поступления
-     */
+    /** Сохраняет проверенное поступление. Задание авто-AML создаётся в той же транзакции Room. */
     suspend fun processNewTransaction(
         txid: String,
         targetAddress: String,
@@ -64,80 +45,21 @@ class IncomingTransactionProcessor @Inject constructor(
         autoCheckAml: Boolean,
         eventKey: String,
     ): ProcessResult {
-        val senderAddressEntity = addressLocalRepository.getByAddress(from)
-        val receiverAddressEntity = addressLocalRepository.getByAddress(to)
+        val amount = amountStr.toBigInteger()
+        val operation = ConfirmedOperation(txid, eventKey, from, to, tokenSymbol, amount, blockTimestamp)
+        val saved = transfers.save(operation, PushReceipt.Wallet(targetAddress, autoCheckAml))
+        if (saved?.pushClaimed != true) return ProcessResult.Skipped
 
-        val (addressEntity, isSender) = when (targetAddress) {
-            senderAddressEntity?.address -> Pair(senderAddressEntity, true)
-            receiverAddressEntity?.address -> Pair(receiverAddressEntity, false)
-            else -> return ProcessResult.Skipped
-        }
+        saved.sender?.let { updateBalance(it, tokenType) }
+        saved.recipient?.takeIf { it.address != saved.sender?.address }?.let { updateBalance(it, tokenType) }
 
-        val amount = BigInteger(amountStr)
-        val isTransactionPending = transactionLocalRepository.isPending(txid)
-
-        if (isTransactionPending && isSender) {
-            transactionLocalRepository.updateStatusAndTimestamp(
-                statusCode = TransactionStatusCode.SUCCESS,
-                timestamp = blockTimestamp,
-                txId = txid,
-            )
-        } else {
-            val claimed = transactionLocalRepository.recordIncoming(
-                Transaction(
-                    id = 0L,
-                    txId = txid,
-                    senderAddressId = senderAddressEntity?.id,
-                    receiverAddressId = receiverAddressEntity?.id,
-                    senderAddress = from,
-                    receiverAddress = to,
-                    walletId = addressEntity.walletId,
-                    tokenName = tokenSymbol,
-                    amount = amount,
-                    timestamp = blockTimestamp,
-                    status = "Success",
-                    isProcessed = false,
-                    type = when {
-                        senderAddressEntity?.id != null && receiverAddressEntity?.id != null -> TransactionType.BETWEEN_YOURSELF
-                        senderAddressEntity?.id != null -> TransactionType.SEND
-                        else -> TransactionType.RECEIVE
-                    },
-                    statusCode = TransactionStatusCode.SUCCESS,
-                    commission = BigInteger.ZERO,
-                ),
-                eventKey,
-                enqueueAml = autoCheckAml && !isSender && senderAddressEntity == null && shouldCheckAml(tokenType, amount),
-            )
-            if (!claimed) return ProcessResult.Skipped
-        }
-
-        // Обновляем баланс отправителя
-        if (senderAddressEntity != null) {
-            updateBalance(senderAddressEntity.id, senderAddressEntity.address, tokenType)
-        }
-
-        // Обновляем баланс получателя
-        if (receiverAddressEntity != null) {
-            updateBalance(receiverAddressEntity.id, receiverAddressEntity.address, tokenType)
-        }
-
-        return if (isSender) {
-            pendingTransactionLocalRepository.deleteByTxId(txid)
+        return if (targetAddress == from) {
             ProcessResult.Sent(amount, tokenSymbol, to)
         } else {
-            ProcessResult.Received(
-                amount = amount,
-                tokenSymbol = tokenSymbol,
-                fromAddress = from,
-                toAddress = to,
-                txid = txid,
-            )
+            ProcessResult.Received(amount, tokenSymbol, from, to, txid)
         }
     }
 
-    /**
-     * Обрабатывает транзакцию на центральный адрес.
-     */
     suspend fun processCentralAddressTransaction(
         txid: String,
         from: String,
@@ -147,53 +69,21 @@ class IncomingTransactionProcessor @Inject constructor(
         blockTimestamp: Long,
         eventKey: String,
         activateAddresses: Boolean,
-    ): CentralAddressResult = coroutineScope {
-        val (senderAddressEntity, receiverAddressEntity) = listOf(
-            async { addressLocalRepository.getByAddress(from) },
-            async { addressLocalRepository.getByAddress(to) },
-        ).awaitAll()
+    ): CentralAddressResult {
+        val amount = amountStr.toBigInteger()
+        val operation = ConfirmedOperation(txid, eventKey, from, to, tokenSymbol, amount, blockTimestamp)
+        val saved = transfers.save(operation, PushReceipt.Reserve)
+        if (saved?.pushClaimed != true) return CentralAddressResult.Skipped
 
-        val amount = BigInteger(amountStr)
-
-        val claimed = transactionLocalRepository.recordIncoming(
-            Transaction(
-                id = 0L,
-                txId = txid,
-                senderAddressId = senderAddressEntity?.id,
-                receiverAddressId = receiverAddressEntity?.id,
-                senderAddress = from,
-                receiverAddress = to,
-                walletId = 0,
-                tokenName = tokenSymbol,
-                amount = amount,
-                timestamp = blockTimestamp,
-                status = "Success",
-                isProcessed = false,
-                type = TransactionType.CENTRAL_ADDRESS,
-                statusCode = TransactionStatusCode.SUCCESS,
-                commission = BigInteger.ZERO,
-            ),
-            eventKey,
-        )
-        if (!claimed) return@coroutineScope CentralAddressResult.Skipped
-
-        val centralAddress = centralAddressLocalRepository.get()
-            ?: return@coroutineScope CentralAddressResult.Skipped
-
-        val balance = tron.addressUtilities.getTrxBalance(centralAddress.address)
+        val reserve = checkNotNull(saved.reserveAddress)
+        val balance = tron.addressUtilities.getTrxBalance(reserve)
         centralAddressLocalRepository.updateTrxBalance(balance)
 
-        val isDeposit = centralAddress.address == to
-        if (isDeposit) {
-            pendingTransactionLocalRepository.deleteByTxId(txid)
-            if (activateAddresses) activation.activate()
-        }
+        if (reserve != to) return CentralAddressResult.Processed
 
-        if (isDeposit) {
-            CentralAddressResult.Deposited(amount, tokenSymbol, from)
-        } else {
-            CentralAddressResult.Processed
-        }
+        if (activateAddresses) activation.activate()
+
+        return CentralAddressResult.Deposited(amount, tokenSymbol, from)
     }
 
     sealed class CentralAddressResult {
@@ -204,32 +94,20 @@ class IncomingTransactionProcessor @Inject constructor(
         ) : CentralAddressResult()
 
         data object Processed : CentralAddressResult()
+
         data object Skipped : CentralAddressResult()
     }
 
-    private suspend fun updateBalance(addressId: Long, address: String, tokenType: TransactionToken) {
-        val balance = if (tokenType == TransactionToken.TRX) {
-            tron.addressUtilities.getTrxBalance(address)
-        } else {
-            tron.addressUtilities.getUsdtBalance(address)
+    private suspend fun updateBalance(address: AddressEntity, token: TransactionToken) {
+        val id = checkNotNull(address.addressId)
+        val balance = when (token) {
+            TransactionToken.TRX -> tron.addressUtilities.getTrxBalance(address.address)
+            TransactionToken.USDT -> tron.addressUtilities.getUsdtBalance(address.address)
         }
-        tokenLocalRepository.updateBalance(addressId, tokenType.symbol, balance)
+        tokenLocalRepository.updateBalance(id, token.symbol, balance)
     }
-
-    private fun shouldCheckAml(tokenType: TransactionToken, amount: BigInteger): Boolean {
-        val threshold = if (tokenType == TransactionToken.TRX) {
-            BigInteger.valueOf(5_000_000) // 5 TRX в sun
-        } else {
-            BigInteger.valueOf(1_000_000) // 1 USDT в минимальных единицах
-        }
-        return amount > threshold
-    }
-
 }
 
-/**
- * Тип токена транзакции.
- */
 enum class TransactionToken(val symbol: String) {
     TRX("TRX"),
     USDT("USDT"),

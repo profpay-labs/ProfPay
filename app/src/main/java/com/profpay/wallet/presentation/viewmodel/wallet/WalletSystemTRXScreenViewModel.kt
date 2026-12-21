@@ -2,58 +2,42 @@ package com.profpay.wallet.presentation.viewmodel.wallet
 
 import android.content.ContentResolver
 import android.net.Uri
-import android.os.SystemClock
-import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.profpay.core.common.di.IoDispatcher
 import com.profpay.core.security.lock.AppLockManager
-import com.profpay.domain.wallet.ActiveWalletManager
 import com.profpay.domain.wallet.model.local.CentralAddressSummary
 import com.profpay.domain.wallet.repository.local.CentralAddressLocalRepository
+import com.profpay.wallet.security.WalletDocumentAccess
+import com.profpay.wallet.security.WalletDocumentAccess.Request
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 @HiltViewModel
-class WalletSystemTRXScreenViewModel @Inject constructor(
+class WalletSystemTRXScreenViewModel @Inject internal constructor(
     private val repository: CentralAddressLocalRepository,
-    private val active: ActiveWalletManager,
     private val lock: AppLockManager,
-    private val savedState: SavedStateHandle,
+    private val documentAccess: WalletDocumentAccess,
     @param:IoDispatcher private val ioDispatcher: CoroutineDispatcher,
 ) : ViewModel() {
     internal val reserve = repository.observeSummary()
         .map(::ReserveState)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
-    internal fun launchDocumentPicker(kind: ReserveDocument, launch: () -> Unit): Boolean {
-        val walletId = active.activeWalletId
-        if (walletId <= 0) return false
+    internal fun beginDocument(): Request? {
+        val session = documentAccess.current()?.takeIf { it.selection.walletId > 0 } ?: return null
 
-        savedState[kind.stateKey] = walletId
-        lock.documentLaunched(SystemClock.elapsedRealtime())
-
-        try {
-            launch()
-        } catch (error: RuntimeException) {
-            savedState.remove<Long>(kind.stateKey)
-            lock.cancelDocumentReturn()
-            throw error
-        }
-
-        return true
+        return documentAccess.begin(session)
     }
 
-    internal fun documentReturned(kind: ReserveDocument): Long? {
-        lock.documentReturned()
-        return savedState.remove<Long>(kind.stateKey)
-    }
+    internal fun documentReturned(request: Request) = documentAccess.returned(request)
+
+    internal fun documentCancelled(request: Request) = documentAccess.cancel(request)
 
     suspend fun createReserve() = withContext(ioDispatcher) {
         check(!lock.requiresUnlock())
@@ -63,45 +47,36 @@ class WalletSystemTRXScreenViewModel @Inject constructor(
     internal suspend fun saveBackup(
         resolver: ContentResolver,
         uri: Uri,
-        selectedWalletId: Long?,
-    ) = withContext(ioDispatcher) {
-        val walletId = awaitSelectedWallet(selectedWalletId)
-        val data = repository.exportBackup(walletId)
+        request: Request,
+    ) {
+        val session = documentAccess.awaitSession(request)
+        documentAccess.whileCurrent(session) {
+            withContext(ioDispatcher) {
+                val walletId = session.selection.walletId
+                val data = repository.exportBackup(walletId)
 
-        requireUnlockedWallet(walletId)
-        checkNotNull(resolver.openOutputStream(uri, "wt")).use { it.write(data) }
+                documentAccess.requireCurrent(session)
+                checkNotNull(resolver.openOutputStream(uri, "wt")).use { it.write(data) }
 
-        val saved = readBackup(resolver, uri)
-        check(saved.contentEquals(data))
+                val saved = readBackup(resolver, uri)
+                check(saved.contentEquals(data))
 
-        requireUnlockedWallet(walletId)
-        repository.verifyBackup(walletId, saved)
+                documentAccess.requireCurrent(session)
+                repository.verifyBackup(walletId, saved)
+            }
+        }
     }
 
-    internal suspend fun restoreBackup(
-        resolver: ContentResolver,
-        uri: Uri,
-        selectedWalletId: Long?,
-    ) = withContext(ioDispatcher) {
-        val walletId = awaitSelectedWallet(selectedWalletId)
-        val data = readBackup(resolver, uri)
+    internal suspend fun restoreBackup(resolver: ContentResolver, uri: Uri, request: Request) {
+        val session = documentAccess.awaitSession(request)
+        documentAccess.whileCurrent(session) {
+            withContext(ioDispatcher) {
+                val data = readBackup(resolver, uri)
 
-        requireUnlockedWallet(walletId)
-        repository.restoreBackup(walletId, data)
-    }
-
-    private suspend fun awaitSelectedWallet(selectedWalletId: Long?): Long {
-        val walletId = selectedWalletId ?: throw ReserveBackupWalletChanged()
-        if (walletId != active.activeWalletId) throw ReserveBackupWalletChanged()
-        if (lock.requiresUnlock()) lock.isLocked.first { !it }
-
-        requireUnlockedWallet(walletId)
-        return walletId
-    }
-
-    private suspend fun requireUnlockedWallet(walletId: Long) {
-        check(!lock.requiresUnlock())
-        if (walletId != active.activeWalletId) throw ReserveBackupWalletChanged()
+                documentAccess.requireCurrent(session)
+                repository.restoreBackup(session.selection.walletId, data)
+            }
+        }
     }
 
     private fun readBackup(resolver: ContentResolver, uri: Uri): ByteArray =
@@ -123,10 +98,3 @@ class WalletSystemTRXScreenViewModel @Inject constructor(
 }
 
 internal data class ReserveState(val account: CentralAddressSummary?)
-
-internal enum class ReserveDocument(val stateKey: String) {
-    Save("reserveBackupSaveWallet"),
-    Restore("reserveBackupRestoreWallet"),
-}
-
-internal class ReserveBackupWalletChanged : IllegalStateException()

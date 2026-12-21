@@ -5,6 +5,7 @@ import android.os.SystemClock
 import androidx.lifecycle.viewModelScope
 import com.profpay.core.crypto.WalletFile
 import com.profpay.core.security.lock.AppLockManager
+import com.profpay.wallet.security.WalletDocumentAccess
 import com.profpay.domain.user.repository.ProfileAccessRequired
 import com.profpay.domain.user.repository.ProfileMergeOffer
 import com.profpay.domain.user.repository.ProfileMergeRequired
@@ -77,7 +78,7 @@ class WalletBackupViewModelTest {
 
         lock.unlock()
         val restoration = WalletBackupRestore(documents, store, importer, wallets, lock, dispatcher)
-        model = WalletBackupViewModel(store, mockk(), documents, restoration, lock)
+        model = WalletBackupViewModel(store, mockk(), documents, restoration, WalletDocumentAccess(wallets, lock))
         model.start(restore = true)
     }
 
@@ -92,12 +93,12 @@ class WalletBackupViewModelTest {
 
     @Test
     fun switchingWalletAwayAndBackWhilePickerIsOpenDiscardsItsResult() = runTest(dispatcher) {
-        launchPicker()
+        val (pick, request) = launchPicker()
         lock.onBackground()
         selection.value = ActiveWalletManager.Selection(2L)
         selection.value = ActiveWalletManager.Selection(1L)
 
-        model.openDocumentReturned(uri)
+        model.documentReturned(pick, request, uri)
         lock.onForeground(101L, deviceUnlocked = true)
         runCurrent()
 
@@ -114,9 +115,9 @@ class WalletBackupViewModelTest {
         stubBackup()
         coEvery { importer.restore(any(), setOf(address), false, null, any()) } returns 7L
 
-        launchPicker()
+        val (pick, request) = launchPicker()
         lock.onBackground()
-        model.openDocumentReturned(uri)
+        model.documentReturned(pick, request, uri)
         runCurrent()
         verify(exactly = 0) { documents.read(any()) }
 
@@ -210,15 +211,17 @@ class WalletBackupViewModelTest {
         every { documents.read(uri) } returns bytes
     }
 
-    private suspend fun launchPicker() {
+    private suspend fun launchPicker(): Pair<PickBackup, WalletDocumentAccess.Request> {
         model.choose(drive = false)
-        assertFalse(model.picker.first().create)
-        assertTrue(model.documentLaunched(create = false))
+        val pick = model.picker.first()
+        assertFalse(pick.create)
+
+        return pick to checkNotNull(model.documentLaunched(pick))
     }
 
     private suspend fun openBackup() {
-        launchPicker()
-        model.openDocumentReturned(uri)
+        val (pick, request) = launchPicker()
+        model.documentReturned(pick, request, uri)
         model.state.first { it.page == BackupPage.Unlock && !it.busy }
         model.password(password)
         model.state.first { it.page == BackupPage.Review && !it.busy }

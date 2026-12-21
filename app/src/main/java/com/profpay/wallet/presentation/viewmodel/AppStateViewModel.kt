@@ -2,13 +2,15 @@ package com.profpay.wallet.presentation.viewmodel
 
 import android.content.ContentResolver
 import android.net.Uri
-import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.profpay.core.security.lock.AppLockManager
 import com.profpay.domain.user.model.AppState
 import com.profpay.domain.user.repository.AppStateRepository
 import com.profpay.wallet.initializer.ProfileRecovery
+import com.profpay.wallet.security.DocumentAccessExpired
+import com.profpay.wallet.security.WalletDocumentAccess
+import com.profpay.wallet.security.WalletDocumentAccess.Request
+import com.profpay.wallet.security.WalletDocumentAccess.Session
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -18,10 +20,10 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 @HiltViewModel
-class AppStateViewModel @Inject constructor(
+class AppStateViewModel @Inject internal constructor(
     private val appStateRepository: AppStateRepository,
     private val recovery: ProfileRecovery,
-    private val lock: AppLockManager,
+    private val documentAccess: WalletDocumentAccess,
 ) : ViewModel() {
     private val _appState = MutableStateFlow<AppStateUiState>(AppStateUiState.Loading)
     val appState: StateFlow<AppStateUiState> = _appState.asStateFlow()
@@ -38,17 +40,26 @@ class AppStateViewModel @Inject constructor(
 
     fun retryConnection() = recovery.retryConnection()
 
-    internal fun recoveryDocumentLaunched() = lock.documentLaunched(SystemClock.elapsedRealtime())
+    internal fun recoveryDocumentLaunched(): Request? = documentAccess.begin()
 
-    internal fun recoveryDocumentReturned() = lock.documentReturned()
+    internal fun recoveryDocumentReturned(request: Request) = documentAccess.returned(request)
 
-    internal fun recoveryDocumentUnavailable() {
-        lock.cancelDocumentReturn()
-        recovery.documentUnavailable()
+    internal fun recoveryDocumentCancelled(request: Request) = documentAccess.cancel(request)
+
+    internal fun recoveryDocumentUnavailable() = recovery.documentUnavailable()
+
+    internal suspend fun awaitDocumentSession(request: Request): Session? = try {
+        documentAccess.awaitSession(request)
+    } catch (_: DocumentAccessExpired) {
+        null
     }
 
-    internal fun recoverKnownProfile(resolver: ContentResolver, uri: Uri, password: CharArray) {
-        recovery.restoreFromFile(resolver, uri, password)
+    internal fun canUseRecoveryDocument(session: Session) = documentAccess.isCurrent(session)
+
+    internal suspend fun awaitDocumentInvalidation(session: Session) = documentAccess.awaitInvalidation(session)
+
+    internal fun recoverKnownProfile(session: Session, resolver: ContentResolver, uri: Uri, password: CharArray) {
+        recovery.restoreFromFile(session, resolver, uri, password)
     }
 
     fun refresh() {

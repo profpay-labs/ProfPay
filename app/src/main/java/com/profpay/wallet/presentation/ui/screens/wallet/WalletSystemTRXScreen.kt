@@ -3,7 +3,6 @@ package com.profpay.wallet.presentation.ui.screens.wallet
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.Intent
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -21,8 +20,9 @@ import com.profpay.wallet.presentation.ui.feature.wallet.walletSystemTRX.BackupM
 import com.profpay.wallet.presentation.ui.feature.wallet.walletSystemTRX.SystemTrxBackup
 import com.profpay.wallet.presentation.ui.feature.wallet.walletSystemTRX.SystemTrxContent
 import com.profpay.wallet.presentation.viewmodel.wallet.ReissueCentralAddressViewModel
-import com.profpay.wallet.presentation.viewmodel.wallet.ReserveBackupWalletChanged
-import com.profpay.wallet.presentation.viewmodel.wallet.ReserveDocument
+import com.profpay.wallet.presentation.ui.shared.rememberDocumentLauncher
+import com.profpay.wallet.security.DocumentAccessExpired
+import com.profpay.wallet.security.WalletDocumentAccess.Request
 import com.profpay.wallet.presentation.viewmodel.wallet.WalletSystemTRXScreenViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -55,8 +55,8 @@ fun WalletSystemTRXScreen(
                 messages.success(success)
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: ReserveBackupWalletChanged) {
-                messages.signal("Кошелёк изменился", "Выберите нужный кошелёк и откройте выбор файла заново.")
+            } catch (_: DocumentAccessExpired) {
+                messages.signal("Выбор файла прерван", "Откройте проводник заново в текущем кошельке.")
             } catch (_: Exception) {
                 messages.signal(
                     "Не удалось завершить действие",
@@ -68,11 +68,15 @@ fun WalletSystemTRXScreen(
         }
     }
 
-    fun pickDocument(kind: ReserveDocument, launch: () -> Unit) {
+    fun pickDocument(launch: (Request) -> Unit) {
+        val request = viewModel.beginDocument()
+        if (request == null) {
+            messages.signal("Кошелёк не выбран", "Выберите кошелёк для резервной копии Системного TRX.")
+            return
+        }
+
         try {
-            if (!viewModel.launchDocumentPicker(kind, launch)) {
-                messages.signal("Кошелёк не выбран", "Выберите кошелёк для резервной копии Системного TRX.")
-            }
+            launch(request)
         } catch (_: ActivityNotFoundException) {
             messages.signal("Файлы недоступны", "Не удалось открыть системный выбор файла.")
         } catch (_: SecurityException) {
@@ -80,26 +84,8 @@ fun WalletSystemTRXScreen(
         }
     }
 
-    val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
-        val walletId = viewModel.documentReturned(ReserveDocument.Save)
-
-        if (uri != null) {
-            perform("Копия сохранена и проверена") {
-                viewModel.saveBackup(context.contentResolver, uri, walletId)
-            }
-        }
-    }
-
-    val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        val walletId = viewModel.documentReturned(ReserveDocument.Restore)
-
-        if (uri != null) {
-            val success = if (account?.keyAvailable == true) "Копия проверена" else "Системный TRX восстановлен"
-            perform(success) {
-                viewModel.restoreBackup(context.contentResolver, uri, walletId)
-            }
-        }
-    }
+    val save = rememberDocumentLauncher(ActivityResultContracts.CreateDocument("application/octet-stream"))
+    val open = rememberDocumentLauncher(ActivityResultContracts.OpenDocument())
 
     val backupMode = when {
         reserve == null -> null
@@ -117,8 +103,27 @@ fun WalletSystemTRXScreen(
                 SystemTrxBackup(
                     mode = mode,
                     enabled = !busy,
-                    onSave = { pickDocument(ReserveDocument.Save) { save.launch("ProfPay-TRX.pptrx") } },
-                    onOpen = { pickDocument(ReserveDocument.Restore) { open.launch(arrayOf("*/*")) } },
+                    onSave = {
+                        pickDocument { request ->
+                            save.launch("ProfPay-TRX.pptrx", onAbandoned = { viewModel.documentCancelled(request) }) { uri ->
+                                if (viewModel.documentReturned(request) && uri != null) {
+                                    perform("Копия сохранена и проверена") {
+                                        viewModel.saveBackup(context.contentResolver, uri, request)
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    onOpen = {
+                        pickDocument { request ->
+                            open.launch(arrayOf("*/*"), onAbandoned = { viewModel.documentCancelled(request) }) { uri ->
+                                if (viewModel.documentReturned(request) && uri != null) {
+                                    val success = if (account?.keyAvailable == true) "Копия проверена" else "Системный TRX восстановлен"
+                                    perform(success) { viewModel.restoreBackup(context.contentResolver, uri, request) }
+                                }
+                            }
+                        }
+                    },
                     onCreate = { perform("Адрес создан") { viewModel.createReserve() } },
                 )
             }

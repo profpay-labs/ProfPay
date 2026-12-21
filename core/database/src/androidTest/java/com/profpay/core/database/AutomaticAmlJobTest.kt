@@ -57,7 +57,8 @@ class AutomaticAmlJobTest {
             }
 
             migrations.runMigrationsAndValidate(
-                name, 7, true, AUTOMATIC_AML_MIGRATION, WALLET_HISTORY_INDEX_MIGRATION,
+                name, 8, true, AUTOMATIC_AML_MIGRATION, WALLET_HISTORY_INDEX_MIGRATION,
+                WALLET_SYNC_STATUS_MIGRATION,
             ).close()
             withDatabase(Room.databaseBuilder(context, AppDatabase::class.java, name).build()) { db ->
                 assertFalse(db.getTransactionsDao().recordIncoming(transfer, enqueueAml = true))

@@ -52,6 +52,7 @@ import androidx.paging.PagingData
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.test.platform.app.InstrumentationRegistry
 import com.profpay.data.config.repository.ThemeRepositoryImpl
+import com.profpay.domain.transfer.model.SyncFreshness
 import com.profpay.domain.transfer.model.WalletHistoryStatus
 import com.profpay.domain.user.model.DeviceStatus
 import com.profpay.domain.user.model.LoginAlert
@@ -109,7 +110,7 @@ class WalletDesignTest {
         var refreshes = 0
         val theme = if (dark) "dark" else "light"
         var darkTheme by mutableStateOf(dark)
-        val syncStatus = WalletHistoryStatus(groups.first().first().timestamp)
+        val syncStatus = WalletHistoryStatus(balances = SyncFreshness(groups.first().first().timestamp))
 
         compose.setContent {
             WalletNavigationBottomBarTheme(compose.activity, darkTheme) {
@@ -492,7 +493,7 @@ class WalletDesignTest {
                                 onTransactionClick = {},
                             ) {
                                 WalletInfoCardInfoFeature(
-                                    WalletHistoryStatus(time),
+                                    WalletHistoryStatus(balances = SyncFreshness(time)),
                                     BigInteger.valueOf(1_284_600_000),
                                     0.19,
                                     { opened = "send" },

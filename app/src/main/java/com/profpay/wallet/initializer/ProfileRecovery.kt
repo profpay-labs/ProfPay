@@ -13,7 +13,9 @@ import com.profpay.domain.user.repository.AppStateRepository
 import com.profpay.domain.user.repository.ProfileAccessRequired
 import com.profpay.domain.user.repository.RestoreAdmission
 import com.profpay.domain.wallet.ActiveWalletManager
+import com.profpay.wallet.security.DocumentAccessExpired
 import com.profpay.wallet.security.ProfileRecoveryFile
+import com.profpay.wallet.security.WalletDocumentAccess
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
@@ -30,7 +32,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 
-class ProfileRecovery @Inject constructor(
+class ProfileRecovery @Inject internal constructor(
     private val appState: AppStateRepository,
     private val restore: RestoreLocalProfile,
     private val file: ProfileRecoveryFile,
@@ -38,6 +40,7 @@ class ProfileRecovery @Inject constructor(
     private val lock: AppLockManager,
     private val wallets: ActiveWalletManager,
     private val history: WalletHistorySync,
+    private val documentAccess: WalletDocumentAccess,
 ) {
     private val phase = MutableStateFlow<ProfileRestoreState?>(null)
     internal val state = phase.asStateFlow()
@@ -71,8 +74,18 @@ class ProfileRecovery @Inject constructor(
         if (current in fileStates) phase.compareAndSet(current, ProfileRestoreState.InvalidFile)
     }
 
-    internal fun restoreFromFile(resolver: ContentResolver, uri: Uri, password: CharArray) {
-        submit(Request.File(resolver, uri, password), fileStates)
+    internal fun restoreFromFile(
+        access: WalletDocumentAccess.Session,
+        resolver: ContentResolver,
+        uri: Uri,
+        password: CharArray,
+    ) {
+        if (!documentAccess.isCurrent(access)) {
+            password.fill('\u0000')
+            return
+        }
+
+        submit(Request.File(access, resolver, uri, password), fileStates)
     }
 
     private fun submit(request: Request, allowed: Set<ProfileRestoreState>) {
@@ -138,20 +151,28 @@ class ProfileRecovery @Inject constructor(
         reserve: String?,
         onRestored: (AppState.Registered) -> Unit,
     ) {
-        val code = try {
-            ensureSession(session)
-            file.open(request.resolver, request.uri, request.password)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            ensureSession(session)
-            phase.value = ProfileRestoreState.InvalidFile
-            return
+        try {
+            if (request.access.unlock !== session) throw DocumentAccessExpired()
+
+            documentAccess.whileCurrent(request.access) {
+                val code = try {
+                    file.open(request.resolver, request.uri, request.password)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    documentAccess.requireCurrent(request.access)
+                    phase.value = ProfileRestoreState.InvalidFile
+                    return@whileCurrent
+                }
+
+                documentAccess.requireCurrent(request.access)
+                attempt(session, reserve, onRestored, recoveryCode = code)
+            }
+        } catch (_: DocumentAccessExpired) {
+            phase.compareAndSet(ProfileRestoreState.Restoring, ProfileRestoreState.DeviceApproval)
         } finally {
             clearPassword(request)
         }
-
-        attempt(session, reserve, onRestored, recoveryCode = code)
     }
 
     private suspend fun attempt(
@@ -238,7 +259,12 @@ class ProfileRecovery @Inject constructor(
 
     private sealed interface Request {
         data object Retry : Request
-        class File(val resolver: ContentResolver, val uri: Uri, val password: CharArray) : Request
+        class File(
+            val access: WalletDocumentAccess.Session,
+            val resolver: ContentResolver,
+            val uri: Uri,
+            val password: CharArray,
+        ) : Request
     }
 
     private companion object {

@@ -13,6 +13,7 @@ import com.profpay.core.security.lock.AppLockManager.DocumentReturn
 import com.profpay.core.security.lock.AppLockManager.UnlockedSession
 import com.profpay.core.security.pin.PinManagerImpl
 import com.profpay.domain.security.repository.PinRetryAfter
+import com.profpay.domain.wallet.ActiveWalletManager
 import com.profpay.wallet.security.BackupCheck
 import com.profpay.wallet.security.EmergencyPrivacy
 import com.profpay.wallet.security.EmergencyProtection
@@ -68,13 +69,17 @@ class EmergencyViewModel @Inject constructor(
     private val pins: PinManagerImpl,
     private val protection: EmergencyProtection,
     private val lock: AppLockManager,
+    private val wallets: ActiveWalletManager,
     @param:ApplicationContext private val context: Context,
     @param:IoDispatcher private val io: CoroutineDispatcher,
 ) : ViewModel() {
     private val current = MutableStateFlow(EmergencyState())
     val state = current.asStateFlow()
 
-    private class ReservePicker(val document: DocumentReturn) {
+    private class ReservePicker(
+        val document: DocumentReturn,
+        val selection: ActiveWalletManager.Selection,
+    ) {
         var result: Uri? = null
         var returned = false
     }
@@ -87,9 +92,8 @@ class EmergencyViewModel @Inject constructor(
     init {
         check(WalletSpace.current == WalletSpace.Primary)
         viewModelScope.launch {
-            combine(lock.unlockedSession, lock.pendingDocument, ::Pair).collect {
-                syncSession()
-            }
+            combine(lock.unlockedSession, lock.pendingDocument, wallets.activeWalletSelection, ::Triple)
+                .collect { syncSession() }
         }
     }
 
@@ -218,15 +222,15 @@ class EmergencyViewModel @Inject constructor(
         nextVerification(check)
     }
 
-    internal fun pickFile(elapsedMillis: Long = SystemClock.elapsedRealtime(), launch: () -> Unit) {
+    internal fun pickFile(elapsedMillis: Long = SystemClock.elapsedRealtime(), launch: (DocumentReturn) -> Unit) {
         if (!canEditDraft() || current.value.step != EmergencyStep.Reserve) return
 
         val document = lock.beginDocumentReturn(elapsedMillis) ?: return
-        picker = ReservePicker(document)
+        picker = ReservePicker(document, wallets.activeWalletSelection.value)
         current.value = current.value.copy(busy = true, message = null)
 
         try {
-            launch()
+            launch(document)
         } catch (_: ActivityNotFoundException) {
             pickerFailed(document)
         } catch (_: SecurityException) {
@@ -234,17 +238,23 @@ class EmergencyViewModel @Inject constructor(
         }
     }
 
-    private fun pickerFailed(document: DocumentReturn) {
+    internal fun pickerFailed(document: DocumentReturn) {
+        if (picker?.document !== document) return
+
         picker = null
         lock.cancelDocumentReturn(document)
         current.value = current.value.copy(busy = false, message = "Не удалось открыть проводник.")
     }
 
-    fun fileReturned(uri: Uri?) {
+    fun fileReturned(document: DocumentReturn, uri: Uri?) {
         val activePicker = picker ?: return
-        if (activePicker.returned || lock.pendingDocument.value !== activePicker.document) return
+        if (activePicker.document !== document || activePicker.returned) return
+        if (wallets.activeWalletSelection.value !== activePicker.selection) {
+            syncSession()
+            return
+        }
+        if (!lock.documentReturned(document)) return
 
-        lock.documentReturned(activePicker.document)
         activePicker.result = uri
         activePicker.returned = true
         syncSession()
@@ -253,6 +263,15 @@ class EmergencyViewModel @Inject constructor(
     private fun syncSession() {
         val unlocked = lock.unlockedSession.value
         val activePicker = picker
+        if (activePicker != null && wallets.activeWalletSelection.value !== activePicker.selection) {
+            lock.cancelDocumentReturn(activePicker.document)
+            picker = null
+            clearDraft()
+            current.value = EmergencyState(session = unlocked)
+            if (unlocked != null) reload()
+            return
+        }
+
         if (activePicker != null) {
             val waiting = lock.pendingDocument.value === activePicker.document
             if (unlocked == null && waiting) return
@@ -262,7 +281,7 @@ class EmergencyViewModel @Inject constructor(
                 val sameSession = waiting && unlocked === current.value.session
                 val automaticReturn = unlocked.returnedDocument === activePicker.document
                 if (activePicker.returned && (sameSession || automaticReturn)) {
-                    resumePicker(unlocked, activePicker.result)
+                    resumePicker(unlocked, activePicker)
                     return
                 }
 
@@ -284,10 +303,10 @@ class EmergencyViewModel @Inject constructor(
         if (unlocked != null) reload()
     }
 
-    private fun resumePicker(session: UnlockedSession, uri: Uri?) {
+    private fun resumePicker(session: UnlockedSession, activePicker: ReservePicker) {
         picker = null
         current.value = current.value.copy(session = session, busy = false)
-        if (uri == null) return
+        val uri = activePicker.result ?: return
 
         runStep { unlocked ->
             val check = checkNotNull(verification)
@@ -296,6 +315,8 @@ class EmergencyViewModel @Inject constructor(
             try {
                 val size = withContext(io) { readReserve(uri, buffer) }
                 requireSession(unlocked)
+                check(wallets.activeWalletSelection.value === activePicker.selection)
+
                 val bytes = buffer.copyOf(size)
 
                 try {
@@ -305,6 +326,7 @@ class EmergencyViewModel @Inject constructor(
                 }
 
                 requireSession(unlocked)
+                check(wallets.activeWalletSelection.value === activePicker.selection)
                 nextVerification(check)
             } finally {
                 buffer.fill(0)

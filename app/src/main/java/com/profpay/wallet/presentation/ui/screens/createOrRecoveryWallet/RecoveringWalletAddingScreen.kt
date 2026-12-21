@@ -5,7 +5,6 @@ import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateContentSize
@@ -72,12 +71,15 @@ import com.profpay.wallet.presentation.ui.feature.createOrRecoveryWallet.activeC
 import com.profpay.wallet.presentation.ui.feature.settings.ProfileRecoveryFileDialog
 import com.profpay.wallet.presentation.ui.feature.splash.prismBackdrop
 import com.profpay.wallet.presentation.ui.feature.wallet.walletInfo.WalletRefreshIndicator
+import com.profpay.wallet.presentation.ui.shared.rememberDocumentLauncher
 import com.profpay.wallet.presentation.ui.theme.applyWalletBars
 import com.profpay.wallet.presentation.ui.theme.isGraphite
 import com.profpay.wallet.presentation.ui.widgets.SeedTopBar
 import com.profpay.wallet.presentation.viewmodel.createorrecovery.RecoverWalletViewModel
 import com.profpay.wallet.presentation.viewmodel.createorrecovery.WalletAddedViewModel
 import com.profpay.wallet.presentation.viewmodel.createorrecovery.WalletCreationState
+import com.profpay.wallet.security.WalletDocumentAccess.Request
+import com.profpay.wallet.security.WalletDocumentAccess.Session
 import kotlinx.coroutines.delay
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -112,15 +114,18 @@ fun RecoveringWalletAddingScreen(
 
     // На время выхода оставляем в кадре только публичные данные, без материала ключей.
     var outgoing by remember { mutableStateOf<RecoveryPreview?>(null) }
-    var pickingFile by rememberSaveable { mutableStateOf(false) }
-    var recoveryUri by remember { mutableStateOf<Uri?>(null) }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        pickingFile = false
-        added.documentReturned()
+    var pickedFile by remember(recovery) { mutableStateOf<Pair<Request, Uri>?>(null) }
+    var fileSession by remember(recovery) { mutableStateOf<Session?>(null) }
+    val picker = rememberDocumentLauncher(ActivityResultContracts.OpenDocument())
 
-        if ((added.creation.value as? WalletCreationState.Failed)?.canOpenRecoveryFile == true) {
-            recoveryUri = uri
-        }
+    LaunchedEffect(pickedFile) {
+        val file = pickedFile ?: return@LaunchedEffect
+        val access = added.awaitDocumentSession(file.first)
+        fileSession = access
+
+        if (access != null) added.awaitDocumentInvalidation(access)
+        pickedFile = null
+        fileSession = null
     }
 
     LifecycleResumeEffect(activity, dark) {
@@ -165,17 +170,24 @@ fun RecoveringWalletAddingScreen(
         },
         openRecoveryFile = open@{
             val failure = added.creation.value as? WalletCreationState.Failed ?: return@open
-            if (pickingFile || recoveryUri != null || !failure.canOpenRecoveryFile) return@open
+            if (pickedFile != null || !failure.canOpenRecoveryFile) return@open
 
-            pickingFile = true
-            added.documentLaunched()
+            val request = added.documentLaunched() ?: return@open
             try {
-                picker.launch(arrayOf("application/octet-stream", "*/*"))
+                picker.launch(
+                    arrayOf("application/octet-stream", "*/*"),
+                    onAbandoned = { added.documentCancelled(request) },
+                ) { uri ->
+                    if (recovery !== viewModel.recoveryResult.value || added.creation.value !== failure) {
+                        added.documentCancelled(request)
+                    } else if (added.documentReturned(request)) {
+                        fileSession = null
+                        pickedFile = uri?.let { request to it }
+                    }
+                }
             } catch (_: ActivityNotFoundException) {
-                pickingFile = false
                 added.documentUnavailable()
             } catch (_: SecurityException) {
-                pickingFile = false
                 added.documentUnavailable()
             }
         },
@@ -189,11 +201,14 @@ fun RecoveringWalletAddingScreen(
         },
     )
 
-    val file = recoveryUri
-    if (file != null && recovery != null && (state as? WalletCreationState.Failed)?.canOpenRecoveryFile == true) {
-        ProfileRecoveryFileDialog(fileToOpen = file, dismiss = { recoveryUri = null }) { password ->
-            recoveryUri = null
-            added.restoreFromFile(recovery, resolver, file, password)
+    val file = pickedFile
+    val access = fileSession
+    if (file != null && recovery != null && access != null && added.canUseDocument(access) &&
+        (state as? WalletCreationState.Failed)?.canOpenRecoveryFile == true
+    ) {
+        ProfileRecoveryFileDialog(fileToOpen = file.second, dismiss = { pickedFile = null }) { password ->
+            pickedFile = null
+            added.restoreFromFile(recovery, access, resolver, file.second, password)
         }
     }
 }

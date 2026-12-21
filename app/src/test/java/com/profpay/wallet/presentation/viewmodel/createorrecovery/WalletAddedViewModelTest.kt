@@ -3,6 +3,7 @@ package com.profpay.wallet.presentation.viewmodel.createorrecovery
 import androidx.lifecycle.viewModelScope
 import com.profpay.core.network.exception.NetworkError
 import com.profpay.core.security.lock.AppLockManager
+import com.profpay.wallet.security.WalletDocumentAccess
 import com.profpay.domain.user.exception.UserError
 import com.profpay.domain.user.model.local.UserProfile
 import com.profpay.domain.user.repository.ProfileAccessRequired
@@ -50,13 +51,17 @@ class WalletAddedViewModelTest {
     private val active = mockk<ActiveWalletManager>()
     private val wallet = mockk<GeneratedWalletData>()
     private val file = mockk<ProfileRecoveryFile>()
-    private val lock = mockk<AppLockManager>(relaxUnitFun = true)
+    private val lock = AppLockManager(mockk())
+    private val documentAccess = WalletDocumentAccess(active, lock)
     private lateinit var model: WalletAddedViewModel
 
     @BeforeEach
     fun setUp() {
         Dispatchers.setMain(StandardTestDispatcher())
-        model = WalletAddedViewModel(WalletOnboarding(registration, storage, active, file, lock), lock)
+        every { active.activeWalletSelection } returns MutableStateFlow(ActiveWalletManager.Selection(7L))
+        lock.unlock()
+        val onboarding = WalletOnboarding(registration, storage, active, file, documentAccess)
+        model = WalletAddedViewModel(onboarding, documentAccess)
 
         every { wallet.entropy } returns byteArrayOf()
         every { profile.mergeAttemptId } returns null
@@ -262,13 +267,12 @@ class WalletAddedViewModelTest {
         val recovery = pendingImport()
         val password = UUID.randomUUID().toString().toCharArray()
         coEvery { registration.enroll(any(), true, 7L) } throws ProfileAccessRequired(RestoreAdmission.Waiting)
-        coEvery { lock.requiresUnlock() } returns false
         coEvery { file.open(any(), any(), any()) } returns "test-file-code"
         coEvery { registration.recover(any(), 7L, "test-file-code") } returns profile
         coEvery { storage.insertNewCryptoAddresses(any(), profile) } throws IOException() andThen 42L
 
         model.onWalletRecoveryClicked(recovery).join()
-        model.restoreFromFile(recovery, mockk(), mockk(), password).join()
+        model.restoreFromFile(recovery, checkNotNull(documentAccess.current()), mockk(), mockk(), password).join()
 
         val failure = assertInstanceOf(WalletCreationState.Failed::class.java, model.creation.value)
         assertEquals(true, failure.retryable)
@@ -332,7 +336,7 @@ class WalletAddedViewModelTest {
         assertEquals(false, denied.canOpenRecoveryFile)
 
         val input = UUID.randomUUID().toString().toCharArray()
-        model.restoreFromFile(recovery, mockk(), mockk(), input).join()
+        model.restoreFromFile(recovery, checkNotNull(documentAccess.current()), mockk(), mockk(), input).join()
         model.onWalletRecoveryClicked(recovery).join()
 
         assertEquals(true, input.all { it == '\u0000' })
@@ -352,14 +356,13 @@ class WalletAddedViewModelTest {
         val fresh = UUID.randomUUID().toString()
 
         coEvery { registration.enroll(any(), true, 7L) } throws ProfileAccessRequired(RestoreAdmission.Waiting)
-        coEvery { lock.requiresUnlock() } returns false
         coEvery { file.open(any(), any(), any()) } returns used andThen fresh
         coEvery { registration.recover(any(), 7L, used) } throws ProfileAccessRequired(RestoreAdmission.InvalidRecoveryFile)
         coEvery { registration.recover(any(), 7L, fresh) } returns profile
 
         model.onWalletRecoveryClicked(recovery).join()
         val first = UUID.randomUUID().toString().toCharArray()
-        model.restoreFromFile(recovery, mockk(), mockk(), first).join()
+        model.restoreFromFile(recovery, checkNotNull(documentAccess.current()), mockk(), mockk(), first).join()
 
         val invalid = assertInstanceOf(WalletCreationState.Failed::class.java, model.creation.value)
         assertEquals(RestoreAdmission.InvalidRecoveryFile, invalid.profileAdmission)
@@ -368,7 +371,7 @@ class WalletAddedViewModelTest {
         coVerify(exactly = 0) { storage.insertNewCryptoAddresses(any(), any()) }
 
         val second = UUID.randomUUID().toString().toCharArray()
-        model.restoreFromFile(recovery, mockk(), mockk(), second).join()
+        model.restoreFromFile(recovery, checkNotNull(documentAccess.current()), mockk(), mockk(), second).join()
 
         assertEquals(true, second.all { it == '\u0000' })
         assertEquals(WalletCreationState.Saved(needsSelection = false), model.creation.value)

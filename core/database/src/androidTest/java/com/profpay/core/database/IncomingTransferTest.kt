@@ -16,6 +16,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -63,8 +64,9 @@ class IncomingTransferTest {
         }
 
         migrations.runMigrationsAndValidate(
-            name, 7, true, TRANSFER_ATTEMPT_MIGRATION, WALLET_SYNC_MIGRATION,
+            name, 8, true, TRANSFER_ATTEMPT_MIGRATION, WALLET_SYNC_MIGRATION,
             TRANSFER_RESERVATION_MIGRATION, AUTOMATIC_AML_MIGRATION, WALLET_HISTORY_INDEX_MIGRATION,
+            WALLET_SYNC_STATUS_MIGRATION,
         ).close()
         val attempt = TransferAttempt("request", "owner", "from", "to", "TRX", "5", "tx", 1000)
         val first = Room.databaseBuilder(context, AppDatabase::class.java, name).build()
@@ -99,8 +101,9 @@ class IncomingTransferTest {
                 txId, expiresAt, accepted, outcome) VALUES ('key','wallet','a','b','TRX','1','tx',200,1,NULL)""")
         }
         migrations.runMigrationsAndValidate(
-            name, 7, true, WALLET_SYNC_MIGRATION, TRANSFER_RESERVATION_MIGRATION,
+            name, 8, true, WALLET_SYNC_MIGRATION, TRANSFER_RESERVATION_MIGRATION,
             AUTOMATIC_AML_MIGRATION, WALLET_HISTORY_INDEX_MIGRATION,
+            WALLET_SYNC_STATUS_MIGRATION,
         ).close()
 
         val task = BalanceRefresh("wallet", "address", "USDT")
@@ -132,6 +135,37 @@ class IncomingTransferTest {
             assertTrue(sync.pending("wallet").isEmpty())
         } finally {
             reopened.close()
+        }
+    }
+
+    @Test
+    fun syncStatusMigrationRetainsKnownDatesWithoutAssigningTheOldError() = runBlocking {
+        val name = "test-sync-status-migration"
+        context.deleteDatabase(name)
+        try {
+            migrations.createDatabase(name, 7).use { old ->
+                old.execSQL("INSERT INTO wallet_sync VALUES ('wallet', 123, 1)")
+                old.execSQL("INSERT INTO history_cursors(address, position) VALUES ('wallet', 71)")
+            }
+            migrations.runMigrationsAndValidate(name, 8, true, WALLET_SYNC_STATUS_MIGRATION).close()
+
+            val upgraded = Room.databaseBuilder(context, AppDatabase::class.java, name).build()
+            try {
+                val status = checkNotNull(upgraded.getWalletSyncDao().load("wallet"))
+
+                assertEquals(123L, status.lastSuccessAt)
+                assertEquals(123L, status.balanceLastSuccessAt)
+                assertFalse(status.unavailable)
+                assertFalse(status.balanceUnavailable)
+                assertFalse(status.reserveUnavailable)
+                assertNull(status.reserveAddress)
+                assertNull(status.reserveLastSuccessAt)
+                assertEquals(71L, upgraded.getTransactionsDao().historyPosition("wallet"))
+            } finally {
+                upgraded.close()
+            }
+        } finally {
+            context.deleteDatabase(name)
         }
     }
 

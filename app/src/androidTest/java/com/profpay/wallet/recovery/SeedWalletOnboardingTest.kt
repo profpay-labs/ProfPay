@@ -12,6 +12,7 @@ import com.profpay.core.security.CryptoManager
 import com.profpay.core.security.InstallationSecret
 import com.profpay.core.security.KeystoreCryptoManager
 import com.profpay.core.security.lock.AppLockManager
+import com.profpay.wallet.security.WalletDocumentAccess
 import com.profpay.core.tron.Tron
 import com.profpay.core.tron.api.TronAccountsApi
 import com.profpay.core.tron.api.TronEstimateApi
@@ -244,7 +245,8 @@ class SeedWalletOnboardingTest {
                 preferences, Dispatchers.IO, installationSecret(), ProfileMergeAttempts(preferences),
             )
 
-            return WalletOnboarding(enrollment, local, activeWallet, ProfileRecoveryFile(Dispatchers.IO), lock)
+            val documentAccess = WalletDocumentAccess(activeWallet, lock)
+            return WalletOnboarding(enrollment, local, activeWallet, ProfileRecoveryFile(Dispatchers.IO), documentAccess)
         }
     }
 

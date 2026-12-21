@@ -20,12 +20,34 @@ interface WalletSyncDao {
     @Query("SELECT * FROM balance_refresh WHERE owner = :owner ORDER BY id")
     suspend fun pending(owner: String): List<BalanceRefresh>
 
+    @Query(
+        """
+        SELECT b.* FROM balance_refresh b
+        JOIN addresses a ON a.address = b.address
+        WHERE b.owner = :owner AND (:reserve IS NULL OR b.address <> :reserve OR b.token <> 'TRX')
+        ORDER BY b.id
+        """,
+    )
+    suspend fun pendingWalletBalances(owner: String, reserve: String?): List<BalanceRefresh>
+
+    @Query(
+        """
+        SELECT * FROM balance_refresh
+        WHERE owner = :owner AND address = :address AND token = 'TRX'
+        ORDER BY id
+        """,
+    )
+    suspend fun pendingReserveBalance(owner: String, address: String): List<BalanceRefresh>
+
     @Query("""SELECT s.* FROM wallet_sync s JOIN addresses a ON a.address = s.owner
               WHERE a.wallet_id = :walletId AND a.is_general_address = 1 LIMIT 1""")
     fun observe(walletId: Long): Flow<WalletSync?>
 
     @Query("SELECT lastSuccessAt FROM wallet_sync WHERE owner = :owner")
     suspend fun lastSuccess(owner: String): Long?
+
+    @Query("SELECT * FROM wallet_sync WHERE owner = :owner")
+    suspend fun load(owner: String): WalletSync?
 
     @Upsert
     suspend fun save(sync: WalletSync)

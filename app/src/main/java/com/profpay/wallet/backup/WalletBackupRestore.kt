@@ -11,13 +11,13 @@ import com.profpay.domain.user.repository.ProfileMergeOffer
 import com.profpay.domain.user.repository.ProfileMergeRequired
 import com.profpay.domain.user.repository.RestoreAdmission
 import com.profpay.domain.wallet.ActiveWalletManager
+import com.profpay.wallet.security.WalletDocumentAccess
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -39,7 +39,6 @@ internal class WalletBackupRestore @Inject constructor(
     @param:IoDispatcher private val io: CoroutineDispatcher,
 ) {
     class Document internal constructor(
-        val access: BackupImportAccess,
         val drive: Boolean,
         val expected: BackupInfo?,
     )
@@ -74,7 +73,6 @@ internal class WalletBackupRestore @Inject constructor(
     private data class Contents(val wallets: Set<String>, val reserve: Boolean)
     private data class Merge(val offer: ProfileMergeOffer, val contents: Contents, val confirmed: Boolean = false)
 
-    private var picker: Document? = null
     private var draft: Draft? = null
     val hasOpenedArchive: Boolean get() = draft is Draft.Review
 
@@ -82,30 +80,14 @@ internal class WalletBackupRestore @Inject constructor(
         session?.let { BackupImportAccess(wallet, it) }
     }
 
-    fun requestDocument(drive: Boolean, expected: BackupInfo?): Boolean {
-        if (picker != null) return false
-        val session = lock.unlockedSession.value ?: return false
-
+    fun prepareDocument(drive: Boolean, expected: BackupInfo?): Document {
         discardDraft()
-        picker = Document(BackupImportAccess(wallets.activeWalletSelection.value, session), drive, expected)
-        return true
+
+        return Document(drive, expected)
     }
 
-    fun canLaunchPicker(): Boolean = picker?.access?.let(store::isCurrent) == true
-
-    fun takeDocument(): Document? = picker.also { picker = null }
-
-    fun matchesSelection(document: Document): Boolean = wallets.activeWalletSelection.value === document.access.wallet
-
-    suspend fun readDocument(document: Document, uri: Uri): Boolean {
-        // Пока открыт проводник, сессия может закрыться. Разрешение на чтение выдаёт только новый вход
-        // для того же выбора кошелька. До этого момента открытого архива в памяти нет.
-        val session = combine(wallets.activeWalletSelection, lock.unlockedSession) { wallet, unlocked ->
-            if (wallet !== document.access.wallet) throw BackupImportInterrupted()
-            unlocked
-        }.filterNotNull().first()
-        val access = BackupImportAccess(document.access.wallet, session)
-
+    suspend fun readDocument(document: Document, uri: Uri, session: WalletDocumentAccess.Session): Boolean {
+        val access = BackupImportAccess(session.selection, session.unlock)
         val bytes = whileAuthorized(access) {
             if (document.drive && !documents.isDrive(uri)) throw WrongDrive()
             documents.read(uri)

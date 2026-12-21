@@ -26,6 +26,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.test.platform.app.InstrumentationRegistry
 import com.profpay.core.network.monitor.ConnectionState
+import com.profpay.domain.transfer.model.SyncFreshness
 import com.profpay.domain.transfer.model.WalletHistoryStatus
 import com.profpay.domain.wallet.model.local.TokenLocal
 import com.profpay.wallet.presentation.ui.components.custom.CustomTopAppBar
@@ -52,7 +53,7 @@ class OfflineModeTest {
         var sends = 0
         var opened = 0
         var retries = 0
-        val lastSync = WalletHistoryStatus(lastSuccessAt = System.currentTimeMillis())
+        val lastSync = WalletHistoryStatus(balances = SyncFreshness(System.currentTimeMillis()))
         val tokens = listOf(
             TokenLocal(addressId = 1, tokenName = "TRX", balance = BigInteger.valueOf(3_190_174)),
             TokenLocal(addressId = 1, tokenName = "USDT", balance = BigInteger.valueOf(3_750_000)),
@@ -90,7 +91,7 @@ class OfflineModeTest {
             }
         }
 
-        compose.onNodeWithText("Данные на ", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Балансы · ", substring = true).assertIsDisplayed()
         capture("light")
 
         compose.runOnIdle { dark = true }

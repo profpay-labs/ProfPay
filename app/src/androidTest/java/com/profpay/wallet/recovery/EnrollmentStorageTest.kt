@@ -20,6 +20,7 @@ import com.profpay.core.database.HISTORY_MIGRATION
 import com.profpay.core.database.TRANSFER_ATTEMPT_MIGRATION
 import com.profpay.core.database.TRANSFER_RESERVATION_MIGRATION
 import com.profpay.core.database.WALLET_HISTORY_INDEX_MIGRATION
+import com.profpay.core.database.WALLET_SYNC_STATUS_MIGRATION
 import com.profpay.core.database.WALLET_SYNC_MIGRATION
 import com.profpay.core.database.entities.wallet.CentralAddressEntity
 import com.profpay.core.database.entities.wallet.TransactionEntity
@@ -638,7 +639,7 @@ class EnrollmentStorageTest {
 
     @Test
     fun everySupportedUpgradePreservesWalletAndHistory() {
-        for (version in 1..6) {
+        for (version in 1..7) {
             val name = "upgrade-$version-${UUID.randomUUID()}"
             val old = tron.generateSingleAddress()
             aliases.add("profpay.reserve.v1:" + old.address)
@@ -659,9 +660,9 @@ class EnrollmentStorageTest {
             }
 
             migration.runMigrationsAndValidate(
-                name, 7, true, HISTORY_MIGRATION, TRANSFER_ATTEMPT_MIGRATION,
+                name, 8, true, HISTORY_MIGRATION, TRANSFER_ATTEMPT_MIGRATION,
                 WALLET_SYNC_MIGRATION, TRANSFER_RESERVATION_MIGRATION, AUTOMATIC_AML_MIGRATION,
-                WALLET_HISTORY_INDEX_MIGRATION,
+                WALLET_HISTORY_INDEX_MIGRATION, WALLET_SYNC_STATUS_MIGRATION,
             ).close()
 
             val upgraded = Room.databaseBuilder(context, AppDatabase::class.java, name).build()

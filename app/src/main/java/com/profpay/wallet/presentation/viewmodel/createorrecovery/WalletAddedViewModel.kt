@@ -2,12 +2,10 @@ package com.profpay.wallet.presentation.viewmodel.createorrecovery
 
 import android.content.ContentResolver
 import android.net.Uri
-import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.profpay.core.network.exception.ApiException
 import com.profpay.core.network.exception.NetworkError
-import com.profpay.core.security.lock.AppLockManager
 import com.profpay.domain.user.exception.UserError
 import com.profpay.domain.user.repository.ProfileAccessRequired
 import com.profpay.domain.user.repository.ProfileMergeOffer
@@ -17,6 +15,10 @@ import com.profpay.domain.wallet.exception.WalletError
 import com.profpay.domain.wallet.model.GeneratedWalletData
 import com.profpay.domain.wallet.model.RecoveryResult
 import com.profpay.wallet.initializer.DeviceUnavailable
+import com.profpay.wallet.security.DocumentAccessExpired
+import com.profpay.wallet.security.WalletDocumentAccess
+import com.profpay.wallet.security.WalletDocumentAccess.Request
+import com.profpay.wallet.security.WalletDocumentAccess.Session
 import com.profpay.wallet.wallet.WalletLocalSaveFailed
 import com.profpay.wallet.wallet.WalletOnboarding
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -61,9 +63,9 @@ sealed interface WalletCreationState {
 }
 
 @HiltViewModel
-class WalletAddedViewModel @Inject constructor(
+class WalletAddedViewModel @Inject internal constructor(
     private val onboarding: WalletOnboarding,
-    private val lock: AppLockManager,
+    private val documentAccess: WalletDocumentAccess,
 ) : ViewModel() {
 
     // У создания и восстановления свои записи в стеке навигации и свои экземпляры ViewModel.
@@ -110,18 +112,29 @@ class WalletAddedViewModel @Inject constructor(
 
     internal fun restoreFromFile(
         recovery: RecoveryResult.Success,
+        session: Session,
         resolver: ContentResolver,
         uri: Uri,
         password: CharArray,
-    ) = attemptRecovery(recovery, document = WalletOnboarding.RecoveryDocument(resolver, uri, password))
+    ) = attemptRecovery(recovery, document = WalletOnboarding.RecoveryDocument(session, resolver, uri, password))
 
-    internal fun documentLaunched() = lock.documentLaunched(SystemClock.elapsedRealtime())
+    internal fun documentLaunched(): Request? = documentAccess.begin()
 
-    internal fun documentReturned() = lock.documentReturned()
+    internal fun documentReturned(request: Request) = documentAccess.returned(request)
+
+    internal fun documentCancelled(request: Request) = documentAccess.cancel(request)
+
+    internal fun canUseDocument(session: Session) = documentAccess.isCurrent(session)
+
+    internal suspend fun awaitDocumentInvalidation(session: Session) = documentAccess.awaitInvalidation(session)
+
+    internal suspend fun awaitDocumentSession(request: Request): Session? = try {
+        documentAccess.awaitSession(request)
+    } catch (_: DocumentAccessExpired) {
+        null
+    }
 
     internal fun documentUnavailable() {
-        lock.cancelDocumentReturn()
-
         val failure = _creation.value as? WalletCreationState.Failed ?: return
         if (!failure.canOpenRecoveryFile) return
 
@@ -155,7 +168,7 @@ class WalletAddedViewModel @Inject constructor(
             consent != null -> previous === consent && consent.address == root
             previous is WalletCreationState.MergeRequired -> false
             approvedMerge != null && approvedMerge?.address != root -> false
-            document != null -> failure?.canOpenRecoveryFile == true
+            document != null -> failure?.canOpenRecoveryFile == true && documentAccess.isCurrent(document.access)
             else -> previous == WalletCreationState.Ready || retry
         }
 
@@ -178,6 +191,17 @@ class WalletAddedViewModel @Inject constructor(
             )
         } catch (cancelled: CancellationException) {
             throw cancelled
+        } catch (_: DocumentAccessExpired) {
+            val interrupted = checkNotNull(failure)
+            _creation.value = WalletCreationState.Failed(
+                title = "Выбор файла прерван",
+                message = "Откройте проводник заново.",
+                retryable = true,
+                profileAdmission = interrupted.profileAdmission,
+                allowRecoveryFile = interrupted.allowRecoveryFile,
+                mergeApproval = interrupted.mergeApproval,
+                filePickerFailed = true,
+            )
         } catch (required: ProfileMergeRequired) {
             approvedMerge = null
             _creation.value = WalletCreationState.MergeRequired(checkNotNull(root), required.offer)

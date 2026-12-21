@@ -2,7 +2,6 @@ package com.profpay.wallet.wallet
 
 import android.content.ContentResolver
 import android.net.Uri
-import com.profpay.core.security.lock.AppLockManager
 import com.profpay.domain.user.model.local.UserProfile
 import com.profpay.domain.wallet.ActiveWalletManager
 import com.profpay.domain.wallet.model.GeneratedWalletData
@@ -12,6 +11,7 @@ import com.profpay.domain.wallet.model.WalletAddressesData
 import com.profpay.domain.wallet.repository.WalletCreationRepository
 import com.profpay.domain.wallet.repository.WalletEnrollment
 import com.profpay.wallet.security.ProfileRecoveryFile
+import com.profpay.wallet.security.WalletDocumentAccess
 import java.io.IOException
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
@@ -19,16 +19,21 @@ import kotlinx.coroutines.flow.first
 
 internal class WalletLocalSaveFailed(cause: Exception) : Exception(cause)
 
-class WalletOnboarding @Inject constructor(
+class WalletOnboarding @Inject internal constructor(
     private val enrollment: WalletEnrollment,
     private val storage: WalletCreationRepository,
     private val wallets: ActiveWalletManager,
     private val recoveryFile: ProfileRecoveryFile,
-    private val lock: AppLockManager,
+    private val documentAccess: WalletDocumentAccess,
 ) {
     internal enum class NextStep { Ready, ChooseWallet }
 
-    internal class RecoveryDocument(val resolver: ContentResolver, val uri: Uri, val password: CharArray) {
+    internal class RecoveryDocument(
+        val access: WalletDocumentAccess.Session,
+        val resolver: ContentResolver,
+        val uri: Uri,
+        val password: CharArray,
+    ) {
         fun clearPassword() = password.fill('\u0000')
     }
 
@@ -54,14 +59,17 @@ class WalletOnboarding @Inject constructor(
             }
 
             is RecoveryResult.Success.Import -> {
-                val code = document?.let { openRecoveryFile(it) }
-                save(
-                    recovery.addressData.toWalletAddressesData(),
-                    importing = true,
-                    owner = recovery.userId,
-                    recoveryCode = code,
-                    mergeToken = mergeToken,
-                )
+                val data = recovery.addressData.toWalletAddressesData()
+                if (document == null) {
+                    save(data, importing = true, owner = recovery.userId, mergeToken = mergeToken)
+                } else {
+                    documentAccess.whileCurrent(document.access) {
+                        val code = recoveryFile.open(document.resolver, document.uri, document.password)
+                        documentAccess.requireCurrent(document.access)
+
+                        save(data, importing = true, owner = recovery.userId, recoveryCode = code, mergeToken = mergeToken)
+                    }
+                }
             }
         }
 
@@ -72,11 +80,6 @@ class WalletOnboarding @Inject constructor(
 
     internal fun discardVerification() {
         verified = null
-    }
-
-    private suspend fun openRecoveryFile(document: RecoveryDocument): String {
-        if (lock.requiresUnlock()) lock.isLocked.first { !it }
-        return recoveryFile.open(document.resolver, document.uri, document.password)
     }
 
     private suspend fun selectIfNeeded(id: Long): NextStep {

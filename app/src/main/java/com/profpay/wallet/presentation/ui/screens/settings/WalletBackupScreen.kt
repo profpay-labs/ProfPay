@@ -2,7 +2,6 @@ package com.profpay.wallet.presentation.ui.screens.settings
 
 import android.content.ActivityNotFoundException
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
@@ -46,6 +45,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import com.profpay.wallet.R
 import com.profpay.wallet.presentation.ui.connection.LocalConnection
+import com.profpay.wallet.presentation.ui.shared.rememberDocumentLauncher
 import com.profpay.wallet.presentation.ui.feature.createOrRecoveryWallet.ProfileMergeSheet
 import com.profpay.wallet.presentation.ui.feature.settings.DeviceAccessSheet
 import com.profpay.wallet.presentation.ui.feature.settings.DeviceNote
@@ -65,10 +65,8 @@ internal fun WalletBackupScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val create = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("application/octet-stream"), viewModel::saveDocumentReturned,
-    )
-    val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument(), viewModel::openDocumentReturned)
+    val create = rememberDocumentLauncher(ActivityResultContracts.CreateDocument("application/octet-stream"))
+    val open = rememberDocumentLauncher(ActivityResultContracts.OpenDocument())
 
     DisposableEffect(viewModel) {
         onDispose { viewModel.leaveScreen() }
@@ -77,15 +75,20 @@ internal fun WalletBackupScreen(
     LaunchedEffect(viewModel, lifecycle) {
         viewModel.start(restoreOnly)
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            viewModel.picker.collect { request ->
-                if (!viewModel.documentLaunched(request.create)) return@collect
+            viewModel.picker.collect { pick ->
+                val request = viewModel.documentLaunched(pick) ?: return@collect
+                val abandoned = { viewModel.pickerFailed(pick, request) }
 
                 try {
-                    if (request.create) create.launch(request.name) else open.launch(arrayOf("*/*"))
+                    if (pick.create) {
+                        create.launch(pick.name, abandoned) { viewModel.documentReturned(pick, request, it) }
+                    } else {
+                        open.launch(arrayOf("*/*"), abandoned) { viewModel.documentReturned(pick, request, it) }
+                    }
                 } catch (_: ActivityNotFoundException) {
-                    viewModel.pickerFailed(request.create)
+                    viewModel.pickerFailed(pick, request)
                 } catch (_: SecurityException) {
-                    viewModel.pickerFailed(request.create)
+                    viewModel.pickerFailed(pick, request)
                 }
             }
         }

@@ -10,6 +10,7 @@ import androidx.room.Update
 import androidx.room.Upsert
 import com.profpay.core.database.entities.wallet.HistoryCursor
 import com.profpay.core.database.entities.wallet.TransactionEntity
+import com.profpay.core.database.entities.wallet.TransactionStatusCode
 import com.profpay.core.database.models.TransactionModel
 import kotlinx.coroutines.flow.Flow
 
@@ -62,11 +63,7 @@ interface TransactionsDao {
     suspend fun recordIncoming(row: TransactionEntity, enqueueAml: Boolean = false): Boolean {
         // История и push могут прийти в любом порядке. AML и активацию запускаем один раз на транзакцию.
         val existing = events(row.txId, row.walletId)
-        if (row.eventKey.isNotEmpty()) {
-            mergeConfirmed(row)
-        } else if (existing.isEmpty()) {
-            insertRow(row)
-        }
+        mergeConfirmed(row, existing)
         if (existing.any { it.incomingClaimed }) return false
         markIncomingClaimed(row.txId, row.walletId)
 
@@ -78,35 +75,41 @@ interface TransactionsDao {
     }
 
     @Transaction
-    suspend fun mergeConfirmed(row: TransactionEntity) {
-        require(row.eventKey.isNotBlank())
-        val rows = events(row.txId, row.walletId)
-        if (rows.any { it.eventKey == row.eventKey }) return
-        val previous = rows.singleOrNull {
-            it.eventKey.isEmpty() && it.tokenName == row.tokenName &&
-                it.senderAddress == row.senderAddress && it.receiverAddress == row.receiverAddress
-        }
+    suspend fun mergeConfirmed(row: TransactionEntity): Boolean =
+        mergeConfirmed(row, events(row.txId, row.walletId))
+
+    private suspend fun mergeConfirmed(row: TransactionEntity, rows: List<TransactionEntity>): Boolean {
+        val hasEventKey = row.eventKey.isNotEmpty()
+        if (hasEventKey && rows.any { it.eventKey == row.eventKey }) return false
+
+        val matching = rows.filter { it.matchesTransfer(row) }
+        if (!hasEventKey && matching.any { !it.isUnindexed() }) return false
+
+        val previous = matching.firstOrNull { it.isUnindexed() }
         if (previous == null) {
-            insertRow(row)
-        } else {
-            updateRow(
-                row.copy(
-                    transactionId = previous.transactionId,
-                    isProcessed = previous.isProcessed,
-                    status = if (previous.status == "ONLY_MAIN") previous.status else row.status,
-                    incomingClaimed = previous.incomingClaimed,
-                    serverResponseReceived = previous.serverResponseReceived,
-                    commission = previous.commission,
-                ),
-            )
+            insertRow(row.copy(eventKey = row.eventKey.ifEmpty { row.unindexedKey() }))
+            return true
         }
+
+        if (!hasEventKey && previous.statusCode == TransactionStatusCode.SUCCESS.index) return false
+
+        // Обновляем строку на месте: её ID уже может использоваться в деталях и заявках.
+        updateRow(
+            row.copy(
+                eventKey = row.eventKey.ifEmpty { previous.eventKey },
+                transactionId = previous.transactionId,
+                isProcessed = previous.isProcessed,
+                status = if (previous.status == "ONLY_MAIN") previous.status else row.status,
+                incomingClaimed = previous.incomingClaimed,
+                serverResponseReceived = previous.serverResponseReceived,
+                commission = previous.commission,
+            ),
+        )
+        return true
     }
 
     @Query("SELECT EXISTS(SELECT * FROM transactions WHERE tx_id = :txid)")
     suspend fun transactionExistsViaTxid(txid: String): Int
-
-    @Query("SELECT EXISTS(SELECT * FROM transactions WHERE tx_id = :txid AND status_code = 0)")
-    suspend fun isTransactionPending(txid: String): Boolean
 
     @Query(
         """
@@ -192,13 +195,6 @@ interface TransactionsDao {
     @Query("SELECT * FROM transactions WHERE tx_id = :txId ORDER BY transaction_id LIMIT 1")
     suspend fun getTransactionByTxId(txId: String): TransactionEntity
 
-    @Query("UPDATE transactions SET status_code = :statusCode, timestamp = :timestamp WHERE tx_id = :txid")
-    suspend fun updateStatusAndTimestampByTxId(
-        statusCode: Int,
-        timestamp: Long,
-        txid: String,
-    )
-
     @Query("SELECT EXISTS(SELECT * FROM transactions WHERE tx_id = :txid AND status_code = 1)")
     suspend fun isTransactionSuccessful(txid: String): Boolean
 
@@ -213,3 +209,16 @@ data class NotificationTransfer(
     val outgoing: Boolean?,
     val incoming: Boolean?,
 )
+
+private const val UNINDEXED_EVENT_PREFIX = "unindexed:"
+
+private fun TransactionEntity.isUnindexed(): Boolean =
+    eventKey.isEmpty() || eventKey.startsWith(UNINDEXED_EVENT_PREFIX)
+
+private fun TransactionEntity.matchesTransfer(other: TransactionEntity): Boolean =
+    tokenName == other.tokenName && senderAddress == other.senderAddress &&
+        receiverAddress == other.receiverAddress && amount == other.amount
+
+// Резервный список TRC-20 не содержит номер лога. Ключ хранится до прихода точного события.
+private fun TransactionEntity.unindexedKey(): String =
+    "$UNINDEXED_EVENT_PREFIX$tokenName:$senderAddress:$receiverAddress:$amount"
