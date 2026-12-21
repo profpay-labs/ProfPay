@@ -3,7 +3,11 @@ package com.profpay.wallet.presentation.ui.feature.wallet.walletInfo
 import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -17,8 +21,11 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
+import com.profpay.core.network.monitor.ConnectionState
 import com.profpay.domain.transfer.model.TransferOutcome
 import com.profpay.domain.transfer.model.WalletHistoryStatus
+import com.profpay.wallet.presentation.ui.connection.ConnectionHost
+import com.profpay.wallet.presentation.ui.connection.LocalConnection
 import com.profpay.wallet.presentation.ui.theme.WalletNavigationBottomBarTheme
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -52,8 +59,33 @@ class WalletSyncStatusTest {
             dark = true
             state = state.copy(unavailable = true)
         }
-        compose.onNodeWithText("Нет связи · Данные на ", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("История на ", substring = true).assertIsDisplayed()
         capture("sync-dark.png")
+    }
+
+    @Test
+    fun historyAndBalanceWarningsLeaveOtherActionsAvailable() {
+        var opened = 0
+        var state by mutableStateOf(WalletHistoryStatus(unavailable = true))
+        compose.setContent {
+            WalletNavigationBottomBarTheme(compose.activity, false) {
+                ConnectionHost(ConnectionState(), onRetry = {}) {
+                    Column {
+                        val connection = LocalConnection.current
+                        WalletSyncStatus(state, MaterialTheme.colorScheme.onSurface)
+                        TextButton(onClick = { connection.whenOnline { opened++ } }) { Text("Перейти к переводу") }
+                    }
+                }
+            }
+        }
+
+        compose.onNodeWithText("Не удалось обновить историю").assertIsDisplayed()
+        compose.onNodeWithText("Перейти к переводу").performClick()
+
+        compose.runOnIdle { state = WalletHistoryStatus(balanceUnavailable = true) }
+        compose.onNodeWithText("Не удалось обновить балансы").assertIsDisplayed()
+        compose.onNodeWithText("Перейти к переводу").performClick()
+        compose.runOnIdle { assertEquals(2, opened) }
     }
 
     @Test

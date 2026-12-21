@@ -1,5 +1,9 @@
 package com.profpay.data.wallet.repository.local
 
+import androidx.paging.Pager
+import androidx.paging.PagingConfig
+import androidx.paging.PagingData
+import androidx.paging.map
 import com.profpay.core.database.dao.TransactionsDao
 import com.profpay.data.wallet.local.mapper.TransactionMapper.toDomain
 import com.profpay.data.wallet.local.mapper.TransactionMapper.toEntity
@@ -20,21 +24,34 @@ class TransactionLocalRepositoryImpl @Inject constructor(
     override suspend fun insertIfMissing(transaction: Transaction): Boolean =
         transactionsDao.insertIfMissing(transaction.toEntity())
 
-    override suspend fun recordIncoming(transaction: Transaction, eventKey: String): Boolean =
-        transactionsDao.recordIncoming(transaction.toEntity().copy(eventKey = eventKey))
+    override suspend fun recordIncoming(transaction: Transaction, eventKey: String, enqueueAml: Boolean): Boolean =
+        transactionsDao.recordIncoming(transaction.toEntity().copy(eventKey = eventKey), enqueueAml)
 
     override suspend fun countByTxId(txId: String): Int {
         return transactionsDao.transactionExistsViaTxid(txId)
     }
 
-    override fun observeAllByWalletId(walletId: Long): Flow<List<TransactionSummary>> {
-        return transactionsDao.getAllRelatedTransactionsFlow(walletId)
+    override fun observeRecent(walletId: Long): Flow<List<TransactionSummary>> {
+        return transactionsDao.observeRecentTransactions(walletId)
             .map { list -> list.map { it.toDomain() } }
     }
 
-    override fun observeById(transactionId: Long): Flow<Transaction> {
+    override fun historyPages(walletId: Long): Flow<PagingData<TransactionSummary>> {
+        return Pager(
+            config = PagingConfig(
+                pageSize = 40,
+                initialLoadSize = 40,
+                prefetchDistance = 10,
+                enablePlaceholders = false,
+                maxSize = 200,
+            ),
+            pagingSourceFactory = { transactionsDao.pageTransactions(walletId) },
+        ).flow.map { page -> page.map { it.toDomain() } }
+    }
+
+    override fun observeById(transactionId: Long): Flow<Transaction?> {
         return transactionsDao.getTransactionFlowById(transactionId)
-            .map { it.toDomain() }
+            .map { it?.toDomain() }
     }
 
     override suspend fun getByTxId(txId: String): Transaction {

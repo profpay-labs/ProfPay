@@ -66,16 +66,12 @@ internal val LocalConnection = compositionLocalOf { ConnectionUi(null, {}, {}) }
 internal val ConnectionIssue.title: String
     get() = when (this) {
         ConnectionIssue.Internet -> "Нет интернета"
-        ConnectionIssue.Server -> "Сервер ProfPay недоступен"
-        ConnectionIssue.Tron -> "Нет связи с нодой TRON"
         ConnectionIssue.Profile -> "Профиль не синхронизирован"
     }
 
 internal val ConnectionIssue.message: String
     get() = when (this) {
         ConnectionIssue.Internet -> "Проверьте Wi-Fi или мобильный интернет."
-        ConnectionIssue.Server -> "Интернет есть, но сервер ProfPay не отвечает."
-        ConnectionIssue.Tron -> "Пока нет ответа от TRON, баланс может быть устаревшим."
         ConnectionIssue.Profile -> "Для сетевых операций нужно восстановить связь с профилем."
     }
 
@@ -99,7 +95,7 @@ internal fun ConnectionHost(
     content: @Composable () -> Unit,
 ) {
     val profile = profileRestore?.takeIf { state.profilePending && it != ProfileRestoreState.Restored }
-    val issue = if (profile != null && state.internet) ConnectionIssue.Profile else state.issue
+    val issue = state.issue
 
     var details by remember(profileRestore != null) { mutableStateOf<Details?>(null) }
     val successes = remember { SuccessCapsules() }

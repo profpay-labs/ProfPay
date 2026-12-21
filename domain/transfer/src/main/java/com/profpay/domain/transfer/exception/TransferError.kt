@@ -5,6 +5,10 @@ sealed class TransferError : Exception() {
         override val message: String = "The sending wallet is not active"
     }
 
+    data object ConfirmationExpired : TransferError() {
+        override val message: String = "The transfer confirmation has expired"
+    }
+
 
     data object TokenNotFound : TransferError() {
         override val message: String = "Token not found"

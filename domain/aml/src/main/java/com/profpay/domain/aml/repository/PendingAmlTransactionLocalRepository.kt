@@ -11,7 +11,7 @@ interface PendingAmlTransactionLocalRepository {
      * Вставить новую ожидающую транзакцию.
      * @return ID вставленной записи
      */
-    suspend fun insert(pendingTransaction: PendingAmlTransactionLocal): Long
+    suspend fun insert(pendingTransaction: PendingAmlTransactionLocal, automatic: Boolean = false): Long
 
     /**
      * Отметить транзакцию как успешную.

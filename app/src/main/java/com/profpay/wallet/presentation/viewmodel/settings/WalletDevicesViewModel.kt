@@ -5,15 +5,16 @@ import android.net.Uri
 import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.profpay.core.network.auth.WalletAuthProvider
+import com.profpay.core.network.exception.ApiException
 import com.profpay.core.network.monitor.NetworkMonitor
 import com.profpay.core.security.lock.AppLockManager
 import com.profpay.domain.user.model.DeviceStatus
 import com.profpay.domain.user.model.PendingProfileDevice
-import com.profpay.domain.user.repository.ProfileProtectionRepository
-import com.profpay.domain.wallet.ActiveWalletManager
-import com.profpay.wallet.security.ProfileRecoveryFile
+import com.profpay.wallet.security.WalletDeviceAccess
+import com.profpay.wallet.security.WalletDeviceAccess.Document
+import com.profpay.wallet.security.WalletDeviceAccess.Session
 import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -22,14 +23,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import javax.inject.Inject
-import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 internal enum class DeviceFeedback {
     LoginAllowed,
@@ -38,6 +37,11 @@ internal enum class DeviceFeedback {
     MergeDenied,
     LoginRecognized,
     DecisionUnconfirmed,
+    RecoverySaved,
+    RecoveryUnconfirmed,
+    RecoveryWriteFailed,
+    RecoveryFirstDeviceRequired,
+    RecoveryTrustedDeviceRequired,
 }
 
 internal data class DevicesState(
@@ -45,177 +49,197 @@ internal data class DevicesState(
     val busy: Boolean = false,
     val error: Boolean = false,
     val feedback: DeviceFeedback? = null,
+    val session: Session? = null,
 )
 
 @HiltViewModel
 class WalletDevicesViewModel @Inject constructor(
-    private val devices: ProfileProtectionRepository,
-    private val wallets: ActiveWalletManager,
-    private val auth: WalletAuthProvider,
+    private val access: WalletDeviceAccess,
     private val lock: AppLockManager,
     private val network: NetworkMonitor,
-    private val recoveryFile: ProfileRecoveryFile,
 ) : ViewModel() {
     private val requests = Mutex()
-    private val mutableState = MutableStateFlow(DevicesState())
+    private val mutableState = MutableStateFlow(DevicesState(session = access.currentSession()))
     internal val state = mutableState.asStateFlow()
     internal val locked = lock.isLocked
 
+    init {
+        viewModelScope.launch {
+            access.sessions.collect { resetForCurrentSession() }
+        }
+    }
+
     // Запускается только для открытого приложения. Доставка push от этого цикла не зависит.
     internal suspend fun observe() {
-        var observedWallet: Long? = null
+        combine(access.sessions, network.isConnected, ::Pair).distinctUntilChanged().collectLatest { (session, online) ->
+            resetForCurrentSession()
+            if (session == null || !access.isCurrent(session)) return@collectLatest
 
-        combine(wallets.activeWalletIdFlow, locked, network.isConnected) { id, blocked, online ->
-            if (blocked || id <= 0) null else id to online
-        }.distinctUntilChanged().collectLatest { session ->
-            if (session == null || observedWallet != session.first) {
-                observedWallet = session?.first
-                mutableState.value = DevicesState()
-            }
-            if (session == null) return@collectLatest
-
-            if (!session.second) {
+            if (!online) {
                 mutableState.update { it.copy(error = true) }
                 return@collectLatest
             }
 
             while (currentCoroutineContext().isActive) {
-                fetch(session.first)
-                delay(60_000.milliseconds)
+                fetch(session)
+                delay(60.seconds)
             }
         }
     }
 
-    internal fun refresh(acknowledge: String? = null) {
-        if (state.value.busy || locked.value) return
+    internal fun refresh(acknowledge: String? = null, session: Session? = access.currentSession()) {
+        resetForCurrentSession()
+        if (session == null || !access.isCurrent(session) || state.value.busy) return
 
-        val walletId = wallets.activeWalletId
-        viewModelScope.launch { fetch(walletId, acknowledge) }
+        viewModelScope.launch { fetch(session, acknowledge) }
     }
 
-    internal fun documentLaunched() = lock.documentLaunched(SystemClock.elapsedRealtime())
+    internal fun documentLaunched(session: Session?): Document? {
+        val wallet = state.value.status?.wallet ?: return null
+        if (session == null || state.value.session != session || state.value.busy) return null
+
+        val document = access.prepareDocument(session, wallet) ?: return null
+        lock.documentLaunched(SystemClock.elapsedRealtime())
+
+        return document
+    }
 
     internal fun documentReturned() = lock.documentReturned()
 
     internal fun documentCancelled() = lock.cancelDocumentReturn()
 
-    internal suspend fun saveRecoveryFile(
+    internal suspend fun awaitDocumentSession(document: Document): Session? = try {
+        access.awaitDocumentSession(document)
+    } catch (_: WalletDeviceAccess.SessionEnded) {
+        null
+    }
+
+    internal fun saveRecoveryFile(
+        session: Session,
+        document: Document,
         resolver: ContentResolver,
         uri: Uri,
         password: CharArray,
-        expectedWallet: String,
     ) {
-        try {
-            if (lock.requiresUnlock()) lock.isLocked.first { !it }
-            check(auth.awaitWalletAddress(wallets.activeWalletId) == expectedWallet)
-
-            val code = recoveryFile.save(resolver, uri, password)
+        val job = viewModelScope.launch {
             requests.withLock {
-                check(!lock.requiresUnlock() && auth.getWalletAddress() == expectedWallet)
-                devices.setRecoveryFile(code)
+                resetForCurrentSession()
+                if (!access.isCurrent(session)) return@withLock
+
+                val shown = state.value.status ?: return@withLock
+                mutableState.update { it.copy(busy = true, error = false) }
+                try {
+                    val result = access.register(session, document, shown, resolver, uri, password)
+                    val feedback = if (result.confirmed) DeviceFeedback.RecoverySaved else DeviceFeedback.RecoveryUnconfirmed
+                    publish(session, result, feedback)
+                } catch (_: WalletDeviceAccess.SessionEnded) {
+                    resetForCurrentSession()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    showFailure(session, recoveryFailure(failure))
+                } finally {
+                    finish(session)
+                }
             }
-            fetch(wallets.activeWalletId)
-        } finally {
-            password.fill('\u0000')
+        }
+
+        job.invokeOnCompletion { password.fill('\u0000') }
+    }
+
+    internal fun dismissFeedback(session: Session?) {
+        if (session != null && access.isCurrent(session)) {
+            mutableState.update { it.copy(feedback = null) }
         }
     }
 
-    internal fun dismissFeedback() {
-        mutableState.update { it.copy(feedback = null) }
-    }
-
-    internal fun decideDevice(request: PendingProfileDevice, approve: Boolean) {
-        if (state.value.busy || locked.value) return
-
-        val walletId = wallets.activeWalletId
-        val pending = state.value.status?.pendingDevices ?: return
-        val id = request.id
-
-        // За время свайпа список мог обновиться. Нельзя подтвердить изменившийся запрос тем же жестом.
-        if (pending.singleOrNull { it.id == id } != request) return
-
-        val merging = request.mergeToken != null
-
-        if (merging && approve && request.mergeTarget.isNullOrBlank()) return
-
-        val result = when {
-            merging && approve -> DeviceFeedback.MergeAllowed
-            merging -> DeviceFeedback.MergeDenied
-            approve -> DeviceFeedback.LoginAllowed
-            else -> DeviceFeedback.LoginDenied
+    internal fun decideDevice(session: Session?, request: PendingProfileDevice, approve: Boolean) {
+        resetForCurrentSession()
+        val shown = state.value.status ?: return
+        if (session == null || !access.isCurrent(session) || state.value.busy || !access.canDecide(shown, request, approve)) {
+            return
         }
 
-        mutableState.update { it.copy(busy = true) }
+        mutableState.update { it.copy(busy = true, error = false) }
         viewModelScope.launch {
             try {
                 requests.withLock {
-                    if (locked.value || wallets.activeWalletId != walletId) return@launch
+                    val result = access.decide(session, shown, request, approve)
+                    val feedback = when {
+                        !result.confirmed -> DeviceFeedback.DecisionUnconfirmed
+                        request.mergeToken != null && approve -> DeviceFeedback.MergeAllowed
+                        request.mergeToken != null -> DeviceFeedback.MergeDenied
+                        approve -> DeviceFeedback.LoginAllowed
+                        else -> DeviceFeedback.LoginDenied
+                    }
 
-                    val status = state.value.status ?: return@launch
-
-                    if (request !in status.pendingDevices || auth.getWalletAddress() != status.wallet) return@launch
-
-                    devices.decideDevice(id, approve, request.mergeToken)
-
-                    if (locked.value || wallets.activeWalletId != walletId) return@launch
-
-                    // Если обновление списка не пройдёт, уже обработанный запрос не должен появиться снова.
-                    val remaining = status.pendingDevices.filterNot { it.id == id }
-                    mutableState.update { it.copy(status = status.copy(pendingDevices = remaining), feedback = result) }
+                    publish(session, result, feedback)
                 }
-
-                fetch(walletId)
+            } catch (_: WalletDeviceAccess.SessionEnded) {
+                resetForCurrentSession()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                if (wallets.activeWalletId == walletId && !locked.value) {
-                    mutableState.update { it.copy(error = true, feedback = DeviceFeedback.DecisionUnconfirmed) }
-                }
+                showFailure(session, DeviceFeedback.DecisionUnconfirmed)
             } finally {
-                if (wallets.activeWalletId == walletId) mutableState.update { it.copy(busy = false) }
+                finish(session)
             }
         }
     }
 
-    private suspend fun fetch(walletId: Long, acknowledge: String? = null) = requests.withLock {
-        if (locked.value || wallets.activeWalletId != walletId || walletId <= 0) return@withLock
+    private suspend fun fetch(session: Session, acknowledge: String? = null) = requests.withLock {
+        resetForCurrentSession()
+        if (!access.isCurrent(session) || state.value.busy) return@withLock
+
         mutableState.update { it.copy(busy = true, error = false) }
-
         try {
-            val root = checkNotNull(auth.awaitWalletAddress(walletId))
+            val response = access.load(session, state.value.status, acknowledge) ?: return@withLock
 
-            if (acknowledge != null) {
-                val status = state.value.status ?: return@withLock
-
-                if (status.wallet != root || status.alerts.none { it.id == acknowledge }) return@withLock
-            }
-
-            val response = devices.load(acknowledge)
-            check(response.wallet == root && response.devices.count { it.current } == 1)
-
-            if (!locked.value && wallets.activeWalletId == walletId && auth.getWalletAddress() == root) {
-                val recognized = acknowledge != null && response.alerts.none { it.id == acknowledge }
+            if (access.isCurrent(session)) {
                 mutableState.update { current ->
                     val feedback = when {
-                        recognized -> DeviceFeedback.LoginRecognized
-                        acknowledge != null -> DeviceFeedback.DecisionUnconfirmed
-                        else -> current.feedback
+                        acknowledge == null -> current.feedback
+                        response.alerts.none { it.id == acknowledge } -> DeviceFeedback.LoginRecognized
+                        else -> DeviceFeedback.DecisionUnconfirmed
                     }
 
-                    DevicesState(status = response, feedback = feedback)
+                    current.copy(status = response, feedback = feedback)
                 }
             }
+        } catch (_: WalletDeviceAccess.SessionEnded) {
+            resetForCurrentSession()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            if (!locked.value && wallets.activeWalletId == walletId) {
-                mutableState.update {
-                    val feedback = if (acknowledge != null) DeviceFeedback.DecisionUnconfirmed else it.feedback
-                    it.copy(error = true, feedback = feedback)
-                }
-            }
+            val feedback = if (acknowledge != null) DeviceFeedback.DecisionUnconfirmed else state.value.feedback
+            showFailure(session, feedback)
         } finally {
-            mutableState.update { it.copy(busy = false) }
+            finish(session)
         }
+    }
+
+    private fun publish(session: Session, result: WalletDeviceAccess.Update, feedback: DeviceFeedback) {
+        if (access.isCurrent(session)) {
+            mutableState.update { it.copy(status = result.status, error = !result.refreshed, feedback = feedback) }
+        }
+    }
+
+    private fun showFailure(session: Session, feedback: DeviceFeedback?) {
+        if (access.isCurrent(session)) mutableState.update { it.copy(error = true, feedback = feedback) }
+    }
+
+    private fun finish(session: Session) {
+        if (access.isCurrent(session)) mutableState.update { it.copy(busy = false) }
+    }
+
+    private fun resetForCurrentSession() {
+        val session = access.currentSession()
+        mutableState.update { if (it.session == session) it else DevicesState(session = session) }
+    }
+
+    private fun recoveryFailure(failure: Exception): DeviceFeedback = when ((failure as? ApiException)?.errorCode) {
+        "PROFILE_FIRST_DEVICE_REQUIRED" -> DeviceFeedback.RecoveryFirstDeviceRequired
+        "PROFILE_DEVICE_REQUIRED" -> DeviceFeedback.RecoveryTrustedDeviceRequired
+        else -> DeviceFeedback.RecoveryWriteFailed
     }
 }

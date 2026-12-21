@@ -10,7 +10,11 @@ import javax.inject.Singleton
 class AppLockManager @Inject constructor(
     private val pinManager: PinManager,
 ) {
-    class UnlockedSession internal constructor()
+    class UnlockedSession internal constructor(val returnedDocument: DocumentReturn? = null)
+
+    class DocumentReturn internal constructor(internal val startedAt: Long) {
+        internal var returned = false
+    }
 
     private val _isLocked = MutableStateFlow(true)
     val isLocked = _isLocked.asStateFlow()
@@ -19,39 +23,52 @@ class AppLockManager @Inject constructor(
     val unlockedSession = _unlockedSession.asStateFlow()
 
     // Только в памяти процесса. Запуск и результат приходят в главном потоке Activity.
-    private var pickerStartedAt: Long? = null
-    private var pickerReturned = false
+    private val _pendingDocument = MutableStateFlow<DocumentReturn?>(null)
+    val pendingDocument = _pendingDocument.asStateFlow()
 
     fun lock() {
         cancelDocumentReturn()
         closeSession()
     }
 
-    fun unlock() {
-        cancelDocumentReturn()
+    fun unlock() = openSession()
+
+    private fun openSession(document: DocumentReturn? = null) {
         _isLocked.value = false
-        if (_unlockedSession.value == null) _unlockedSession.value = UnlockedSession()
+        if (_unlockedSession.value == null) _unlockedSession.value = UnlockedSession(document)
+
+        cancelDocumentReturn()
     }
 
     fun documentLaunched(elapsedMillis: Long) {
-        if (!_isLocked.value) {
-            pickerStartedAt = elapsedMillis
-            pickerReturned = false
-        }
+        beginDocumentReturn(elapsedMillis)
+    }
+
+    fun beginDocumentReturn(elapsedMillis: Long): DocumentReturn? {
+        if (_isLocked.value) return null
+
+        return DocumentReturn(elapsedMillis).also { _pendingDocument.value = it }
     }
 
     fun documentReturned() {
-        pickerReturned = pickerStartedAt != null
+        _pendingDocument.value?.let(::documentReturned)
+    }
+
+    fun documentReturned(document: DocumentReturn) {
+        if (_pendingDocument.value === document) document.returned = true
     }
 
     fun cancelDocumentReturn() {
-        pickerStartedAt = null
-        pickerReturned = false
+        _pendingDocument.value = null
+    }
+
+    fun cancelDocumentReturn(document: DocumentReturn) {
+        if (_pendingDocument.value === document) _pendingDocument.value = null
     }
 
     fun onBackground() {
         // Пока открыт проводник, ключи для подписи тоже заблокированы.
-        if (_isLocked.value || pickerReturned) cancelDocumentReturn()
+        if (_isLocked.value || _pendingDocument.value?.returned == true) cancelDocumentReturn()
         closeSession()
     }
 
@@ -61,13 +78,13 @@ class AppLockManager @Inject constructor(
     }
 
     fun onForeground(elapsedMillis: Long, deviceUnlocked: Boolean) {
-        val startedAt = pickerStartedAt
-        val quickReturn = startedAt != null && elapsedMillis - startedAt in 0 until DOCUMENT_TIMEOUT_MS
+        val document = _pendingDocument.value
+        val quickReturn = document != null && elapsedMillis - document.startedAt in 0 until DOCUMENT_TIMEOUT_MS
 
         if (!deviceUnlocked) {
             lock()
-        } else if (pickerReturned && quickReturn) {
-            unlock()
+        } else if (document?.returned == true && quickReturn) {
+            openSession(document)
         } else {
             cancelDocumentReturn()
         }

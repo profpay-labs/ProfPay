@@ -198,6 +198,7 @@ class ForegroundSyncTest {
             backups = lazyBackups,
             initializer = initializer,
             market = market,
+            automaticAml = mockk(relaxUnitFun = true),
             ioDispatcher = dispatcher,
         )
 

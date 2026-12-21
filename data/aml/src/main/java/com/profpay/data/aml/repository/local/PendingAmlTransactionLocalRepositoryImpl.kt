@@ -12,9 +12,8 @@ class PendingAmlTransactionLocalRepositoryImpl @Inject constructor(
     private val pendingAmlTransactionDao: PendingAmlTransactionDao,
 ) : PendingAmlTransactionLocalRepository {
 
-    override suspend fun insert(pendingTransaction: PendingAmlTransactionLocal): Long {
-        return pendingAmlTransactionDao.insert(pendingTransaction.toEntity())
-    }
+    override suspend fun insert(pendingTransaction: PendingAmlTransactionLocal, automatic: Boolean): Long =
+        pendingAmlTransactionDao.reservePayment(pendingTransaction.toEntity(), automatic)
 
     override suspend fun markAsSuccessful(txId: String) {
         pendingAmlTransactionDao.markAsSuccessful(txId)

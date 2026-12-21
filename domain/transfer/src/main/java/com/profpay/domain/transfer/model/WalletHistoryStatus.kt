@@ -7,4 +7,5 @@ data class WalletHistoryStatus(
     val requestId: String? = null,
     val refreshing: Boolean = false,
     val reserveHistoryUnavailable: Boolean = false,
+    val balanceUnavailable: Boolean = false,
 )

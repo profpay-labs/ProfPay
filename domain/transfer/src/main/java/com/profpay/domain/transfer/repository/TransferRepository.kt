@@ -11,7 +11,11 @@ interface TransferRepository {
     /**
      * Создать перевод криптовалюты
      */
-    suspend fun createTransfer(params: CreateTransferParams): Result<TransferResult>
+    suspend fun createTransfer(
+        params: CreateTransferParams,
+        walletAddress: String,
+        isAuthorized: () -> Boolean,
+    ): Result<TransferResult>
 
     suspend fun getRequestStatus(requestId: String): Result<TransferRequestStatus>
 

@@ -3,10 +3,12 @@ package com.profpay.core.database.di
 import android.content.Context
 import androidx.room.Room
 import com.profpay.core.common.WalletSpace
+import com.profpay.core.database.AUTOMATIC_AML_MIGRATION
 import com.profpay.core.database.AppDatabase
 import com.profpay.core.database.HISTORY_MIGRATION
 import com.profpay.core.database.TRANSFER_ATTEMPT_MIGRATION
 import com.profpay.core.database.TRANSFER_RESERVATION_MIGRATION
+import com.profpay.core.database.WALLET_HISTORY_INDEX_MIGRATION
 import com.profpay.core.database.WALLET_SYNC_MIGRATION
 import dagger.Module
 import dagger.Provides
@@ -32,5 +34,7 @@ object DatabaseModule {
         TRANSFER_ATTEMPT_MIGRATION,
         WALLET_SYNC_MIGRATION,
         TRANSFER_RESERVATION_MIGRATION,
+        AUTOMATIC_AML_MIGRATION,
+        WALLET_HISTORY_INDEX_MIGRATION,
     ).build()
 }

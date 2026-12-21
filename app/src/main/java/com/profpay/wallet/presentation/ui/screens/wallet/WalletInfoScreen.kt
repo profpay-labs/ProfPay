@@ -6,6 +6,7 @@ import androidx.compose.foundation.pager.PagerState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -14,15 +15,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.unit.dp
-import androidx.core.content.edit
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.paging.compose.collectAsLazyPagingItems
 import com.profpay.wallet.presentation.ui.connection.LocalConnection
 import com.profpay.wallet.presentation.ui.feature.wallet.walletInfo.HorizontalPagerWalletInfoFeature
 import com.profpay.wallet.presentation.ui.feature.wallet.walletInfo.SendAssetSheet
+import com.profpay.wallet.presentation.ui.feature.wallet.walletInfo.WalletHistory
 import com.profpay.wallet.presentation.ui.feature.wallet.walletInfo.WalletInfoCardInfoFeature
 import com.profpay.wallet.presentation.ui.feature.wallet.walletInfo.WalletPartialAlert
-import com.profpay.wallet.presentation.ui.shared.sharedPref
 import com.profpay.wallet.presentation.viewmodel.wallet.WalletInfoViewModel
 import kotlinx.coroutines.launch
 
@@ -34,15 +35,15 @@ fun WalletInfoScreen(
     goToSendWalletInfo: (addressId: Long, tokenName: String) -> Unit,
     goToWalletSystem: () -> Unit,
     goToWalletSystemTRX: () -> Unit,
-    goToWalletSots: () -> Unit,
-    goToTXDetailsScreen: () -> Unit,
+    goToWalletSots: (String) -> Unit,
+    goToTXDetailsScreen: (Long) -> Unit,
 ) {
     val syncStatus by viewModel.syncStatus.collectAsStateWithLifecycle()
     val portfolio by viewModel.portfolio.collectAsStateWithLifecycle()
-    val transactionsByDate by viewModel.transactionsByDate.collectAsStateWithLifecycle()
+    val walletId by viewModel.walletId.collectAsStateWithLifecycle()
+    val recent by viewModel.recentTransactions.collectAsStateWithLifecycle()
     val connection = LocalConnection.current
 
-    val preferences = sharedPref()
     val scope = rememberCoroutineScope()
     var hidden by rememberSaveable { mutableStateOf(false) }
     var showSendAssets by remember { mutableStateOf(false) }
@@ -71,7 +72,7 @@ fun WalletInfoScreen(
         tokens = portfolio.tokens,
         changes = portfolio.changes,
         rate = portfolio.rate,
-        transactions = transactionsByDate,
+        recentTransactions = recent.filter { it.walletId == walletId },
         hidden = hidden,
         refreshing = syncStatus.refreshing && connection.issue == null,
         onRefresh = {
@@ -84,13 +85,13 @@ fun WalletInfoScreen(
         onWalletClick = goToWalletSystem,
         onBack = ::showWallet,
         onShowHistory = { scope.launch { pagerState.animateScrollToPage(1) } },
-        onTokenClick = { name ->
-            preferences.edit { putString("token_name", name) }
-            goToWalletSots()
-        },
-        onTransactionClick = { id ->
-            preferences.edit { putLong("transaction_id", id) }
-            goToTXDetailsScreen()
+        onTokenClick = goToWalletSots,
+        onTransactionClick = goToTXDetailsScreen,
+        history = {
+            key(walletId) {
+                val transactions = viewModel.historyPages.collectAsLazyPagingItems()
+                WalletHistory(transactions, walletId, portfolio.rate, hidden, goToTXDetailsScreen)
+            }
         },
     ) {
         WalletInfoCardInfoFeature(

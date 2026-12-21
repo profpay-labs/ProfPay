@@ -48,6 +48,8 @@ import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.paging.PagingData
+import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.test.platform.app.InstrumentationRegistry
 import com.profpay.data.config.repository.ThemeRepositoryImpl
 import com.profpay.domain.transfer.model.WalletHistoryStatus
@@ -71,6 +73,7 @@ import com.profpay.wallet.presentation.viewmodel.dto.TokenName
 import com.profpay.wallet.presentation.viewmodel.settings.ProfileState
 import com.profpay.wallet.presentation.viewmodel.settings.ThemeState
 import com.profpay.wallet.presentation.viewmodel.settings.ThemeViewModel
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -139,7 +142,7 @@ class WalletDesignTest {
                             tokens = tokens,
                             changes = mapOf("TRX" to 1.84, "USDT" to 0.02),
                             rate = rate,
-                            transactions = groups,
+                            recentTransactions = groups.flatten().take(3),
                             hidden = hidden,
                             refreshing = false,
                             onRefresh = {
@@ -151,6 +154,10 @@ class WalletDesignTest {
                             onShowHistory = { scope.launch { pager.animateScrollToPage(1) } },
                             onTokenClick = { opened = it },
                             onTransactionClick = { opened = it.toString() },
+                            history = {
+                                val pages = remember(groups) { flowOf(PagingData.from(groups.flatten())) }
+                                WalletHistory(pages.collectAsLazyPagingItems(), 1, rate, hidden) { opened = it.toString() }
+                            },
                         ) {
                             WalletInfoCardInfoFeature(
                                 syncStatus,
@@ -244,7 +251,7 @@ class WalletDesignTest {
         val tab = compose.onNodeWithContentDescription("Кошелёк").fetchSemanticsNode().boundsInRoot
         assertTrue(history.fetchSemanticsNode().boundsInRoot.bottom >= tab.bottom)
 
-        history.performScrollToIndex(groups.sumOf { it.size + 1 } - 1)
+        history.performScrollToIndex(groups.sumOf { it.size } - 1)
         val last = compose.onNodeWithText("35 USDT").assertIsDisplayed()
         assertTrue(last.fetchSemanticsNode().boundsInRoot.bottom < tab.top)
         last.performTouchInput { click() }
@@ -474,7 +481,7 @@ class WalletDesignTest {
                                 tokens = tokens,
                                 changes = mapOf("TRX" to 1.84, "USDT" to 0.02),
                                 rate = BigDecimal("0.28"),
-                                transactions = listOf(receipts),
+                                recentTransactions = receipts.take(3),
                                 hidden = false,
                                 refreshing = false,
                                 onRefresh = { false },
@@ -553,7 +560,8 @@ class WalletDesignTest {
 
         compose.setContent {
             WalletNavigationBottomBarTheme(compose.activity, false) {
-                WalletHistory(listOf(rows), BigDecimal.ZERO, hidden = false, onClick = {})
+                val pages = remember(rows) { flowOf(PagingData.from(rows)) }
+                WalletHistory(pages.collectAsLazyPagingItems(), 1, BigDecimal.ZERO, hidden = false, onClick = {})
             }
         }
 

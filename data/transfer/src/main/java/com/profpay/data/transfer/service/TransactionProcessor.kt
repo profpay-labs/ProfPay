@@ -23,6 +23,7 @@ import com.profpay.domain.transfer.model.EstimateCommissionParams
 import com.profpay.domain.transfer.model.EstimateCommissionResult
 import com.profpay.domain.transfer.model.RecipientStatus
 import com.profpay.domain.transfer.model.TransactionData
+import com.profpay.domain.transfer.model.TransferAuthorization
 import com.profpay.domain.transfer.model.TransferCommissionData
 import com.profpay.domain.transfer.model.TransferCosts
 import com.profpay.domain.transfer.model.TransferToken
@@ -38,6 +39,7 @@ import com.profpay.domain.wallet.repository.local.AddressLocalRepository
 import com.profpay.domain.wallet.repository.local.CentralAddressLocalRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runInterruptible
@@ -115,7 +117,9 @@ internal class TransactionProcessor @Inject constructor(
         expectedReceived: BigInteger,
         sourceTransactionId: Long?,
         expectedPayer: String?,
+        authorization: TransferAuthorization,
     ): TransferUiResult = withContext(dispatcher) {
+        if (!authorization.isCurrent()) return@withContext TransferUiResult.Failure(TransferError.ConfirmationExpired)
         if (network.state.value.issue != null) return@withContext offlineFailure()
 
         if (tokenEntity == null) return@withContext TransferUiResult.Failure(TransferError.TokenNotFound)
@@ -126,20 +130,24 @@ internal class TransactionProcessor @Inject constructor(
         try {
             val senderEntity = addressLocalRepository.getByAddress(sender)
                 ?: return@withContext TransferUiResult.Failure(TransferError.SenderAddressNotFound)
+            if (senderEntity.walletId != authorization.walletId) throw TransferError.WalletUnavailable
+
             val owner = addressLocalRepository.getGeneralAddressByWalletId(senderEntity.walletId)
+            requireAuthorization(authorization)
             recovery.previous(owner, sender, receiver, tokenEntity.tokenName, amount)?.let { return@withContext it }
 
             val prepared = withTimeoutOrNull(PREPARATION_TIMEOUT_MS.milliseconds) {
                 val userId = profileLocalRepository.getUserId()
                 prepareTransfer(
                     requestId, userId, senderEntity, receiver, amount, commission, tokenEntity,
-                    commissionResult, expectedReceived, expectedPayer,
+                    commissionResult, expectedReceived, expectedPayer, authorization,
                 )
             } ?: return@withContext TransferUiResult.Failure(TransferError.PreparationTimedOut)
 
             // Пока шла оценка комиссии, связь могла пропасть. Начатый broadcast не прерываем.
+            requireAuthorization(authorization)
             if (network.state.value.issue != null) return@withContext offlineFailure()
-            executeTransfer(owner, amount, prepared, sourceTransactionId)
+            executeTransfer(owner, amount, prepared, sourceTransactionId, authorization)
         } catch (error: CancellationException) {
             throw error
         } catch (_: SocketTimeoutException) {
@@ -160,6 +168,10 @@ internal class TransactionProcessor @Inject constructor(
         TransferError.NetworkError(IOException("Нет связи для отправки перевода")),
     )
 
+    private fun requireAuthorization(authorization: TransferAuthorization) {
+        if (!authorization.isCurrent()) throw TransferError.ConfirmationExpired
+    }
+
     override suspend fun acknowledgeConfirmation(requestId: String) = recovery.acknowledge(requestId)
 
     private suspend fun prepareTransfer(
@@ -173,11 +185,14 @@ internal class TransactionProcessor @Inject constructor(
         commissionResult: EstimateCommissionResult,
         expectedReceived: BigInteger,
         expectedPayer: String?,
+        authorization: TransferAuthorization,
     ): PreparedTransfer {
         val sender = senderEntity.address
         val tokenName = tokenEntity.tokenName
         val tokenType = TokenType.fromName(tokenName) ?: TokenType.USDT
         val token = if (tokenType == TokenType.TRX) TransferToken.TRX else TransferToken.USDT_TRC20
+
+        requireAuthorization(authorization)
         val privateKey = privateKeyProvider.resolve(senderEntity)
 
         try {
@@ -211,6 +226,8 @@ internal class TransactionProcessor @Inject constructor(
                     ),
                 ).getOrThrow()
                 val feeAddress = getFeeAddress() ?: throw TransferError.FeeAddressUnavailable
+
+                requireAuthorization(authorization)
                 val (signed, energy, bandwidth) = signTransaction(token, sender, receiver, privateKey, actualAmount)
                 val signedCommission = signCommissionTransaction(payer, feeAddress, commission)
 
@@ -399,6 +416,7 @@ internal class TransactionProcessor @Inject constructor(
         requestedAmount: BigInteger,
         prepared: PreparedTransfer,
         sourceTransactionId: Long?,
+        authorization: TransferAuthorization,
     ): TransferUiResult {
         val params = prepared.params
         val transfer = params.transactionData
@@ -417,14 +435,23 @@ internal class TransactionProcessor @Inject constructor(
         )
 
         val commission = params.commissionData.amount.toBigInteger()
-        if (!recovery.begin(attempt, transfer.amount.toBigInteger(), commission, prepared.payerBalance)) {
+        val savedLocally = recovery.begin(
+            attempt, transfer.amount.toBigInteger(), commission, prepared.payerBalance, authorization.isCurrent,
+        )
+        if (!savedLocally) {
             return recovery.previous(owner, attempt.sender, attempt.recipient, attempt.token, requestedAmount)
                 ?: TransferUiResult.Failure(TransferError.PreparationFailed)
         }
 
         var saved = attempt
         return try {
-            val response = transferRepository.createTransfer(params)
+            if (!authorization.isCurrent()) return discardUnsubmitted(attempt, authorization.walletId)
+
+            val response = transferRepository.createTransfer(params, owner, authorization.isCurrent)
+            if (response.exceptionOrNull() == TransferError.ConfirmationExpired) {
+                return discardUnsubmitted(attempt, authorization.walletId)
+            }
+
             response.onSuccess { saved = recovery.accepted(attempt, it.requestId) }
 
             val rejected = when (val error = response.exceptionOrNull()) {
@@ -457,6 +484,15 @@ internal class TransactionProcessor @Inject constructor(
             TransferUiResult.Pending(saved.requestId)
         }
     }
+
+    private suspend fun discardUnsubmitted(attempt: TransferAttempt, walletId: Long): TransferUiResult =
+        withContext(NonCancellable) {
+            if (recovery.discardUnsubmitted(attempt, walletId)) {
+                TransferUiResult.Failure(TransferError.ConfirmationExpired)
+            } else {
+                TransferUiResult.Pending(attempt.requestId)
+            }
+        }
 
     private data class PreparedTransfer(
         val params: CreateTransferParams,

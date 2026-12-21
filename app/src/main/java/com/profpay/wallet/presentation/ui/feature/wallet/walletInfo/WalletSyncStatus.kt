@@ -41,15 +41,16 @@ internal fun WalletSyncStatus(
     modifier: Modifier = Modifier,
 ) {
     val time = status.lastSyncLabel()
-    val warning = status.unavailable || status.reserveHistoryUnavailable
+    val warning = status.unavailable || status.reserveHistoryUnavailable || status.balanceUnavailable
     val color = when {
         !warning -> textColor
         MaterialTheme.colorScheme.isGraphite -> MaterialTheme.colorScheme.error
         else -> Color(0xFFFFDBCC)
     }
     val label = when {
-        status.unavailable && time == null -> "Не удалось обновить данные"
-        status.unavailable -> "Нет связи · Данные на " + time
+        status.unavailable && time == null -> "Не удалось обновить историю"
+        status.unavailable -> "История на " + time
+        status.balanceUnavailable -> "Не удалось обновить балансы"
         status.reserveHistoryUnavailable -> "История Системного TRX недоступна"
         time != null -> "Обновлено " + time
         else -> "Синхронизация…"

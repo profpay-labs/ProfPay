@@ -32,6 +32,7 @@ import java.math.BigInteger
         Index(value = ["sender_address_id"]),
         Index(value = ["receiver_address_id"]),
         Index(value = ["timestamp"]),
+        Index(value = ["wallet_id", "timestamp", "transaction_id"]),
     ],
 )
 data class TransactionEntity(

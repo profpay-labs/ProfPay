@@ -1,12 +1,16 @@
 package com.profpay.core.network.interceptor
 
 import com.profpay.core.network.auth.WalletAuthProvider
+import com.profpay.core.network.auth.WalletRequestAuthorization
+import com.profpay.core.network.auth.WalletRequestAuthorizationRejected
 import com.profpay.core.network.qualifier.BaseUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Interceptor
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.Response
 import okio.Buffer
+import okio.BufferedSink
 import java.io.IOException
 import java.security.MessageDigest
 import javax.inject.Inject
@@ -33,7 +37,7 @@ class WalletSignatureInterceptor @Inject constructor(
         val url = originalRequest.url
 
         if (url.scheme != origin.scheme || url.host != origin.host || url.port != origin.port) {
-            throw IOException("Wallet request destination differs from the configured API")
+            throw WalletRequestAuthorizationRejected("Wallet request destination differs from the configured API")
         }
 
         // Пропускаем запросы без авторизации
@@ -45,10 +49,22 @@ class WalletSignatureInterceptor @Inject constructor(
             )
         }
 
+        val authorization = originalRequest.tag(WalletRequestAuthorization::class.java)
+        if (authorization != null && !authorization.isCurrent()) throw WalletRequestAuthorizationRejected()
+
         val timestamp = (System.currentTimeMillis() / 1000).toString()
         val payload = buildPayload(originalRequest, timestamp)
 
-        val signed = walletAuthProvider.signPayload(payload)
+        val signed = try {
+            walletAuthProvider.signPayload(payload)
+        } catch (error: IOException) {
+            if (authorization != null && !authorization.isCurrent()) throw WalletRequestAuthorizationRejected()
+            throw error
+        }
+
+        if (authorization != null && signed.address != authorization.address) {
+            throw WalletRequestAuthorizationRejected()
+        }
 
         val signedRequest = originalRequest.newBuilder()
             .header(HEADER_WALLET_ADDRESS, signed.address)
@@ -56,6 +72,10 @@ class WalletSignatureInterceptor @Inject constructor(
             .header(HEADER_WALLET_SIGNATURE, signed.signature)
             .header(HEADER_WALLET_TIMESTAMP, timestamp)
             .apply {
+                if (authorization != null) {
+                    originalRequest.body?.let { method(originalRequest.method, SessionRequestBody(it)) }
+                }
+
                 removeHeader("X-ProfPay-Installation")
                 removeHeader("X-ProfPay-Device-Secret")
 
@@ -67,7 +87,22 @@ class WalletSignatureInterceptor @Inject constructor(
             }
             .build()
 
+        if (authorization != null && (chain.call().isCanceled() || !authorization.isCurrent())) {
+            throw WalletRequestAuthorizationRejected()
+        }
+
         return chain.proceed(signedRequest)
+    }
+
+    // После обрыва связи результат проверяет операция, повтор тела запроса может скрыть неопределённый исход.
+    private class SessionRequestBody(private val delegate: RequestBody) : RequestBody() {
+        override fun contentType() = delegate.contentType()
+
+        override fun contentLength() = delegate.contentLength()
+
+        override fun isOneShot() = true
+
+        override fun writeTo(sink: BufferedSink) = delegate.writeTo(sink)
     }
 
     /**

@@ -51,6 +51,7 @@ object TransferErrorMapper {
 
     fun toUserMessage(error: Throwable): String = when (error) {
         is TransferError.WalletUnavailable -> "Откройте кошелёк отправителя и повторите попытку."
+        TransferError.ConfirmationExpired -> "Сессия изменилась. Проверьте сумму и подтвердите перевод заново."
         is TransferError.TokenNotFound -> "Токен не найден"
         is TransferError.SenderAddressNotFound -> "Адрес отправителя не найден"
         is TransferError.AddressNotActivated ->

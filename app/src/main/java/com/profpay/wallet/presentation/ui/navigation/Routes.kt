@@ -60,11 +60,18 @@ sealed interface Route {
     @Serializable
     data object WalletDetails : Route // Main wallet screen
 
+    // Эти маршруты нужны для стека, сохранённого до передачи токена в аргументах.
     @Serializable
     data object WalletSots : Route
 
     @Serializable
     data object WalletArchivalSots : Route
+
+    @Serializable
+    data class WalletCells(val tokenName: String) : Route
+
+    @Serializable
+    data class WalletArchivedCells(val tokenName: String) : Route
 
     @Serializable
     data class WalletAddress(

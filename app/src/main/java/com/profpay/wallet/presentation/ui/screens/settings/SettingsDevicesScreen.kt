@@ -13,7 +13,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
@@ -21,7 +20,6 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
-import com.profpay.core.network.exception.ApiException
 import com.profpay.domain.user.model.DeviceStatus
 import com.profpay.domain.user.model.PendingProfileDevice
 import com.profpay.wallet.R
@@ -33,8 +31,8 @@ import com.profpay.wallet.presentation.ui.feature.settings.ProfileRecoveryFileDi
 import com.profpay.wallet.presentation.ui.theme.greenColor
 import com.profpay.wallet.presentation.viewmodel.settings.DeviceFeedback
 import com.profpay.wallet.presentation.viewmodel.settings.WalletDevicesViewModel
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
+import com.profpay.wallet.security.WalletDeviceAccess.Document
+import com.profpay.wallet.security.WalletDeviceAccess.Session
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -79,21 +77,24 @@ internal fun LoginWarning(viewModel: WalletDevicesViewModel, viewingDevices: Boo
 
     if (locked) return
 
+    val session = state.session ?: return
     val status = state.status ?: return
     val feedback = state.feedback
 
     if (feedback != null && !viewingDevices) {
-        DecisionResult(feedback, viewModel::dismissFeedback)
+        DecisionResult(feedback) { viewModel.dismissFeedback(session) }
     }
 
-    LoginWarningContent(
-        status = status,
-        busy = state.busy,
-        openDevices = openDevices,
-        decideDevice = viewModel::decideDevice,
-        acknowledge = viewModel::refresh,
-        suppressed = viewingDevices || feedback != null,
-    )
+    key(session) {
+        LoginWarningContent(
+            status = status,
+            busy = state.busy,
+            openDevices = openDevices,
+            decideDevice = { request, approve -> viewModel.decideDevice(session, request, approve) },
+            acknowledge = { viewModel.refresh(it, session) },
+            suppressed = viewingDevices || feedback != null,
+        )
+    }
 }
 
 @Composable
@@ -146,59 +147,52 @@ internal fun SettingsDevicesScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
+    val session = state.session
     var securityEnabled by remember { mutableStateOf(true) }
-    var saveUri by remember { mutableStateOf<Uri?>(null) }
-    var expectedWallet by remember { mutableStateOf<String?>(null) }
-    var saving by remember { mutableStateOf(false) }
+    var pendingDocument by remember { mutableStateOf<Document?>(null) }
+    var pickedFile by remember { mutableStateOf<Pair<Document, Uri>?>(null) }
+    var passwordSession by remember { mutableStateOf<Session?>(null) }
     var fileError by remember { mutableStateOf<String?>(null) }
-    var fileSaved by remember { mutableStateOf(false) }
 
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         viewModel.documentReturned()
-        saveUri = uri
+        passwordSession = null
+        pickedFile = pendingDocument?.let { document -> uri?.let { document to it } }
+        pendingDocument = null
+    }
+
+    LaunchedEffect(pickedFile) {
+        passwordSession = pickedFile?.first?.let { viewModel.awaitDocumentSession(it) }
     }
 
     fun createFile() {
-        if (saving || state.busy) return
-
-        expectedWallet = state.status?.wallet ?: return
-        viewModel.documentLaunched()
+        if (pendingDocument != null) return
+        pendingDocument = viewModel.documentLaunched(session) ?: return
         try {
             save.launch("ProfPay-profile.ppprofile")
         } catch (_: ActivityNotFoundException) {
+            pendingDocument = null
             viewModel.documentCancelled()
             fileError = "Не удалось открыть приложение для выбора файла."
         } catch (_: SecurityException) {
+            pendingDocument = null
             viewModel.documentCancelled()
             fileError = "Android не разрешил открыть выбор файла."
         }
     }
 
-    val uri = saveUri
-    val wallet = expectedWallet
-    if (uri != null && wallet != null && state.status?.wallet == wallet) {
-        ProfileRecoveryFileDialog(
-            replacing = state.status?.protection?.hasRecoveryFile == true,
-            dismiss = { saveUri = null },
-        ) { password ->
-            saveUri = null
-            saving = true
-            scope.launch {
-                try {
-                    viewModel.saveRecoveryFile(context.contentResolver, uri, password, wallet)
-                    fileSaved = true
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (error: Exception) {
-                    fileError = when ((error as? ApiException)?.errorCode) {
-                        "PROFILE_FIRST_DEVICE_REQUIRED" -> "Включите защиту на первом телефоне, привязанном к профилю."
-                        "PROFILE_DEVICE_REQUIRED" -> "Закройте и снова откройте приложение на доверенном телефоне."
-                        else -> "Не удалось подтвердить сохранение на сервере. Проверьте статус защиты после обновления списка."
-                    }
-                } finally {
+    val file = pickedFile
+    if (file != null && session != null && passwordSession == session && state.status?.wallet == file.first.wallet) {
+        key(session, file) {
+            ProfileRecoveryFileDialog(
+                replacing = state.status?.protection?.hasRecoveryFile == true,
+                dismiss = { pickedFile = null },
+            ) { password ->
+                if (pickedFile === file) {
+                    pickedFile = null
+                    viewModel.saveRecoveryFile(session, file.first, context.contentResolver, file.second, password)
+                } else {
                     password.fill('\u0000')
-                    saving = false
                 }
             }
         }
@@ -208,8 +202,7 @@ internal fun SettingsDevicesScreen(
     val error = fileError
     when {
         error != null -> AccessResult("Защита профиля", error, failed = true) { fileError = null }
-        fileSaved -> AccessResult("Файл сохранён", "Вход с нового устройства теперь требует подтверждения.") { fileSaved = false }
-        feedback != null -> DecisionResult(feedback, viewModel::dismissFeedback)
+        feedback != null -> DecisionResult(feedback) { viewModel.dismissFeedback(session) }
     }
 
     LifecycleResumeEffect(viewModel) {
@@ -219,14 +212,14 @@ internal fun SettingsDevicesScreen(
     }
 
     DevicesContent(
-        state = state.copy(busy = saving || state.busy),
+        state = state,
         securityEnabled = securityEnabled,
         onBack = onBack,
-        refresh = viewModel::refresh,
+        refresh = { viewModel.refresh(it, session) },
         openReserve = openReserve,
         saveRecoveryFile = { createFile() },
         afterMerge = afterMerge,
-        decideDevice = viewModel::decideDevice,
+        decideDevice = { request, approve -> viewModel.decideDevice(session, request, approve) },
         openSettings = {
             val intent = NotificationUtils.securitySettings(context)
             try {
@@ -275,7 +268,41 @@ private fun DecisionResult(feedback: DeviceFeedback, onDismiss: () -> Unit) {
 
         DeviceFeedback.DecisionUnconfirmed -> AccessResult(
             "Не удалось подтвердить решение",
-            "Обновите список устройств, чтобы проверить статус запроса.",
+            "Если запрос исчез из списка, проверьте результат на устройстве, с которого его отправили.",
+            failed = true,
+            onDismiss = onDismiss,
+        )
+
+        DeviceFeedback.RecoverySaved -> AccessResult(
+            "Файл сохранён",
+            "Вход с нового устройства теперь требует подтверждения.",
+            onDismiss = onDismiss,
+        )
+
+        DeviceFeedback.RecoveryUnconfirmed -> AccessResult(
+            "Регистрация файла не подтверждена",
+            "Сохраните этот файл и предыдущий, если он есть. Проверьте доступ на доверенном устройстве.",
+            failed = true,
+            onDismiss = onDismiss,
+        )
+
+        DeviceFeedback.RecoveryWriteFailed -> AccessResult(
+            "Не удалось сохранить файл",
+            "Проверьте доступ к выбранной папке и попробуйте ещё раз.",
+            failed = true,
+            onDismiss = onDismiss,
+        )
+
+        DeviceFeedback.RecoveryFirstDeviceRequired -> AccessResult(
+            "Защита профиля",
+            "Включите защиту на первом телефоне, привязанном к профилю.",
+            failed = true,
+            onDismiss = onDismiss,
+        )
+
+        DeviceFeedback.RecoveryTrustedDeviceRequired -> AccessResult(
+            "Защита профиля",
+            "Закройте и снова откройте приложение на доверенном телефоне.",
             failed = true,
             onDismiss = onDismiss,
         )

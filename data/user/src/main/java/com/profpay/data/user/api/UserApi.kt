@@ -1,5 +1,6 @@
 package com.profpay.data.user.api
 
+import com.profpay.core.network.auth.WalletRequestAuthorization
 import com.profpay.data.user.dto.BackupCommandDto
 import com.profpay.data.user.dto.BackupHistoryDto
 import com.profpay.data.user.dto.CheckPermissionsRequestDto
@@ -22,19 +23,29 @@ import retrofit2.http.POST
 import retrofit2.http.PUT
 import retrofit2.http.Path
 import retrofit2.http.Query
+import retrofit2.http.Tag
 
 interface UserApi {
     @POST("users/profile-protection/backups")
     suspend fun backups(@Body command: BackupCommandDto): Response<BackupHistoryDto>
 
     @POST("users/devices/status")
-    suspend fun devices(@Body request: DeviceStatusRequest): Response<DeviceStatusDto>
+    suspend fun devices(
+        @Body request: DeviceStatusRequest,
+        @Tag authorization: WalletRequestAuthorization,
+    ): Response<DeviceStatusDto>
 
     @POST("users/profile-protection/recovery-file")
-    suspend fun setRecoveryFile(@Body request: RecoveryFileRequest): Response<ProfileProtectionStatusDto>
+    suspend fun setRecoveryFile(
+        @Body request: RecoveryFileRequest,
+        @Tag authorization: WalletRequestAuthorization,
+    ): Response<ProfileProtectionStatusDto>
 
     @POST("users/profile-protection/device-decision")
-    suspend fun decideDevice(@Body request: ProfileDeviceDecision): Response<ProfileProtectionStatusDto>
+    suspend fun decideDevice(
+        @Body request: ProfileDeviceDecision,
+        @Tag authorization: WalletRequestAuthorization,
+    ): Response<ProfileProtectionStatusDto>
 
     /**
      * Проверить разрешения пользователя

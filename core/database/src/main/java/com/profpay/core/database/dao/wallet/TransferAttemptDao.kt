@@ -51,6 +51,9 @@ interface TransferAttemptDao {
     @Query("DELETE FROM transfer_attempts WHERE requestId = :id AND outcome IS NOT NULL")
     suspend fun dismiss(id: String)
 
+    @Query("DELETE FROM transfer_attempts WHERE requestId = :id AND accepted = 0 AND outcome IS NULL")
+    suspend fun deleteUnsubmitted(id: String): Int
+
     // История могла уже заменить локальную строку подтверждённым событием до ответа о комиссии.
     @Query("""UPDATE transactions SET status_code = :code, status = :outcome,
               commission = CASE WHEN :outcome = 'ONLY_MAIN' THEN '0' ELSE commission END

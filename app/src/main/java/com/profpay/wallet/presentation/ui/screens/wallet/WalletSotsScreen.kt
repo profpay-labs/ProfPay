@@ -23,7 +23,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberBottomSheetScaffoldState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.livedata.observeAsState
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -36,11 +35,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.edit
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.profpay.domain.wallet.model.local.WalletAddressLocal
-import com.profpay.wallet.PrefKeys
 import com.profpay.wallet.presentation.ui.components.custom.PrismError
 import com.profpay.wallet.presentation.ui.components.custom.getBottomPadding
 import com.profpay.wallet.presentation.ui.connection.LocalConnection
@@ -49,7 +46,6 @@ import com.profpay.wallet.presentation.ui.feature.wallet.walletSots.SheetContent
 import com.profpay.wallet.presentation.ui.feature.wallet.walletSots.SotBalance
 import com.profpay.wallet.presentation.ui.feature.wallet.walletSots.WalletSotsBalance
 import com.profpay.wallet.presentation.ui.feature.wallet.walletSots.WalletSotsHeader
-import com.profpay.wallet.presentation.ui.shared.sharedPref
 import com.profpay.wallet.presentation.ui.theme.PreferSingleLine
 import com.profpay.wallet.presentation.ui.theme.walletBackdrop
 import com.profpay.wallet.presentation.ui.widgets.dialog.AlertDialogWidget
@@ -59,21 +55,20 @@ import kotlinx.coroutines.launch
 
 @Composable
 fun WalletSotsScreen(
+    initialTokenName: String,
     goToBack: () -> Unit,
     goToReceive: (addressId: Long, tokenName: String) -> Unit,
-    goToWalletAddress: () -> Unit,
-    goToWalletArchivalSots: () -> Unit,
+    goToWalletAddress: (String, String) -> Unit,
+    goToWalletArchivalSots: (String) -> Unit,
     viewModel: WalletSotViewModel = hiltViewModel(),
 ) {
-    val preferences = sharedPref()
-    var token by remember {
-        val saved = preferences.getString("token_name", null)
-        mutableStateOf(TokenName.entries.firstOrNull { it.tokenName == saved } ?: TokenName.USDT)
+    var token by rememberSaveable(initialTokenName) {
+        mutableStateOf(TokenName.entries.firstOrNull { it.tokenName == initialTokenName } ?: TokenName.USDT)
     }
 
     val addresses by remember(viewModel, token.blockchainName) {
-        viewModel.getAddressesSotsWithTokensByBlockchain(token.blockchainName)
-    }.observeAsState()
+        viewModel.observeCells(token.blockchainName)
+    }.collectAsStateWithLifecycle(initialValue = null)
     val connection = LocalConnection.current
     val balance = remember(addresses, token) { addresses?.let { WalletSotsBalance(it, token) } }
 
@@ -91,18 +86,12 @@ fun WalletSotsScreen(
     WalletSotsContent(
         balance = balance,
         token = token,
-        onTokenChange = {
-            token = it
-            preferences.edit { putString("token_name", it.tokenName) }
-        },
+        onTokenChange = { token = it },
         onBack = goToBack,
-        onAddress = { address ->
-            preferences.edit { putString(PrefKeys.ADDRESS_FOR_WALLET_ADDRESS, address.address) }
-            goToWalletAddress()
-        },
+        onAddress = { address -> goToWalletAddress(address.address, token.tokenName) },
         onReceive = { address -> goToReceive(address.id, token.tokenName) },
         onReplace = { cell -> connection.whenOnline { viewModel.creationOfANewCell(cell) } },
-        onArchive = goToWalletArchivalSots,
+        onArchive = { goToWalletArchivalSots(token.tokenName) },
     )
 }
 

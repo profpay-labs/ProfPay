@@ -1,5 +1,7 @@
 package com.profpay.data.transfer.repository
 
+import com.profpay.core.network.auth.WalletRequestAuthorization
+import com.profpay.core.network.auth.WalletRequestAuthorizationRejected
 import com.profpay.core.network.exception.NetworkError
 import com.profpay.core.network.exception.safeApiCall
 import com.profpay.data.transfer.api.TransferApi
@@ -24,9 +26,14 @@ internal class TransferRepositoryImpl @Inject constructor(
     private val json: Json,
 ) : TransferRepository {
 
-    override suspend fun createTransfer(params: CreateTransferParams): Result<TransferResult> {
+    override suspend fun createTransfer(
+        params: CreateTransferParams,
+        walletAddress: String,
+        isAuthorized: () -> Boolean,
+    ): Result<TransferResult> {
+        val authorization = WalletRequestAuthorization(walletAddress, isAuthorized)
         val apiResult: Result<CreateTransferResponseDto> = safeApiCall(json) {
-            transferApi.createTransfer(params.toDto())
+            transferApi.createTransfer(params.toDto(), authorization)
         }
 
         return apiResult
@@ -65,6 +72,11 @@ internal class TransferRepositoryImpl @Inject constructor(
             503 -> TransferError.ResourceServiceUnavailable(this)
             in 500..599 -> TransferError.ServerError(this)
             else -> this
+        }
+        is NetworkError.UnknownError -> if (cause is WalletRequestAuthorizationRejected) {
+            TransferError.ConfirmationExpired
+        } else {
+            this
         }
         else -> this
     }

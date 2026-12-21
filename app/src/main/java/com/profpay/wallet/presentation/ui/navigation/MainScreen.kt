@@ -148,6 +148,7 @@ private fun shouldShowBottomBar(destination: NavDestination?): Boolean {
             dest.hasRoute<Route.Settings>() ||
             dest.hasRoute<Route.WalletDetails>() ||
             dest.hasRoute<Route.WalletSots>() ||
+            dest.hasRoute<Route.WalletCells>() ||
             dest.hasRoute<Route.SettingsNotifications>() ||
             dest.hasRoute<Route.SettingsSecurity>() ||
             dest.hasRoute<Route.WalletBackups>() ||
@@ -164,7 +165,8 @@ private fun isTabSelected(destination: NavDestination?, tab: BottomBarTab): Bool
         BottomBarTab.Profile -> destination.hierarchy.any {
             it.hasRoute<Route.Wallet>() ||
                 it.hasRoute<Route.WalletDetails>() ||
-                it.hasRoute<Route.WalletSots>()
+                it.hasRoute<Route.WalletSots>() ||
+                it.hasRoute<Route.WalletCells>()
         }
         BottomBarTab.SmartContracts -> destination.hierarchy.any {
             it.hasRoute<Route.SmartContractList>()

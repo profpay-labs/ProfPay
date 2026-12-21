@@ -14,6 +14,7 @@ kotlin {
 
 dependencies {
     api(project(":domain:user"))
+    api(libs.paging.common)
 
     implementation(libs.kotlinx.coroutines.core)
     // Для @Inject аннотации (легковесная зависимость, без Android)

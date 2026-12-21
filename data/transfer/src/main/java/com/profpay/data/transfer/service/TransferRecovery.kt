@@ -98,7 +98,9 @@ internal class TransferRecovery @Inject constructor(
         amount: BigInteger,
         commission: BigInteger,
         commissionBalance: BigInteger? = null,
+        isAuthorized: () -> Boolean = { true },
     ): Boolean = db.withTransaction {
+        if (!isAuthorized()) throw TransferError.ConfirmationExpired
         if (attempt.owner != auth.getWalletAddress()) throw TransferError.WalletUnavailable
         val sender = checkNotNull(db.getAddressDao().getAddressEntityByAddress(attempt.sender))
         if (db.getAddressDao().getGeneralAddressByWalletId(sender.walletId) != attempt.owner) {
@@ -166,7 +168,21 @@ internal class TransferRecovery @Inject constructor(
             status = "Pending", statusCode = TransactionStatusCode.PENDING.code,
         )
         check(db.getTransactionsDao().insertIfMissing(row))
+        if (!isAuthorized()) throw TransferError.ConfirmationExpired
         if (attempt.owner != auth.getWalletAddress()) throw TransferError.WalletUnavailable
+        true
+    }
+
+    // Используем только при подтверждённом отказе клиента до отправки HTTP-запроса.
+    suspend fun discardUnsubmitted(attempt: TransferAttempt, walletId: Long): Boolean = db.withTransaction {
+        val saved = attempts.byId(attempt.requestId) ?: return@withTransaction false
+        if (saved.accepted || saved.outcome != null) return@withTransaction false
+
+        if (db.getTransactionsDao().deleteUnsubmittedTransfer(saved.txId, walletId) != 1) return@withTransaction false
+
+        db.getPendingTransactionDao().deletePendingTransactionByTxId(saved.txId)
+        check(attempts.deleteUnsubmitted(saved.requestId) == 1)
+
         true
     }
 

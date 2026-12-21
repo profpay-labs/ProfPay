@@ -125,8 +125,6 @@ internal fun StatusChip(
 ) {
     val label = when (issue) {
         ConnectionIssue.Internet -> "Офлайн"
-        ConnectionIssue.Server -> "Нет связи"
-        ConnectionIssue.Tron -> "TRON"
         ConnectionIssue.Profile -> "Профиль"
     }
 

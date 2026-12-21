@@ -14,7 +14,8 @@ import com.profpay.wallet.presentation.ui.components.custom.getBottomPadding
 @Composable
 fun ArchivalAddressListFeature(
     addresses: List<AddressWithTokensLocal>,
-    goToWalletAddress: () -> Unit,
+    tokenName: String,
+    goToWalletAddress: (String) -> Unit,
 ) {
     LazyColumn(
         modifier =
@@ -23,9 +24,10 @@ fun ArchivalAddressListFeature(
                 .padding(horizontal = 16.dp),
         contentPadding = PaddingValues(bottom = 12.dp + getBottomPadding().dp),
     ) {
-        items(addresses) { addressWithTokens ->
+        items(addresses, key = { it.address.id }) { addressWithTokens ->
             CardArchivalAddressFeature(
-                goToWalletAddress = goToWalletAddress,
+                tokenName = tokenName,
+                goToWalletAddress = { goToWalletAddress(addressWithTokens.address.address) },
                 addressWithTokens = addressWithTokens,
             )
         }

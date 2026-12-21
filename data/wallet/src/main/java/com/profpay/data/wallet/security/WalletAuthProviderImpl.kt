@@ -6,13 +6,13 @@ import com.profpay.core.database.dao.wallet.AddressDao
 import com.profpay.core.database.dao.ProfileDao
 import com.profpay.core.network.auth.SignedWalletRequest
 import com.profpay.core.network.auth.WalletAuthProvider
+import com.profpay.core.network.auth.WalletRequestAuthorizationRejected
 import com.profpay.core.network.auth.WalletInstallation
 import com.profpay.core.security.InstallationSecret
 import com.profpay.core.security.lock.AppLockManager
 import com.profpay.data.wallet.mapper.AddressMapper.toLocal
 import com.profpay.domain.security.PrivateKeyProvider
 import com.profpay.domain.wallet.ActiveWalletManager
-import java.io.IOException
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -61,7 +61,7 @@ class WalletAuthProviderImpl @Inject constructor(
 
     override fun signPayload(payload: String): SignedWalletRequest {
         val id = active.activeWalletId
-        if (id <= 0) throw IOException("No active wallet")
+        if (id <= 0) throw WalletRequestAuthorizationRejected("No active wallet")
 
         // OkHttp вызывает перехватчик синхронно. Ждём Room только на потоке запроса.
         val signing = scope.future {
@@ -86,7 +86,7 @@ class WalletAuthProviderImpl @Inject constructor(
             signing.cancel(true)
             if (error is InterruptedException) Thread.currentThread().interrupt()
 
-            throw IOException("Wallet signature unavailable", error)
+            throw WalletRequestAuthorizationRejected("Wallet signature unavailable", error)
         }
     }
 }

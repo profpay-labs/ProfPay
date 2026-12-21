@@ -34,6 +34,7 @@ okhttp = "5.3.2"
 protobufGradlePlugin = "0.10.0"
 pusherJavaClient = "2.4.4"
 room = "2.8.4"
+paging = "3.3.2"
 lifecycle = "2.9.2"
 grpc = "1.80.0"
 hilt = "2.59.2"
@@ -143,6 +144,8 @@ lifecycle-livedata-ktx = { module = "androidx.lifecycle:lifecycle-livedata-ktx",
 room-runtime = { module = "androidx.room:room-runtime", version.ref = "room" }
 room-compiler = { module = "androidx.room:room-compiler", version.ref = "room" }
 room-ktx = { module = "androidx.room:room-ktx", version.ref = "room" }
+paging-common = { module = "androidx.paging:paging-common", version.ref = "paging" }
+paging-compose = { module = "androidx.paging:paging-compose", version.ref = "paging" }
 room-paging = { module = "androidx.room:room-paging", version.ref = "room" }
 
 # Hilt

@@ -40,22 +40,25 @@ class PinManagerImpl @Inject constructor(
 
     override suspend fun savePin(pin: String) = store(pin, secondary, setup = false)
 
-    suspend fun configure(pin: String) {
+    suspend fun configure(pin: String, requireAccess: () -> Unit = {}) {
         check(!secondary)
-        store(pin, other = true, setup = true)
+        store(pin, other = true, setup = true, requireAccess = requireAccess)
     }
 
-    suspend fun reactivate(pin: String): Boolean {
+    suspend fun reactivate(pin: String, requireAccess: () -> Unit = {}): Boolean {
         check(!secondary && !enabled())
-        return verify(pin, allowSwitch = false, reactivate = true) == PinMatch.Other
+        return verify(pin, allowSwitch = false, reactivate = true, requireAccess = requireAccess) == PinMatch.Other
     }
 
-    suspend fun disable() {
+    suspend fun disable(requireAccess: () -> Unit = {}) {
         check(!secondary)
-        dataStore.edit { it.remove(ENABLED) }
+        dataStore.edit {
+            requireAccess()
+            it.remove(ENABLED)
+        }
     }
 
-    private suspend fun store(pin: String, other: Boolean, setup: Boolean) {
+    private suspend fun store(pin: String, other: Boolean, setup: Boolean, requireAccess: () -> Unit = {}) {
         require(pin.length == 4 && pin.all { it in '0'..'9' })
 
         val bytes = pin.toByteArray()
@@ -73,6 +76,7 @@ class PinManagerImpl @Inject constructor(
                 val oppositeAlias = if (other) PIN_ALIAS else SECONDARY_ALIAS
                 require(opposite == null || !matches(opposite, pin, oppositeAlias)) { "PIN conflict" }
 
+                requireAccess()
                 prefs[key] = encoded
                 if (setup) prefs[ENABLED] = true
 
@@ -88,7 +92,12 @@ class PinManagerImpl @Inject constructor(
 
     override suspend fun login(pin: String): PinMatch = verify(pin, allowSwitch = true)
 
-    private suspend fun verify(pin: String, allowSwitch: Boolean, reactivate: Boolean = false): PinMatch {
+    private suspend fun verify(
+        pin: String,
+        allowSwitch: Boolean,
+        reactivate: Boolean = false,
+        requireAccess: () -> Unit = {},
+    ): PinMatch {
         var match = PinMatch.Denied
         var waitMillis = 0L
 
@@ -117,6 +126,7 @@ class PinManagerImpl @Inject constructor(
             }
 
             if (match != PinMatch.Denied) {
+                requireAccess()
                 if (reactivate) prefs[ENABLED] = true
                 prefs.remove(FAILURES)
                 prefs.remove(RETRY_AT)

@@ -8,6 +8,7 @@ import com.profpay.core.common.di.IoDispatcher
 import com.profpay.domain.market.model.BinanceSymbol
 import com.profpay.domain.market.repository.ExchangeRatesLocalRepository
 import com.profpay.domain.transfer.exception.TransferError
+import com.profpay.domain.transfer.model.TransferAuthorization
 import com.profpay.domain.transfer.model.TransferUiResult
 import com.profpay.domain.transfer.usecase.WalletTransfers
 import com.profpay.domain.wallet.model.local.AddressWithTokensLocal
@@ -16,6 +17,7 @@ import com.profpay.wallet.presentation.ui.feature.wallet.send.bottomsheet.ModelT
 import com.profpay.wallet.presentation.viewmodel.dto.TokenName
 import com.profpay.wallet.presentation.viewmodel.dto.transfer.TransferErrorMapper
 import com.profpay.wallet.presentation.viewmodel.dto.transfer.TransferUiEvent
+import com.profpay.wallet.security.TransferConfirmationAccess
 import dagger.hilt.android.lifecycle.HiltViewModel
 import io.sentry.Sentry
 import kotlinx.coroutines.CancellationException
@@ -23,8 +25,10 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -50,10 +54,16 @@ class SendFromWalletViewModel @Inject constructor(
     private val addressLocalRepository: AddressLocalRepository,
     private val transfers: WalletTransfers,
     private val exchangeRatesLocalRepository: ExchangeRatesLocalRepository,
+    private val confirmationAccess: TransferConfirmationAccess,
     @param:IoDispatcher private val ioDispatcher: CoroutineDispatcher,
 ) : ViewModel() {
 
     private var commissionJob: Job? = null
+    private var quoteAuthorization: TransferAuthorization? = null
+
+    internal val confirmationSession = confirmationAccess.sessions.stateIn(
+        viewModelScope, SharingStarted.Eagerly, confirmationAccess.current(),
+    )
 
     private val _transferEvent = MutableStateFlow<TransferUiEvent>(TransferUiEvent.Idle)
     val transferEvent: StateFlow<TransferUiEvent> = _transferEvent.asStateFlow()
@@ -67,6 +77,14 @@ class SendFromWalletViewModel @Inject constructor(
     private var reviewJob: Job? = null
     private val _review = MutableStateFlow<TransferReview?>(null)
     internal val review = _review.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            confirmationSession.collect {
+                if (quoteAuthorization?.isCurrent?.invoke() == false) suspendReview()
+            }
+        }
+    }
 
     private fun networkUnavailable() {
         _uiState.update {
@@ -83,6 +101,7 @@ class SendFromWalletViewModel @Inject constructor(
         if (consumed == TransferUiEvent.Loading || consumed == TransferUiEvent.Idle) return
 
         _review.value = null
+        quoteAuthorization = null
         _uiState.update { it.copy(readyTransfer = null) }
         consumed.acknowledgementId?.let { requestId ->
             viewModelScope.launch { transfers.acknowledgeConfirmation(requestId) }
@@ -92,7 +111,10 @@ class SendFromWalletViewModel @Inject constructor(
 
     internal fun openReview(transfer: ModelTransferFromBS) {
         if (_transferEvent.value != TransferUiEvent.Idle || _uiState.value.readyTransfer != transfer) return
-        if (!_review.compareAndSet(null, TransferReview(transfer))) return
+
+        val authorization = quoteAuthorization?.takeIf { it.isCurrent() } ?: return
+        val pending = TransferReview(transfer, authorization = authorization)
+        if (!_review.compareAndSet(null, pending)) return
 
         loadTrxToUsdtRate()
         reviewJob = viewModelScope.launch {
@@ -105,12 +127,13 @@ class SendFromWalletViewModel @Inject constructor(
                     )
                 }
                 ensureActive()
+                if (!authorization.isCurrent() || _review.value !== pending) return@launch
 
                 if (status == null) {
                     _review.value = null
                     networkUnavailable()
                 } else {
-                    _review.value = TransferReview(transfer, status)
+                    _review.value = pending.copy(recipient = status)
                 }
             } catch (error: CancellationException) {
                 throw error
@@ -127,6 +150,7 @@ class SendFromWalletViewModel @Inject constructor(
         if (_transferEvent.value != TransferUiEvent.Idle) return
 
         commissionJob?.cancel()
+        quoteAuthorization = null
         closeReview()
         _uiState.update { it.copy(readyTransfer = null, isEstimatingCommission = false) }
     }
@@ -182,7 +206,8 @@ class SendFromWalletViewModel @Inject constructor(
             // Пересоздание экрана не должно сбросить проверенный перевод или запустить новый расчёт.
             val current = review.transfer
             if (_transferEvent.value != TransferUiEvent.Idle ||
-                (current.addressReceiver == addressTo && current.tokenName == tokenName &&
+                (review.authorization?.isCurrent?.invoke() == true &&
+                    current.addressReceiver == addressTo && current.tokenName == tokenName &&
                     current.addressWithTokens == sender && current.amount == sum.toBigDecimalOrNull())
             ) return
 
@@ -190,9 +215,11 @@ class SendFromWalletViewModel @Inject constructor(
         }
 
         commissionJob?.cancel()
+        quoteAuthorization = null
 
         if (sender == null && _uiState.value.warning != null) return
 
+        val authorization = sender?.let { confirmationAccess.forWallet(it.address.walletId) }
         val balance = sender?.tokens?.find { it.tokenName == tokenName.tokenName }?.availableBalance
             ?: BigInteger.ZERO
         val amount = sum.toBigDecimalOrNull()
@@ -200,7 +227,8 @@ class SendFromWalletViewModel @Inject constructor(
         val isSelfTransfer = sender?.address?.address == addressTo
         val isValidAddress = !isSelfTransfer && transfers.isValidRecipientAddress(addressTo)
         val isEnough = amount == null || amount <= balance.toTokenAmount()
-        val canEstimate = sender != null && amount != null && isValidAddress && isEnough && amountInSun.signum() > 0
+        val canEstimate = sender != null && authorization != null && amount != null &&
+            isValidAddress && isEnough && amountInSun.signum() > 0
 
         _uiState.update {
             it.copy(
@@ -209,6 +237,9 @@ class SendFromWalletViewModel @Inject constructor(
                 readyTransfer = null,
                 isEstimatingCommission = canEstimate,
                 warning = when {
+                    sender != null && authorization == null ->
+                        TransferErrorMapper.toUserMessage(TransferError.WalletUnavailable)
+
                     isSelfTransfer -> "Укажите другой адрес получателя"
                     !isEnough -> "Недостаточно средств"
                     else -> null
@@ -218,12 +249,14 @@ class SendFromWalletViewModel @Inject constructor(
 
         if (!canEstimate) return
 
+        quoteAuthorization = authorization
         commissionJob = viewModelScope.launch {
             try {
                 val estimate = withTimeoutOrNull(COMMISSION_TIMEOUT_MS.milliseconds) {
                     transfers.estimateCommission(sender.address, addressTo, tokenName.tokenName, amountInSun)
                 }
                 ensureActive()
+                if (!authorization.isCurrent() || quoteAuthorization !== authorization) return@launch
 
                 val commission = estimate?.positiveCommissionSun?.toTokenAmount()
                 if (estimate == null || commission == null) {
@@ -261,9 +294,17 @@ class SendFromWalletViewModel @Inject constructor(
     }
 
     internal fun onConfirmTransaction(review: TransferReview) {
+        if (_review.value !== review) return
+
+        val authorization = review.authorization ?: return
+        if (!authorization.isCurrent()) {
+            suspendReview()
+            return
+        }
+
         val modelTransferFromBS = review.transfer
         val received = review.receivedAmount?.toSunAmount() ?: return
-        if (_review.value !== review || !review.canConfirm ||
+        if (!review.canConfirm ||
             _uiState.value.readyTransfer != modelTransferFromBS ||
             !_transferEvent.compareAndSet(TransferUiEvent.Idle, TransferUiEvent.Loading)
         ) return
@@ -282,6 +323,7 @@ class SendFromWalletViewModel @Inject constructor(
                 commissionResult = modelTransferFromBS.commissionResult,
                 expectedReceived = received,
                 expectedPayer = review.recipient?.feePayer,
+                authorization = authorization,
             )) {
                 is TransferUiResult.Previous -> {
                     _transferEvent.emit(TransferErrorMapper.previous(result.state, result.requestId))

@@ -68,6 +68,7 @@ fun SendFromWalletInfoScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
     val review by viewModel.review.collectAsStateWithLifecycle()
+    val confirmationSession by viewModel.confirmationSession.collectAsStateWithLifecycle()
     val trxRate by viewModel.trxToUsdtRate.collectAsStateWithLifecycle()
     val currentTokenName = TokenName.valueOf(tokenName)
 
@@ -75,11 +76,13 @@ fun SendFromWalletInfoScreen(
     var sumSending by rememberSaveable { mutableStateOf("") }
 
     val issue = LocalConnection.current.issue
-    LaunchedEffect(issue, addressId, currentTokenName) {
+    LaunchedEffect(issue, addressId, currentTokenName, confirmationSession) {
         if (issue != null) {
             viewModel.suspendReview()
             return@LaunchedEffect
         }
+        if (confirmationSession == null) return@LaunchedEffect
+
         if (currentTokenName == TokenName.TRX) viewModel.loadTrxToUsdtRate()
 
         viewModel.loadAddressWithTokens(
@@ -99,8 +102,10 @@ fun SendFromWalletInfoScreen(
         }
     }
 
-    LaunchedEffect(issue, addressSending, sumSending, currentTokenName, uiState.addressWithTokens) {
-        if (issue == null) viewModel.updateInputs(addressSending, sumSending, currentTokenName)
+    LaunchedEffect(issue, addressSending, sumSending, currentTokenName, uiState.addressWithTokens, confirmationSession) {
+        if (issue == null && confirmationSession != null) {
+            viewModel.updateInputs(addressSending, sumSending, currentTokenName)
+        }
     }
 
     val amount = sumSending.toBigDecimalOrNull()

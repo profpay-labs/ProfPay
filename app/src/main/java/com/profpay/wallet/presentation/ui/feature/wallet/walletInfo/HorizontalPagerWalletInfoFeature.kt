@@ -21,7 +21,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
@@ -44,7 +43,7 @@ internal fun HorizontalPagerWalletInfoFeature(
     tokens: List<TokenLocal>,
     changes: Map<String, Double>,
     rate: BigDecimal,
-    transactions: List<List<TransactionSummary>>,
+    recentTransactions: List<TransactionSummary>,
     hidden: Boolean,
     refreshing: Boolean,
     onRefresh: () -> Boolean,
@@ -54,12 +53,12 @@ internal fun HorizontalPagerWalletInfoFeature(
     onTokenClick: (String) -> Unit,
     onTransactionClick: (Long) -> Unit,
     modifier: Modifier = Modifier,
+    history: @Composable () -> Unit = { EmptyHistory() },
     balance: @Composable () -> Unit,
 ) {
     val bottom = getBottomPadding().dp
     val compact = compactScreenHeight
     val colors = MaterialTheme.colorScheme
-    val recent = remember(transactions) { transactions.asSequence().flatten().take(3).toList() }
 
     HorizontalPager(pagerState, modifier.fillMaxSize()) { page ->
         val headerHeight = if (page == 0) 355.dp else 132.dp
@@ -91,7 +90,7 @@ internal fun HorizontalPagerWalletInfoFeature(
                                 )
                                 WalletAssets(tokens, changes, rate, hidden, onTokenClick)
 
-                                RecentTransactions(recent, rate, hidden, onShowHistory, onTransactionClick)
+                                RecentTransactions(recentTransactions, rate, hidden, onShowHistory, onTransactionClick)
                             }
                             // Только свободное пространство растягивается до нижнего края.
                             Spacer(Modifier.weight(1f).fillMaxWidth().background(colors.background))
@@ -103,7 +102,7 @@ internal fun HorizontalPagerWalletInfoFeature(
 
                 WalletPullRefresh(refreshing, onRefresh) {
                     CustomBottomCard {
-                        WalletHistory(transactions, rate, hidden, onTransactionClick)
+                        history()
                     }
                 }
             }
@@ -135,7 +134,15 @@ private fun RecentTransactions(
         EmptyHistory()
     } else {
         transactions.forEachIndexed { index, tx ->
-            WalletTransactionRow(tx, rate, hidden, index, transactions.size, recent = true, onClick = onTransactionClick)
+            WalletTransactionRow(
+                tx = tx,
+                rate = rate,
+                hidden = hidden,
+                firstInGroup = index == 0,
+                lastInGroup = index == transactions.lastIndex,
+                recent = true,
+                onClick = onTransactionClick,
+            )
         }
     }
 }

@@ -47,7 +47,7 @@ internal fun EmergencyScreen(goToBack: () -> Unit, viewModel: EmergencyViewModel
     BackHandler(enabled = state.busy || state.step != EmergencyStep.Overview) { viewModel.back() }
 
     when (state.step) {
-        EmergencyStep.Seed -> key(state.address) {
+        EmergencyStep.Seed -> key(state.session, state.address) {
             VerifySeed(state, viewModel::verifyPhrase, back)
         }
 
@@ -65,7 +65,9 @@ internal fun EmergencyScreen(goToBack: () -> Unit, viewModel: EmergencyViewModel
             }
         }
 
-        else -> EmergencyPin(state, viewModel::enter, back)
+        else -> key(state.session) {
+            EmergencyPin(state, viewModel::enter, back)
+        }
     }
 }
 

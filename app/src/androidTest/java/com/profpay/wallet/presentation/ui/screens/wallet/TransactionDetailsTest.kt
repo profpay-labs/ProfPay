@@ -26,7 +26,6 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
-import com.profpay.core.network.monitor.ConnectionIssue
 import com.profpay.core.network.monitor.ConnectionState
 import com.profpay.domain.aml.model.AmlPaymentQuote
 import com.profpay.domain.aml.model.AmlReport
@@ -407,7 +406,7 @@ class TransactionDetailsTest {
                                         fee = fee,
                                         paying = paying,
                                         downloading = false,
-                                        canLoadReport = connection.issue == null || connection.issue == ConnectionIssue.Tron,
+                                        canLoadReport = connection.issue == null,
                                         canPay = connection.issue == null,
                                         onRefresh = { refreshes++ },
                                         onRenewReport = { renewals++ },

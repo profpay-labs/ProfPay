@@ -320,7 +320,7 @@ dependencies {
     implementation(libs.room.runtime)
     ksp(libs.room.compiler)
     implementation(libs.room.ktx)
-    implementation(libs.room.paging)
+    implementation(libs.paging.compose)
 
     // Coroutines + Network
     implementation(libs.kotlinx.coroutines.android)

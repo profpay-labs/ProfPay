@@ -1,13 +1,9 @@
 package com.profpay.wallet.presentation.viewmodel.wallet.walletSot
 
-import androidx.lifecycle.LiveData
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.asLiveData
-import androidx.lifecycle.liveData
 import androidx.lifecycle.viewModelScope
 import com.profpay.core.common.di.IoDispatcher
 import com.profpay.domain.wallet.ActiveWalletManager
-import com.profpay.domain.wallet.model.local.AddressWithTokensLocal
 import com.profpay.domain.wallet.model.local.WalletAddressLocal
 import com.profpay.domain.wallet.repository.local.AddressLocalRepository
 import com.profpay.wallet.wallet.ReplaceSot
@@ -15,10 +11,15 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class WalletSotViewModel @Inject constructor(
     private val addressLocalRepository: AddressLocalRepository,
@@ -30,14 +31,11 @@ class WalletSotViewModel @Inject constructor(
     private val failure = MutableStateFlow<String?>(null)
     val replacementError = failure.asStateFlow()
 
-    fun getAddressesSotsWithTokensByBlockchain(
-        blockchainName: String,
-    ): LiveData<List<AddressWithTokensLocal>> {
-        val walletId = activeWalletManager.activeWalletId
-        return liveData(ioDispatcher) {
-            emitSource(addressLocalRepository.observeSotsWithTokensByBlockchain(walletId, blockchainName).asLiveData())
-        }
-    }
+    fun observeCells(blockchainName: String) = activeWalletManager.activeWalletIdFlow
+        .flatMapLatest { walletId ->
+            addressLocalRepository.observeSotsWithTokensByBlockchain(walletId, blockchainName)
+                .onStart { emit(emptyList()) }
+        }.flowOn(ioDispatcher)
 
     fun clearError() {
         failure.value = null

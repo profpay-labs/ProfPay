@@ -1,5 +1,7 @@
 package com.profpay.wallet.presentation.viewmodel.settings
 
+import android.content.ContentResolver
+import android.net.Uri
 import androidx.lifecycle.viewModelScope
 import com.profpay.core.network.auth.WalletAuthProvider
 import com.profpay.core.network.monitor.NetworkMonitor
@@ -11,11 +13,16 @@ import com.profpay.domain.user.model.PendingProfileDevice
 import com.profpay.domain.user.model.ProfileProtectionStatus
 import com.profpay.domain.user.repository.ProfileProtectionRepository
 import com.profpay.domain.wallet.ActiveWalletManager
+import com.profpay.wallet.security.ProfileRecoveryFile
+import com.profpay.wallet.security.WalletDeviceAccess
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -27,19 +34,23 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import java.io.IOException
+import java.net.SocketTimeoutException
 import java.util.UUID
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class WalletDevicesViewModelTest {
     private val dispatcher = StandardTestDispatcher()
     private val repository = mockk<ProfileProtectionRepository>()
-    private val active = MutableStateFlow(1L)
-    private val locked = MutableStateFlow(true)
+    private val selection = MutableStateFlow(ActiveWalletManager.Selection(1L))
+    private val lock = AppLockManager(mockk())
+    private val file = mockk<ProfileRecoveryFile>()
+    private lateinit var access: WalletDeviceAccess
     private val online = MutableStateFlow(false)
     private val alert = LoginAlert("event", "Android", 100, "wallet")
     private val status = DeviceStatus("wallet", listOf(LinkedDevice(null, true, 1, 2)), listOf(alert))
@@ -51,18 +62,16 @@ class WalletDevicesViewModelTest {
 
         val wallets = mockk<ActiveWalletManager>()
         val auth = mockk<WalletAuthProvider>()
-        val lock = mockk<AppLockManager>()
         val network = mockk<NetworkMonitor>()
-        every { wallets.activeWalletIdFlow } returns active
-        every { wallets.activeWalletId } answers { active.value }
-        every { lock.isLocked } returns locked
+        every { wallets.activeWalletSelection } returns selection
         every { network.isConnected } returns online
 
         coEvery { auth.awaitWalletAddress(1L) } returns "wallet"
         every { auth.getWalletAddress() } returns "wallet"
-        coEvery { repository.load(null) } returns status
+        coEvery { repository.load(any(), null) } returns status
 
-        model = WalletDevicesViewModel(repository, wallets, auth, lock, network, mockk())
+        access = WalletDeviceAccess(repository, wallets, auth, lock, file)
+        model = WalletDevicesViewModel(access, lock, network)
     }
 
     @AfterEach
@@ -74,9 +83,9 @@ class WalletDevicesViewModelTest {
     @Test
     fun loginAppearsWithoutPushAfterReconnectAndIsClearedWhenLocked() = runTest(dispatcher) {
         backgroundScope.launch { model.observe() }
-        locked.value = false
+        lock.unlock()
         runCurrent()
-        coVerify(exactly = 0) { repository.load(any()) }
+        coVerify(exactly = 0) { repository.load(any(), any()) }
 
         online.value = true
         runCurrent()
@@ -85,31 +94,31 @@ class WalletDevicesViewModelTest {
         online.value = false
         runCurrent()
         assertEquals(status, model.state.value.status)
-        locked.value = true
+        lock.lock()
         runCurrent()
         assertNull(model.state.value.status)
 
         online.value = true
         runCurrent()
-        coVerify(exactly = 1) { repository.load(null) }
-        coVerify(exactly = 0) { repository.load(alert.id) }
+        coVerify(exactly = 1) { repository.load(any(), null) }
+        coVerify(exactly = 0) { repository.load(any(), alert.id) }
     }
 
     @Test
     fun failedAcknowledgementLeavesTheWarningVisibleUntilTheServerConfirms() = runTest(dispatcher) {
-        locked.value = false
+        lock.unlock()
         online.value = true
         backgroundScope.launch { model.observe() }
         runCurrent()
 
-        coEvery { repository.load(alert.id) } throws IOException()
+        coEvery { repository.load(any(), alert.id) } throws IOException()
         model.refresh(alert.id)
         runCurrent()
         assertTrue(model.state.value.error)
         assertEquals(DeviceFeedback.DecisionUnconfirmed, model.state.value.feedback)
         assertEquals(status, model.state.value.status)
 
-        coEvery { repository.load(alert.id) } returns status.copy(alerts = emptyList())
+        coEvery { repository.load(any(), alert.id) } returns status.copy(alerts = emptyList())
         model.refresh(alert.id)
         runCurrent()
         val refreshed = model.state.value
@@ -120,25 +129,25 @@ class WalletDevicesViewModelTest {
     @Test
     fun acceptedRequestIsSentOnceEvenIfRefreshingTheListFails() = runTest(dispatcher) {
         val request = PendingProfileDevice("one", createdAt = 1000)
-        coEvery { repository.load(null) } returns status.copy(pendingDevices = listOf(request))
-        coEvery { repository.decideDevice(request.id, true, null) } returns ProfileProtectionStatus(true, true)
-        locked.value = false
+        coEvery { repository.load(any(), null) } returns status.copy(pendingDevices = listOf(request))
+        coEvery { repository.decideDevice(any(), request.id, true, null) } returns ProfileProtectionStatus(true, true)
+        lock.unlock()
         model.refresh()
         runCurrent()
 
-        coEvery { repository.load(null) } throws IOException()
-        model.decideDevice(request, true)
-        model.decideDevice(request, false)
+        coEvery { repository.load(any(), null) } throws IOException()
+        model.decideDevice(model.state.value.session, request, true)
+        model.decideDevice(model.state.value.session, request, false)
         assertTrue(model.state.value.busy)
         runCurrent()
 
-        coVerify(exactly = 1) { repository.decideDevice(any(), any(), any()) }
+        coVerify(exactly = 1) { repository.decideDevice(any(), any(), any(), any()) }
         val result = model.state.value
         assertEquals(DeviceFeedback.LoginAllowed, result.feedback)
         assertEquals(emptyList<PendingProfileDevice>(), result.status?.pendingDevices)
         assertTrue(result.error)
 
-        model.dismissFeedback()
+        model.dismissFeedback(model.state.value.session)
         assertNull(model.state.value.feedback)
     }
 
@@ -146,16 +155,16 @@ class WalletDevicesViewModelTest {
     fun changedRequestCannotBeApprovedWithAnEarlierSwipe() = runTest(dispatcher) {
         val request = PendingProfileDevice("one", model = "Android", createdAt = 1000)
         val changed = request.copy(ip = "203.0.113.42")
-        coEvery { repository.load(null) } returns status.copy(pendingDevices = listOf(changed))
+        coEvery { repository.load(any(), null) } returns status.copy(pendingDevices = listOf(changed))
 
-        locked.value = false
+        lock.unlock()
         model.refresh()
         runCurrent()
 
-        model.decideDevice(request, true)
+        model.decideDevice(model.state.value.session, request, true)
         runCurrent()
 
-        coVerify(exactly = 0) { repository.decideDevice(any(), any(), any()) }
+        coVerify(exactly = 0) { repository.decideDevice(any(), any(), any(), any()) }
         val result = model.state.value
         assertEquals(listOf(changed), result.status?.pendingDevices)
         assertNull(result.feedback)
@@ -163,15 +172,15 @@ class WalletDevicesViewModelTest {
 
     @Test
     fun staleOrUnconfirmedAlertCannotBeMarkedAsRecognized() = runTest(dispatcher) {
-        locked.value = false
+        lock.unlock()
         model.refresh()
         runCurrent()
 
         model.refresh("expired")
         runCurrent()
-        coVerify(exactly = 0) { repository.load("expired") }
+        coVerify(exactly = 0) { repository.load(any(), "expired") }
 
-        coEvery { repository.load(alert.id) } returns status
+        coEvery { repository.load(any(), alert.id) } returns status
         model.refresh(alert.id)
         runCurrent()
 
@@ -188,24 +197,24 @@ class WalletDevicesViewModelTest {
             mergeTarget = "target-address",
         )
         val pending = status.copy(pendingDevices = listOf(request))
-        coEvery { repository.load(null) } returns pending andThen status
-        coEvery { repository.decideDevice(request.id, true, request.mergeToken) } returns status.protection
+        coEvery { repository.load(any(), null) } returns pending andThen status
+        coEvery { repository.decideDevice(any(), request.id, true, request.mergeToken) } returns status.protection
 
-        locked.value = false
+        lock.unlock()
         model.refresh()
         runCurrent()
 
-        model.decideDevice(request.copy(mergeTarget = "previous-target"), true)
-        model.decideDevice(request.copy(mergeToken = UUID.randomUUID().toString()), true)
+        model.decideDevice(model.state.value.session, request.copy(mergeTarget = "previous-target"), true)
+        model.decideDevice(model.state.value.session, request.copy(mergeToken = UUID.randomUUID().toString()), true)
         runCurrent()
-        coVerify(exactly = 0) { repository.decideDevice(any(), any(), any()) }
+        coVerify(exactly = 0) { repository.decideDevice(any(), any(), any(), any()) }
 
-        model.decideDevice(request, true)
-        model.decideDevice(request, false)
+        model.decideDevice(model.state.value.session, request, true)
+        model.decideDevice(model.state.value.session, request, false)
         runCurrent()
 
-        coVerify(exactly = 1) { repository.decideDevice(request.id, true, request.mergeToken) }
-        coVerify(exactly = 0) { repository.decideDevice(any(), false, any()) }
+        coVerify(exactly = 1) { repository.decideDevice(any(), request.id, true, request.mergeToken) }
+        coVerify(exactly = 0) { repository.decideDevice(any(), any(), false, any()) }
         assertEquals(DeviceFeedback.MergeAllowed, model.state.value.feedback)
         assertEquals(status, model.state.value.status)
     }
@@ -214,20 +223,150 @@ class WalletDevicesViewModelTest {
     fun failedMergeDecisionNeverProducesSuccessOrDropsTheRequest() = runTest(dispatcher) {
         val request = PendingProfileDevice("merge", createdAt = 1000, mergeToken = UUID.randomUUID().toString())
         val pending = status.copy(pendingDevices = listOf(request))
-        coEvery { repository.load(null) } returns pending
-        coEvery { repository.decideDevice(request.id, false, request.mergeToken) } throws IOException()
-        locked.value = false
+        coEvery { repository.load(any(), null) } returns pending
+        coEvery { repository.decideDevice(any(), request.id, false, request.mergeToken) } throws IOException()
+        lock.unlock()
         model.refresh()
         runCurrent()
 
-        model.decideDevice(request, true)
+        model.decideDevice(model.state.value.session, request, true)
         runCurrent()
-        coVerify(exactly = 0) { repository.decideDevice(any(), any(), any()) }
+        coVerify(exactly = 0) { repository.decideDevice(any(), any(), any(), any()) }
 
-        model.decideDevice(request, false)
+        model.decideDevice(model.state.value.session, request, false)
         runCurrent()
         assertEquals(DeviceFeedback.DecisionUnconfirmed, model.state.value.feedback)
         assertEquals(pending, model.state.value.status)
         assertEquals(false, model.state.value.busy)
+    }
+
+    @Test
+    fun lostMergeResponseReloadsStatusWithoutResendingTheDecision() = runTest(dispatcher) {
+        val request = PendingProfileDevice("merge", createdAt = 1000, mergeToken = "merge-token", mergeTarget = "target")
+        val pending = status.copy(pendingDevices = listOf(request))
+        coEvery { repository.load(any(), null) } returns pending andThen status
+        coEvery { repository.decideDevice(any(), request.id, true, request.mergeToken) } throws SocketTimeoutException()
+
+        lock.unlock()
+        model.refresh()
+        runCurrent()
+        model.decideDevice(model.state.value.session, request, true)
+        runCurrent()
+
+        assertEquals(status, model.state.value.status)
+        assertEquals(DeviceFeedback.DecisionUnconfirmed, model.state.value.feedback)
+        coVerify(exactly = 1) { repository.decideDevice(any(), any(), any(), any()) }
+        coVerify(exactly = 2) { repository.load(any(), null) }
+    }
+
+    @Test
+    fun returningToTheSameWalletCancelsTheOldDecisionAndRejectsItsSwipe() = runTest(dispatcher) {
+        val request = PendingProfileDevice("login", createdAt = 1000)
+        coEvery { repository.load(any(), null) } returns status.copy(pendingDevices = listOf(request))
+        var oldRequestCancelled = false
+        coEvery { repository.decideDevice(any(), request.id, true, null) } coAnswers {
+            try {
+                awaitCancellation()
+            } finally {
+                oldRequestCancelled = true
+            }
+        }
+
+        lock.unlock()
+        model.refresh()
+        runCurrent()
+        val oldSession = model.state.value.session
+        model.decideDevice(oldSession, request, true)
+        runCurrent()
+
+        selection.value = ActiveWalletManager.Selection(2L)
+        selection.value = ActiveWalletManager.Selection(1L)
+        runCurrent()
+        model.refresh()
+        runCurrent()
+        model.decideDevice(oldSession, request, true)
+        runCurrent()
+
+        assertTrue(oldRequestCancelled)
+        assertNotEquals(oldSession, model.state.value.session)
+        assertNull(model.state.value.feedback)
+        assertEquals(listOf(request), model.state.value.status?.pendingDevices)
+        coVerify(exactly = 1) { repository.decideDevice(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun pickerCanResumeAfterUnlockOnlyForTheOriginalSelection() = runTest(dispatcher) {
+        lock.unlock()
+        val original = checkNotNull(access.currentSession())
+        val document = checkNotNull(access.prepareDocument(original, status.wallet))
+
+        lock.onBackground()
+        val waiting = async { model.awaitDocumentSession(document) }
+        runCurrent()
+        lock.unlock()
+        assertNotEquals(original, waiting.await())
+
+        selection.value = ActiveWalletManager.Selection(2L)
+        selection.value = ActiveWalletManager.Selection(1L)
+        assertNull(model.awaitDocumentSession(document))
+    }
+
+    @Test
+    fun lockDuringFileWritePreventsRegistrationEvenAfterImmediateUnlock() = runTest(dispatcher) {
+        val started = CompletableDeferred<Unit>()
+        val resolver = mockk<ContentResolver>()
+        val uri = mockk<Uri>()
+        val password = "test password for file".toCharArray()
+        coEvery { file.save(resolver, uri, password, any()) } coAnswers {
+            started.complete(Unit)
+            awaitCancellation()
+        }
+
+        lock.unlock()
+        model.refresh()
+        runCurrent()
+        val session = checkNotNull(model.state.value.session)
+        val document = checkNotNull(access.prepareDocument(session, status.wallet))
+        model.saveRecoveryFile(session, document, resolver, uri, password)
+        started.await()
+
+        lock.lock()
+        lock.unlock()
+        runCurrent()
+
+        assertTrue(password.all { it == '\u0000' })
+        assertNull(model.state.value.status)
+        assertNull(model.state.value.feedback)
+        coVerify(exactly = 0) { repository.setRecoveryFile(any(), any()) }
+    }
+
+    @Test
+    fun existingRecoveryFileDoesNotConfirmRegistrationAfterALostResponse() = runTest(dispatcher) {
+        val protected = status.copy(protection = ProfileProtectionStatus(enabled = true, hasRecoveryFile = true))
+        val resolver = mockk<ContentResolver>()
+        val uri = mockk<Uri>()
+        val password = "test password for file".toCharArray()
+        coEvery { file.save(resolver, uri, password, any()) } returns "new-test-code"
+        coEvery { repository.setRecoveryFile(any(), "new-test-code") } throws SocketTimeoutException()
+        coEvery { repository.load(any(), null) } returns protected
+
+        lock.unlock()
+        model.refresh()
+        runCurrent()
+        val session = checkNotNull(model.state.value.session)
+        val document = checkNotNull(access.prepareDocument(session, status.wallet))
+        model.saveRecoveryFile(session, document, resolver, uri, password)
+        runCurrent()
+        val repeatedPassword = "another test password".toCharArray()
+        model.saveRecoveryFile(session, document, resolver, uri, repeatedPassword)
+        runCurrent()
+
+        assertEquals(protected, model.state.value.status)
+        assertEquals(DeviceFeedback.RecoveryUnconfirmed, model.state.value.feedback)
+        assertTrue(password.all { it == '\u0000' })
+        assertTrue(repeatedPassword.all { it == '\u0000' })
+        coVerify(exactly = 1) { file.save(resolver, uri, any(), any()) }
+        coVerify(exactly = 1) { repository.setRecoveryFile(any(), "new-test-code") }
+        coVerify(exactly = 2) { repository.load(any(), null) }
     }
 }

@@ -2,6 +2,7 @@ package com.profpay.domain.transfer.usecase
 
 import com.profpay.domain.transfer.model.EstimateCommissionResult
 import com.profpay.domain.transfer.model.RecipientStatus
+import com.profpay.domain.transfer.model.TransferAuthorization
 import com.profpay.domain.transfer.model.TransferUiResult
 import com.profpay.domain.wallet.model.TokenType
 import com.profpay.domain.wallet.model.local.TokenBalanceLocal
@@ -36,6 +37,7 @@ interface WalletTransfers {
         expectedReceived: BigInteger,
         sourceTransactionId: Long? = null,
         expectedPayer: String? = null,
+        authorization: TransferAuthorization,
     ): TransferUiResult
 
     suspend fun acknowledgeConfirmation(requestId: String)

@@ -7,6 +7,7 @@ import com.profpay.core.security.lock.AppLockManager
 import com.profpay.domain.transfer.repository.WalletHistorySync
 import com.profpay.domain.wallet.ActiveWalletManager
 import com.profpay.wallet.backup.WalletBackups
+import com.profpay.wallet.workers.AutomaticAmlScheduler
 import dagger.Lazy
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.coroutineScope
@@ -25,6 +26,7 @@ internal class ForegroundSync @Inject constructor(
     private val backups: Lazy<WalletBackups>,
     private val initializer: AppInitializer,
     private val market: MarketSync,
+    private val automaticAml: AutomaticAmlScheduler,
     @param:IoDispatcher private val ioDispatcher: CoroutineDispatcher,
 ) {
     suspend fun observe(space: WalletSpace): Unit = coroutineScope {
@@ -52,6 +54,8 @@ internal class ForegroundSync @Inject constructor(
             id.takeIf { online && !locked && it > 0 }
         }.distinctUntilChanged().collectLatest { walletId ->
             if (walletId == null) return@collectLatest
+
+            if (space == WalletSpace.Primary) automaticAml.request()
 
             coroutineScope {
                 if (space == WalletSpace.Primary) {

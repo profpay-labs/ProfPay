@@ -1,5 +1,6 @@
 package com.profpay.data.aml.api
 
+import com.profpay.core.network.auth.WalletRequestAuthorization
 import com.profpay.data.aml.dto.AmlPaymentQuoteDto
 import com.profpay.data.aml.dto.AmlPaymentResponseDto
 import com.profpay.data.aml.dto.AmlReportDto
@@ -13,6 +14,7 @@ import retrofit2.http.POST
 import retrofit2.http.Path
 import retrofit2.http.Query
 import retrofit2.http.Streaming
+import retrofit2.http.Tag
 
 /**
  * API для работы с AML сервисом
@@ -50,6 +52,7 @@ interface AmlApi {
     @POST("aml/payments")
     suspend fun createAmlPayment(
         @Body request: CreateAmlPaymentRequest,
+        @Tag authorization: WalletRequestAuthorization?,
     ): Response<AmlPaymentResponseDto>
 
     /**

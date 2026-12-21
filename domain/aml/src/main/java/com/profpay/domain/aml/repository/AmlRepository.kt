@@ -1,5 +1,6 @@
 package com.profpay.domain.aml.repository
 
+import com.profpay.domain.aml.model.AmlPaymentAuthorization
 import com.profpay.domain.aml.model.AmlPaymentQuote
 import com.profpay.domain.aml.model.AmlPaymentResult
 import com.profpay.domain.aml.model.AmlReport
@@ -59,6 +60,7 @@ interface AmlRepository {
         txnBytes: String,
         tokenName: String? = null,
         quotedServiceFeeSun: Long? = null,
+        authorization: AmlPaymentAuthorization? = null,
     ): Result<AmlPaymentResult>
 
     /**

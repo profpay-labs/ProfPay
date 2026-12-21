@@ -6,7 +6,7 @@ import com.profpay.core.database.dao.wallet.WalletSyncDao
 import com.profpay.core.database.entities.wallet.BalanceRefresh
 import com.profpay.core.network.auth.WalletAuthProvider
 import com.profpay.core.network.client.RetrofitFactory
-import com.profpay.core.network.monitor.NetworkMonitor
+import com.profpay.core.network.auth.WalletRequestAuthorizationRejected
 import com.profpay.core.tron.Tron
 import com.profpay.core.tron.api.TronAddressApi
 import com.profpay.core.tron.network.TronUnavailableException
@@ -46,7 +46,6 @@ import java.util.concurrent.TimeUnit
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class HistorySyncTest {
-    private val network = mockk<NetworkMonitor>(relaxUnitFun = true)
     private val auth = mockk<WalletAuthProvider>()
     private val api = mockk<HistoryApi>()
     private val store = mockk<HistoryStore>(relaxUnitFun = true)
@@ -98,7 +97,7 @@ class HistorySyncTest {
 
         sync = HistorySync(
             factory, client, "https://example.invalid/", auth, store, addresses, tron,
-            recovery, activation, network, wallets, profiles, rpcHistory,
+            recovery, activation, wallets, profiles, rpcHistory,
         )
     }
 
@@ -143,7 +142,7 @@ class HistorySyncTest {
         coVerify { store.finish("owner", true) }
         coVerify(exactly = 0) { store.save("reserve", any(), any(), any()) }
         coVerify(exactly = 0) { activation.resume() }
-        verify(exactly = 0) { network.serverUnavailable(true) }
+        coVerify(exactly = 0) { rpcHistory.startSync(any()) }
 
         val reserve = HistoryPage("reserve", emptyList(), false)
         coEvery { api.page(match { it.after == 17L && it.reserve != null }) } returns reserve
@@ -180,8 +179,8 @@ class HistorySyncTest {
         backgroundScope.launch { sync.observe(1) }
         runCurrent()
 
-        verify { network.serverUnavailable(true) }
-        verify { network.tronUnavailable(false) }
+        coVerify { store.finish("owner", false) }
+        assertFalse(sync.status(1).first().balanceUnavailable)
 
         coEvery { api.page(any()) } returns page
         every { balances.getTrxBalance("first") } throws TronUnavailableException(IOException())
@@ -189,15 +188,38 @@ class HistorySyncTest {
         sync.requestBalanceRefresh(1)
         runCurrent()
 
-        verify { network.serverUnavailable(false) }
-        verify { network.tronUnavailable(true) }
+        coVerify { store.finish("owner", true) }
+        assertTrue(sync.status(1).first().balanceUnavailable)
+        assertFalse(sync.status(2).first().balanceUnavailable)
 
         every { balances.getTrxBalance("first") } returns BigInteger.ONE
 
         sync.requestBalanceRefresh(1)
         runCurrent()
 
-        verify(exactly = 2) { network.tronUnavailable(false) }
+        assertFalse(sync.status(1).first().balanceUnavailable)
+    }
+
+    @Test
+    fun localAuthorizationFailureDoesNotStartRpcFallbackOrMoveTheCursor() = runTest {
+        coEvery { api.page(any()) } throws WalletRequestAuthorizationRejected()
+        backgroundScope.launch { sync.observe(1) }
+        runCurrent()
+
+        coVerify { store.finish("owner", false) }
+        coVerify(exactly = 0) { store.save(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { rpcHistory.startSync(any()) }
+        assertFalse(sync.status(1).first().balanceUnavailable)
+    }
+
+    @Test
+    fun localPersistenceFailureDoesNotStartRpcFallback() = runTest {
+        coEvery { store.save("owner", 0L, page) } throws IOException()
+        backgroundScope.launch { sync.observe(1) }
+        runCurrent()
+
+        coVerify { store.finish("owner", false) }
+        coVerify(exactly = 0) { rpcHistory.startSync(any()) }
     }
 
     @Test

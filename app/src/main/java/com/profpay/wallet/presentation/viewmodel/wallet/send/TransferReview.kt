@@ -1,6 +1,7 @@
 package com.profpay.wallet.presentation.viewmodel.wallet.send
 
 import com.profpay.domain.transfer.model.RecipientStatus
+import com.profpay.domain.transfer.model.TransferAuthorization
 import com.profpay.domain.transfer.model.TransferCosts
 import com.profpay.wallet.presentation.ui.feature.wallet.send.bottomsheet.ModelTransferFromBS
 import java.math.BigDecimal
@@ -8,6 +9,7 @@ import java.math.BigDecimal
 internal data class TransferReview(
     val transfer: ModelTransferFromBS,
     val recipient: RecipientStatus? = null,
+    val authorization: TransferAuthorization? = null,
 ) {
     private val costs = recipient?.let {
         TransferCosts(

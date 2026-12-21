@@ -14,10 +14,12 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.profpay.core.common.WalletSpace
 import com.profpay.core.crypto.WalletFile
 import com.profpay.core.crypto.util.ByteUtils
+import com.profpay.core.database.AUTOMATIC_AML_MIGRATION
 import com.profpay.core.database.AppDatabase
 import com.profpay.core.database.HISTORY_MIGRATION
 import com.profpay.core.database.TRANSFER_ATTEMPT_MIGRATION
 import com.profpay.core.database.TRANSFER_RESERVATION_MIGRATION
+import com.profpay.core.database.WALLET_HISTORY_INDEX_MIGRATION
 import com.profpay.core.database.WALLET_SYNC_MIGRATION
 import com.profpay.core.database.entities.wallet.CentralAddressEntity
 import com.profpay.core.database.entities.wallet.TransactionEntity
@@ -636,7 +638,7 @@ class EnrollmentStorageTest {
 
     @Test
     fun everySupportedUpgradePreservesWalletAndHistory() {
-        for (version in 1..4) {
+        for (version in 1..6) {
             val name = "upgrade-$version-${UUID.randomUUID()}"
             val old = tron.generateSingleAddress()
             aliases.add("profpay.reserve.v1:" + old.address)
@@ -657,8 +659,9 @@ class EnrollmentStorageTest {
             }
 
             migration.runMigrationsAndValidate(
-                name, 5, true, HISTORY_MIGRATION, TRANSFER_ATTEMPT_MIGRATION,
-                WALLET_SYNC_MIGRATION, TRANSFER_RESERVATION_MIGRATION,
+                name, 7, true, HISTORY_MIGRATION, TRANSFER_ATTEMPT_MIGRATION,
+                WALLET_SYNC_MIGRATION, TRANSFER_RESERVATION_MIGRATION, AUTOMATIC_AML_MIGRATION,
+                WALLET_HISTORY_INDEX_MIGRATION,
             ).close()
 
             val upgraded = Room.databaseBuilder(context, AppDatabase::class.java, name).build()
@@ -898,6 +901,25 @@ class EnrollmentStorageTest {
         assertTrue(aliases.all(crypto::hasKey))
         assertTrue(runCatching { protection.arm(check) }.isFailure)
         assertEquals(2, db.getWalletProfileDao().getWalletsCount())
+    }
+
+    @Test
+    fun expiredSessionCannotArmVerifiedBackupsOrRemoveKeys() = runBlocking {
+        val words = mutableListOf<String>()
+        storage.insertNewCryptoAddresses(wallet(words), profile)
+        val protection = protection()
+        val check = protection.beginVerification()
+        protection.verifyPhrase(check, words.single())
+
+        val result = runCatching { protection.arm(check) { error("Session ended") } }
+
+        assertEquals("Session ended", result.exceptionOrNull()?.message)
+        assertFalse(protection.armed())
+        assertTrue(aliases.all(crypto::hasKey))
+        assertEquals(1, db.getWalletProfileDao().getWalletsCount())
+
+        protection.arm(check)
+        assertTrue(protection.armed())
     }
 
     @Test

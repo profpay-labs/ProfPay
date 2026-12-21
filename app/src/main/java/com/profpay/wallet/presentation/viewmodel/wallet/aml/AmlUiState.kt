@@ -3,6 +3,29 @@ package com.profpay.wallet.presentation.viewmodel.wallet.aml
 import com.profpay.domain.aml.model.AmlPaymentQuote
 import com.profpay.domain.aml.model.AmlReport
 import com.profpay.domain.aml.model.AmlStatus
+import com.profpay.domain.wallet.model.Transaction
+
+internal data class AmlTransaction(
+    val id: Long,
+    val walletId: Long,
+    val hash: String,
+    val address: String,
+    val token: String,
+)
+
+internal fun Transaction.amlTransaction(): AmlTransaction? =
+    receiverAddressId?.let { AmlTransaction(id, walletId, txId, receiverAddress, tokenName) }
+
+// Каждый показ карточки получает новый объект, даже при повторном открытии той же транзакции.
+internal class AmlCard(val transaction: AmlTransaction)
+
+internal data class AmlDetailsState(
+    val card: AmlCard? = null,
+    val report: AmlUiState = AmlUiState.Loading,
+    val fee: AmlFeeState = AmlFeeState.Loading,
+    val payment: AmlPaymentUiEvent = AmlPaymentUiEvent.Idle,
+    val pdf: PdfDownloadUiEvent = PdfDownloadUiEvent.Idle,
+)
 
 sealed interface AmlUiState {
     data object Loading : AmlUiState
@@ -16,6 +39,8 @@ sealed interface AmlUiState {
     ) : AmlUiState
     data class Error(val message: String) : AmlUiState
 }
+
+internal val AmlUiState.canOrderAml: Boolean get() = this == AmlUiState.Missing || this == AmlUiState.Failed
 
 internal fun AmlReport.toUiState(): AmlUiState = when {
     status == AmlStatus.PENDING -> AmlUiState.Pending(delayed)

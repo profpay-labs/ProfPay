@@ -12,14 +12,24 @@ import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 class ProfileRecoveryFile @Inject constructor(@param:IoDispatcher private val io: CoroutineDispatcher) {
-    suspend fun save(resolver: ContentResolver, uri: Uri, password: CharArray): String = withContext(io) {
+    suspend fun save(
+        resolver: ContentResolver,
+        uri: Uri,
+        password: CharArray,
+        requireAccess: () -> Unit,
+    ): String = withContext(io) {
         val code = ByteArray(CODE_SIZE).also(random::nextBytes)
 
         try {
             val file = encrypt(code, password)
+
+            currentCoroutineContext().ensureActive()
+            requireAccess()
             checkNotNull(resolver.openOutputStream(uri, "wt")).use { it.write(file) }
             check(read(resolver, uri).contentEquals(file))
 

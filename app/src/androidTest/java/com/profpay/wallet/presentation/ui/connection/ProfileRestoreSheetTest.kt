@@ -93,15 +93,19 @@ class ProfileRestoreSheetTest {
     }
 
     @Test
-    fun profileSuccessDoesNotHideAnUnrelatedServerOutage() {
+    fun profileSuccessDoesNotHideLossOfInternet() {
         state = ProfileRestoreState.Failed
-        show(nested = true, serverOutage = true)
+        var internet by mutableStateOf(true)
+        show(nested = true, connected = { internet })
         compose.onNodeWithText("Профиль").performClick()
         compose.onNodeWithText("Повторить").performClick()
-        compose.runOnIdle { state = ProfileRestoreState.Restored }
+        compose.runOnIdle {
+            internet = false
+            state = ProfileRestoreState.Restored
+        }
         compose.onNodeWithText("Открыть кошелёк").performClick()
-        compose.onNodeWithText("Нет связи").performClick()
-        compose.onNodeWithText("Сервер ProfPay недоступен").assertIsDisplayed()
+        compose.onNodeWithText("Офлайн").performClick()
+        compose.onNodeWithText("Нет интернета").assertIsDisplayed()
     }
 
     @Test
@@ -118,12 +122,11 @@ class ProfileRestoreSheetTest {
         compose.onNodeWithText("Wallet 2").assertIsDisplayed()
     }
 
-    private fun show(nested: Boolean = false, serverOutage: Boolean = false) {
+    private fun show(nested: Boolean = false, connected: () -> Boolean = { true }) {
         compose.setContent {
             val connection = ConnectionState(
-                internet = state != ProfileRestoreState.Offline,
+                internet = connected() && state != ProfileRestoreState.Offline,
                 profilePending = state != ProfileRestoreState.Restored,
-                serverUnavailable = serverOutage || state == ProfileRestoreState.Failed,
             )
 
             WalletNavigationBottomBarTheme(compose.activity, dark) {
@@ -151,7 +154,7 @@ class ProfileRestoreSheetTest {
                             ),
                             changes = emptyMap(),
                             rate = BigDecimal("0.28"),
-                            transactions = emptyList(),
+                            recentTransactions = emptyList(),
                             hidden = false,
                             refreshing = false,
                             onRefresh = { false },

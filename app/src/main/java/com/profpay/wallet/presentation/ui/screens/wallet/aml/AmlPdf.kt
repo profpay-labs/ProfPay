@@ -10,12 +10,18 @@ import android.os.Environment
 import android.provider.MediaStore
 import com.profpay.wallet.presentation.ui.components.custom.WalletMessages
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.IOException
 
-internal suspend fun savePdfToDownloads(context: Context, pdfBytes: ByteArray, txId: String): Uri? =
+internal suspend fun savePdfToDownloads(
+    context: Context,
+    pdfBytes: ByteArray,
+    txId: String,
+    canSave: () -> Boolean = { true },
+): Uri? =
     withContext(Dispatchers.IO) {
-        if (pdfBytes.isEmpty()) return@withContext null
+        if (pdfBytes.isEmpty() || !canSave()) return@withContext null
 
         val resolver = context.contentResolver
         val values = ContentValues().apply {
@@ -31,6 +37,9 @@ internal suspend fun savePdfToDownloads(context: Context, pdfBytes: ByteArray, t
             try {
                 val stream = resolver.openOutputStream(uri) ?: throw IOException("Не удалось открыть PDF для записи")
                 stream.use { it.write(pdfBytes) }
+
+                ensureActive()
+                if (!canSave()) return@withContext null
 
                 val ready = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
                 saved = resolver.update(uri, ready, null, null) > 0

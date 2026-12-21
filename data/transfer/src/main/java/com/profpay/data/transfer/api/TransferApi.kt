@@ -1,5 +1,6 @@
 package com.profpay.data.transfer.api
 
+import com.profpay.core.network.auth.WalletRequestAuthorization
 import com.profpay.data.transfer.dto.CreateTransferRequest
 import com.profpay.data.transfer.dto.CreateTransferResponseDto
 import com.profpay.data.transfer.dto.EstimateCommissionRequest
@@ -10,6 +11,7 @@ import retrofit2.http.Body
 import retrofit2.http.GET
 import retrofit2.http.POST
 import retrofit2.http.Path
+import retrofit2.http.Tag
 
 internal interface TransferApi {
 
@@ -22,6 +24,7 @@ internal interface TransferApi {
     @POST("transfers")
     suspend fun createTransfer(
         @Body request: CreateTransferRequest,
+        @Tag authorization: WalletRequestAuthorization,
     ): Response<CreateTransferResponseDto>
 
     /**

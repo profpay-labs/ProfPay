@@ -11,6 +11,7 @@ interface PayAmlReport {
         txId: String,
         tokenName: String?,
         confirmedQuote: AmlPaymentQuote? = null,
+        automaticUserId: Long? = null,
         canSubmit: () -> Boolean = { true },
     ): AmlPaymentOutcome
 }

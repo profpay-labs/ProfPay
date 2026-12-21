@@ -1,6 +1,7 @@
 package com.profpay.wallet.presentation.ui.navigation.graphs
 
 import androidx.compose.foundation.pager.PagerState
+import androidx.compose.runtime.Composable
 import androidx.navigation.NavController
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.compose.composable
@@ -17,6 +18,7 @@ import com.profpay.wallet.presentation.ui.screens.wallet.WalletInfoScreen
 import com.profpay.wallet.presentation.ui.screens.wallet.WalletSotsScreen
 import com.profpay.wallet.presentation.ui.screens.wallet.WalletSystemScreen
 import com.profpay.wallet.presentation.ui.screens.wallet.WalletSystemTRXScreen
+import com.profpay.wallet.presentation.viewmodel.dto.TokenName
 
 fun NavGraphBuilder.walletTabNavGraph(navController: NavController, walletPager: PagerState) {
     navigation<Route.Wallet>(
@@ -35,38 +37,29 @@ fun NavGraphBuilder.walletTabNavGraph(navController: NavController, walletPager:
                 goToWalletSystemTRX = {
                     navController.navigate(Route.SystemTrx)
                 },
-                goToWalletSots = {
-                    navController.navigate(Route.WalletSots)
+                goToWalletSots = { token ->
+                    navController.navigate(Route.WalletCells(token))
                 },
-                goToTXDetailsScreen = {
-                    navController.navigate(Route.TransactionDetails())
+                goToTXDetailsScreen = { id ->
+                    navController.navigate(Route.TransactionDetails(id))
                 },
             )
         }
 
-        // Wallet Sots screen
+        composable<Route.WalletCells> {
+            WalletCellsDestination(it.toRoute<Route.WalletCells>().tokenName, navController)
+        }
+
+        composable<Route.WalletArchivedCells> {
+            ArchivedCellsDestination(it.toRoute<Route.WalletArchivedCells>().tokenName, navController)
+        }
+
         composable<Route.WalletSots> {
-            WalletSotsScreen(
-                goToWalletAddress = {
-                    // Note: WalletAddressScreen читает address из SharedPreferences
-                    navController.navigate(Route.WalletAddress("", ""))
-                },
-                goToWalletArchivalSots = {
-                    navController.navigate(Route.WalletArchivalSots)
-                },
-                goToBack = { navController.navigateUp() },
-                goToReceive = { id, token -> navController.navigate(Route.WalletReceive(id, token)) },
-            )
+            WalletCellsDestination(TokenName.USDT.tokenName, navController)
         }
 
-        // Archival Sots
         composable<Route.WalletArchivalSots> {
-            WalletArchivalSotsScreen(
-                goToBack = { navController.navigateUp() },
-                goToWalletAddress = {
-                    navController.navigate(Route.WalletAddress("", ""))
-                },
-            )
+            ArchivedCellsDestination(TokenName.USDT.tokenName, navController)
         }
 
         // Wallet Address screen
@@ -77,7 +70,7 @@ fun NavGraphBuilder.walletTabNavGraph(navController: NavController, walletPager:
                 },
                 goToBack = { navController.navigateUp() },
                 goToSystemTRX = { navController.navigate(Route.SystemTrx) },
-                goToTXDetailsScreen = { navController.navigate(Route.TransactionDetails()) },
+                goToTXDetailsScreen = { id -> navController.navigate(Route.TransactionDetails(id)) },
                 goToReceive = { id, token -> navController.navigate(Route.WalletReceive(id, token)) },
             )
         }
@@ -133,11 +126,8 @@ fun NavGraphBuilder.walletTabNavGraph(navController: NavController, walletPager:
         }
 
         // Transaction Details
-        composable<Route.TransactionDetails> { entry ->
-            val route = entry.toRoute<Route.TransactionDetails>()
+        composable<Route.TransactionDetails> {
             TXDetailsScreen(
-                initialTransactionId = route.transactionId,
-                focusAml = route.focusAml,
                 goToBack = { navController.navigateUp() },
             )
         }
@@ -145,4 +135,24 @@ fun NavGraphBuilder.walletTabNavGraph(navController: NavController, walletPager:
         // Create or Recovery from Wallet System
         walletSetupNavGraph(navController)
     }
+}
+
+@Composable
+private fun WalletCellsDestination(tokenName: String, navController: NavController) {
+    WalletSotsScreen(
+        initialTokenName = tokenName,
+        goToBack = { navController.navigateUp() },
+        goToReceive = { id, token -> navController.navigate(Route.WalletReceive(id, token)) },
+        goToWalletAddress = { address, token -> navController.navigate(Route.WalletAddress(address, token)) },
+        goToWalletArchivalSots = { token -> navController.navigate(Route.WalletArchivedCells(token)) },
+    )
+}
+
+@Composable
+private fun ArchivedCellsDestination(tokenName: String, navController: NavController) {
+    WalletArchivalSotsScreen(
+        tokenName = tokenName,
+        goToBack = { navController.navigateUp() },
+        goToWalletAddress = { address, token -> navController.navigate(Route.WalletAddress(address, token)) },
+    )
 }

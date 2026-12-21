@@ -14,7 +14,7 @@ import java.math.BigInteger
 
 // Создание Базы Данных
 @Database(
-    version = 5,
+    version = 7,
     entities = [
         AddressEntity::class,
         TokenEntity::class,
@@ -36,6 +36,7 @@ import java.math.BigInteger
         TradingInsightsEntity::class,
         PendingTransactionEntity::class,
         PendingAmlTransactionEntity::class,
+        AutomaticAmlJob::class,
     ],
     exportSchema = true,
 )
@@ -70,6 +71,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun getPendingTransactionDao(): PendingTransactionDao
 
     abstract fun getPendingAmlTransactionDao(): PendingAmlTransactionDao
+
+    abstract fun getAutomaticAmlJobDao(): AutomaticAmlJobDao
 
     suspend fun insertWalletWithAddressesAndTokens(
         walletProfile: WalletProfileEntity,

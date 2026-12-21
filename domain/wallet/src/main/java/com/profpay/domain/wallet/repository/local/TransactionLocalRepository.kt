@@ -1,5 +1,6 @@
 package com.profpay.domain.wallet.repository.local
 
+import androidx.paging.PagingData
 import com.profpay.domain.wallet.model.Transaction
 import com.profpay.domain.wallet.model.TransactionSummary
 import com.profpay.domain.wallet.model.TransactionStatusCode
@@ -13,13 +14,15 @@ interface TransactionLocalRepository {
     suspend fun insertIfMissing(transaction: Transaction): Boolean
 
     /** Возвращает true только при первой обработке входящего push для кошелька и транзакции. */
-    suspend fun recordIncoming(transaction: Transaction, eventKey: String): Boolean
+    suspend fun recordIncoming(transaction: Transaction, eventKey: String, enqueueAml: Boolean = false): Boolean
 
     suspend fun countByTxId(txId: String): Int
 
-    fun observeAllByWalletId(walletId: Long): Flow<List<TransactionSummary>>
+    fun observeRecent(walletId: Long): Flow<List<TransactionSummary>>
 
-    fun observeById(transactionId: Long): Flow<Transaction>
+    fun historyPages(walletId: Long): Flow<PagingData<TransactionSummary>>
+
+    fun observeById(transactionId: Long): Flow<Transaction?>
 
     suspend fun getByTxId(txId: String): Transaction
 

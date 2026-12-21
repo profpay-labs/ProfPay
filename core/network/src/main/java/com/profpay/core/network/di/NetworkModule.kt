@@ -1,6 +1,8 @@
 package com.profpay.core.network.di
 
 import com.profpay.core.network.BuildConfig
+import com.profpay.core.network.auth.WalletRequestAuthorization
+import com.profpay.core.network.auth.WalletRequestAuthorizationRejected
 import com.profpay.core.network.interceptor.LoggingInterceptor
 import com.profpay.core.network.interceptor.RequestMetadataInterceptor
 import com.profpay.core.network.interceptor.WalletSignatureInterceptor
@@ -87,6 +89,14 @@ object NetworkModule {
         .addInterceptor(walletSignatureInterceptor)
         .followRedirects(false)
         .addInterceptor(requestMetadataInterceptor)
+        .addNetworkInterceptor { chain ->
+            val request = chain.request()
+            val authorization = request.tag(WalletRequestAuthorization::class.java)
+            // Сессия могла закончиться, пока клиент ожидал установления соединения.
+            if (authorization != null && !authorization.isCurrent()) throw WalletRequestAuthorizationRejected()
+
+            chain.proceed(request)
+        }
         .apply {
             if (BuildConfig.DEBUG_LOGGING) {
                 addInterceptor(loggingInterceptor)

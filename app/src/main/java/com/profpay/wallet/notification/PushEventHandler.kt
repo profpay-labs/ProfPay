@@ -7,8 +7,6 @@ import com.profpay.core.database.entities.wallet.ShownNotification
 import com.profpay.core.tron.impl.ConfirmedTransferVerifier
 import com.profpay.core.tron.impl.TransferClaim
 import com.profpay.data.transfer.service.IncomingTransactionProcessor
-import com.profpay.domain.aml.usecase.AmlPaymentOutcome
-import com.profpay.domain.aml.usecase.PayAmlReport
 import com.profpay.domain.aml.repository.PendingAmlTransactionLocalRepository
 import com.profpay.domain.contract.model.local.SmartContractLocal
 import com.profpay.domain.contract.repository.SmartContractLocalRepository
@@ -20,6 +18,7 @@ import com.profpay.wallet.PrefKeys
 import com.profpay.wallet.R
 import com.profpay.wallet.notification.NotificationUtils.showNotification
 import com.profpay.wallet.security.EmergencyPrivacy
+import com.profpay.wallet.workers.AutomaticAmlScheduler
 import io.sentry.Sentry
 import kotlinx.coroutines.CancellationException
 import java.util.UUID
@@ -35,7 +34,7 @@ class PushEventHandler @Inject constructor(
     private val addressLocalRepository: AddressLocalRepository,
     private val smartContractLocalRepository: SmartContractLocalRepository,
     private val incomingTransactionProcessor: IncomingTransactionProcessor,
-    private val amlPaymentProcessor: PayAmlReport,
+    private val automaticAml: AutomaticAmlScheduler,
 ) {
 
     suspend fun handle(context: Context, event: PushEvent) {
@@ -193,42 +192,21 @@ class PushEventHandler @Inject constructor(
             TransactionToken.USDT -> TransferToken.USDT
         }
 
-        val result = incomingTransactionProcessor.processNewTransaction(
-            txid = event.txid,
-            targetAddress = event.targetAddress,
-            from = event.from,
-            to = event.to,
-            amountStr = event.amount,
-            tokenSymbol = event.token.symbol,
-            tokenType = tokenType,
-            blockTimestamp = event.blockTimestamp,
-            eventKey = key,
-            autoCheckAml = autoCheckAml,
-        )
-
-        if (!autoCheckAml || result !is IncomingTransactionProcessor.ProcessResult.Received || !result.requiresAmlCheck) return
-
-        val report = try {
-            amlPaymentProcessor.pay(result.toAddress, result.txid, event.token.symbol) {
-                !EmergencyPrivacy.active(context) && sharedPrefs.getBoolean(PrefKeys.AUTO_CHECK_AML, true)
-            }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: Exception) {
-            Sentry.captureException(error)
-            null
-        }
-
-        if (report != AmlPaymentOutcome.Accepted && report != AmlPaymentOutcome.Pending) {
-            notifyOnce(
-                context,
-                WalletNotice(
-                    "aml-auto:" + event.txid,
-                    "Автопроверка AML не завершена",
-                    "Проверьте статус в деталях перевода, прежде чем оплачивать отчёт.",
-                    NoticeKind.Attention,
-                ),
+        try {
+            incomingTransactionProcessor.processNewTransaction(
+                txid = event.txid,
+                targetAddress = event.targetAddress,
+                from = event.from,
+                to = event.to,
+                amountStr = event.amount,
+                tokenSymbol = event.token.symbol,
+                tokenType = tokenType,
+                blockTimestamp = event.blockTimestamp,
+                eventKey = key,
+                autoCheckAml = autoCheckAml,
             )
+        } finally {
+            if (autoCheckAml) automaticAml.request()
         }
     }
 }

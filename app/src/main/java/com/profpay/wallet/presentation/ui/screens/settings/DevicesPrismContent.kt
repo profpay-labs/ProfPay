@@ -66,7 +66,7 @@ internal fun DevicesContent(
 ) {
     val status = state.status
     val shortScreen = LocalConfiguration.current.screenHeightDp < 730
-    var selected by rememberSaveable(status?.wallet) { mutableStateOf<String?>(null) }
+    var selected by rememberSaveable(state.session, status?.wallet) { mutableStateOf<String?>(null) }
     var checkBackup by rememberSaveable { mutableStateOf(afterMerge) }
 
     // За время импорта на другом устройстве уже могли создать файл.

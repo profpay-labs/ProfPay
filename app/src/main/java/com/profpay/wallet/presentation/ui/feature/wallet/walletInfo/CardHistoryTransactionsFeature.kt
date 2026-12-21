@@ -15,13 +15,14 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -30,6 +31,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.paging.LoadState
+import androidx.paging.compose.LazyPagingItems
+import androidx.paging.compose.itemKey
 import com.profpay.core.common.converter.toTokenAmount
 import com.profpay.domain.wallet.model.TransactionStatusCode
 import com.profpay.domain.wallet.model.TransactionSummary
@@ -74,14 +78,24 @@ internal fun EmptyHistory() {
 
 @Composable
 internal fun WalletHistory(
-    groups: List<List<TransactionSummary>>,
+    transactions: LazyPagingItems<TransactionSummary>,
+    walletId: Long,
     rate: BigDecimal,
     hidden: Boolean,
     onClick: (Long) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    if (groups.isEmpty()) {
-        EmptyHistory()
+    val snapshot = transactions.itemSnapshotList
+    val load = transactions.loadState
+    val previousWallet = snapshot.items.firstOrNull()?.let { it.walletId != walletId } == true
+
+    if (previousWallet || (snapshot.isEmpty() && load.refresh is LoadState.Loading)) {
+        HistoryLoading()
+        return
+    }
+
+    if (snapshot.isEmpty()) {
+        if (load.refresh is LoadState.Error) HistoryRetry(transactions::retry) else EmptyHistory()
         return
     }
 
@@ -89,21 +103,51 @@ internal fun WalletHistory(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 20.dp + getBottomPadding().dp),
     ) {
-        groups.forEach { group ->
-            val first = group.firstOrNull() ?: return@forEach
-            item {
+        if (load.prepend is LoadState.Error) {
+            item(key = "prepend-retry") { HistoryRetry(transactions::retry) }
+        }
+
+        items(
+            count = snapshot.size,
+            key = transactions.itemKey { it.transactionId },
+            contentType = { "transaction" },
+        ) { index ->
+            val transaction = transactions[index] ?: return@items
+            val date = transaction.localTime().toLocalDate()
+            val first = date != snapshot.getOrNull(index - 1)?.localTime()?.toLocalDate()
+            val last = date != snapshot.getOrNull(index + 1)?.localTime()?.toLocalDate()
+
+            if (first) {
                 Text(
-                    first.localTime().toLocalDate().label(),
+                    date.label(),
                     Modifier.padding(start = 3.dp, top = 24.dp, bottom = 12.dp),
                     color = colors.onSurfaceVariant,
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
 
-            itemsIndexed(group, key = { _, tx -> tx.transactionId }) { index, tx ->
-                WalletTransactionRow(tx, rate, hidden, index, group.size, false, onClick)
-            }
+            WalletTransactionRow(transaction, rate, hidden, first, last, recent = false, onClick)
         }
+
+        when (load.append) {
+            LoadState.Loading -> item(key = "append-loading") { HistoryLoading() }
+            is LoadState.Error -> item(key = "append-retry") { HistoryRetry(transactions::retry) }
+            is LoadState.NotLoading -> Unit
+        }
+    }
+}
+
+@Composable
+private fun HistoryLoading() {
+    Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+        CircularProgressIndicator(Modifier.size(24.dp))
+    }
+}
+
+@Composable
+private fun HistoryRetry(onRetry: () -> Unit) {
+    Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
+        TextButton(onClick = onRetry) { Text("Повторить загрузку истории") }
     }
 }
 
@@ -112,8 +156,8 @@ internal fun WalletTransactionRow(
     tx: TransactionSummary,
     rate: BigDecimal,
     hidden: Boolean,
-    index: Int,
-    count: Int,
+    firstInGroup: Boolean,
+    lastInGroup: Boolean,
     recent: Boolean,
     onClick: (Long) -> Unit,
 ) {
@@ -162,8 +206,8 @@ internal fun WalletTransactionRow(
     val fiat = if (hidden) "••••" else amount.asDollars(tx.tokenName, rate) ?: "—"
     val subtitle = if (recent) "${localTime.toLocalDate().label()}, $time" else time
 
-    val top = if (index == 0) 20.dp else 0.dp
-    val bottom = if (index == count - 1) 20.dp else 0.dp
+    val top = if (firstInGroup) 20.dp else 0.dp
+    val bottom = if (lastInGroup) 20.dp else 0.dp
     val shape = RoundedCornerShape(top, top, bottom, bottom)
 
     Column(
@@ -174,7 +218,7 @@ internal fun WalletTransactionRow(
             .clickable { onClick(tx.transactionId) }
             .padding(horizontal = 15.dp),
     ) {
-        if (index > 0) HorizontalDivider(Modifier.padding(start = 52.dp))
+        if (!firstInGroup) HorizontalDivider(Modifier.padding(start = 52.dp))
 
         Row(
             Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(vertical = 10.dp),

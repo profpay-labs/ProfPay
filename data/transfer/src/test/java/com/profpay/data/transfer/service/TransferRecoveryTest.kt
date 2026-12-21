@@ -8,6 +8,7 @@ import com.profpay.core.network.monitor.ConnectionState
 import com.profpay.domain.security.PrivateKeyProvider
 import com.profpay.domain.transfer.exception.TransferError
 import com.profpay.domain.transfer.model.EstimateCommissionResult
+import com.profpay.domain.transfer.model.TransferAuthorization
 import com.profpay.domain.transfer.model.TransferOutcome
 import com.profpay.domain.transfer.model.TransferRequestStatus
 import com.profpay.domain.transfer.model.TransferRequestStatus.State
@@ -119,7 +120,7 @@ class TransferRecoveryTest {
         verify(exactly = 0) { db.getTransferAttemptDao() }
         coVerify(exactly = 0) { requests.migrate(any()) }
         coVerify(exactly = 0) { repository.getRequestStatus(any()) }
-        coVerify(exactly = 0) { repository.createTransfer(any()) }
+        coVerify(exactly = 0) { repository.createTransfer(any(), any(), any()) }
     }
 
     @Test
@@ -164,7 +165,7 @@ class TransferRecoveryTest {
         assertEquals(TransferUiResult.Pending("request"), recovery.awaitStatus(attempt, rejected = false))
 
         coVerify(exactly = 19) { repository.getRequestStatus("request") }
-        coVerify(exactly = 0) { repository.createTransfer(any()) }
+        coVerify(exactly = 0) { repository.createTransfer(any(), any(), any()) }
     }
 
     @Test
@@ -200,6 +201,7 @@ class TransferRecoveryTest {
 
         val offline = processor.sendTransaction(
             "sender", "recipient", amount, BigInteger.ONE, token, EstimateCommissionResult.EMPTY, amount - BigInteger.ONE,
+            authorization = TransferAuthorization(1) { true },
         )
 
         assertTrue(offline is TransferUiResult.Failure && offline.error is TransferError.NetworkError)
@@ -208,10 +210,11 @@ class TransferRecoveryTest {
         connection.value = ConnectionState()
         val result = processor.sendTransaction(
             "sender", "recipient", amount, BigInteger.ONE, token, EstimateCommissionResult.EMPTY, amount - BigInteger.ONE,
+            authorization = TransferAuthorization(1) { true },
         )
 
         assertEquals(previous, result)
         coVerify(exactly = 0) { keys.resolve(any()) }
-        coVerify(exactly = 0) { repository.createTransfer(any()) }
+        coVerify(exactly = 0) { repository.createTransfer(any(), any(), any()) }
     }
 }

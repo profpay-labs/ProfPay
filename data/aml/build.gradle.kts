@@ -56,4 +56,6 @@ dependencies {
 
     // Protobuf для ByteString
     implementation(libs.protobuf.java)
+
+    testImplementation(libs.junit)
 }

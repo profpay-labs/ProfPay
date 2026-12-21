@@ -1,274 +1,60 @@
 package com.profpay.wallet.presentation.viewmodel.wallet
 
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.profpay.core.common.converter.toTokenAmount
+import androidx.navigation.toRoute
 import com.profpay.core.common.di.IoDispatcher
-import com.profpay.core.network.exception.NetworkError
-import com.profpay.core.network.monitor.NetworkMonitor
-import com.profpay.core.tron.network.TronUnavailableException
-import com.profpay.domain.aml.exception.AmlError
-import com.profpay.domain.aml.model.AmlPaymentQuote
-import com.profpay.domain.aml.model.AmlStatus
-import com.profpay.domain.aml.repository.PendingAmlTransactionLocalRepository
-import com.profpay.domain.aml.usecase.AmlPaymentOutcome
-import com.profpay.domain.aml.usecase.DownloadAmlPdfUseCase
-import com.profpay.domain.aml.usecase.GetAmlReportUseCase
-import com.profpay.domain.aml.usecase.PayAmlReport
-import com.profpay.domain.aml.repository.AmlRepository
 import com.profpay.domain.market.model.BinanceSymbol
 import com.profpay.domain.market.repository.ExchangeRatesLocalRepository
-import com.profpay.domain.user.repository.local.ProfileLocalRepository
 import com.profpay.domain.wallet.model.Transaction
 import com.profpay.domain.wallet.repository.local.TransactionLocalRepository
 import com.profpay.domain.wallet.repository.local.WalletProfileLocalRepository
-import com.profpay.wallet.presentation.viewmodel.wallet.aml.AmlFeeState
-import com.profpay.wallet.presentation.viewmodel.wallet.aml.AmlPaymentUiEvent
-import com.profpay.wallet.presentation.viewmodel.wallet.aml.AmlUiState
-import com.profpay.wallet.presentation.viewmodel.wallet.aml.PdfDownloadUiEvent
-import com.profpay.wallet.presentation.viewmodel.wallet.aml.toUiState
+import com.profpay.wallet.presentation.ui.navigation.Route
 import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.launch
 import javax.inject.Inject
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 
 @HiltViewModel
 class TXDetailsViewModel @Inject constructor(
-    private val getAmlReportUseCase: GetAmlReportUseCase,
-    private val payment: PayAmlReport,
-    private val amlRepository: AmlRepository,
-    private val downloadAmlPdfUseCase: DownloadAmlPdfUseCase,
-    private val walletProfileLocalRepository: WalletProfileLocalRepository,
-    private val profileLocalRepository: ProfileLocalRepository,
-    private val transactionLocalRepository: TransactionLocalRepository,
-    private val exchangeRatesLocalRepository: ExchangeRatesLocalRepository,
-    private val pendingAmlTransactionLocalRepository: PendingAmlTransactionLocalRepository,
-    @param:IoDispatcher private val ioDispatcher: CoroutineDispatcher,
-    private val network: NetworkMonitor,
+    wallets: WalletProfileLocalRepository,
+    transactions: TransactionLocalRepository,
+    exchangeRates: ExchangeRatesLocalRepository,
+    @param:IoDispatcher io: CoroutineDispatcher,
+    savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
+    private val route = savedStateHandle.toRoute<Route.TransactionDetails>()
+    val focusAml = route.focusAml
 
-    private var reportJob: Job? = null
-    private var feeJob: Job? = null
-
-    private val _amlState = MutableStateFlow<AmlUiState>(AmlUiState.Loading)
-    val amlState: StateFlow<AmlUiState> = _amlState.asStateFlow()
-
-    private val _amlPaymentEvent = MutableStateFlow<AmlPaymentUiEvent>(AmlPaymentUiEvent.Idle)
-    val amlPaymentEvent: StateFlow<AmlPaymentUiEvent> = _amlPaymentEvent.asStateFlow()
-
-    private val _pdfDownloadEvent = MutableStateFlow<PdfDownloadUiEvent>(PdfDownloadUiEvent.Idle)
-    val pdfDownloadEvent: StateFlow<PdfDownloadUiEvent> = _pdfDownloadEvent.asStateFlow()
-
-    private val _amlFee = MutableStateFlow<AmlFeeState>(AmlFeeState.Loading)
-    val amlFee = _amlFee.asStateFlow()
-
-    private val _walletName = MutableStateFlow<String?>(null)
-    val walletName: StateFlow<String?> = _walletName.asStateFlow()
-
-    private val _trxUsdtRate = MutableStateFlow(0.0)
-    val trxUsdtRate: StateFlow<Double> = _trxUsdtRate.asStateFlow()
-
-    fun observeTransaction(id: Long): Flow<Transaction> = transactionLocalRepository.observeById(id)
-
-    fun loadWallet(walletId: Long) = viewModelScope.launch(ioDispatcher) {
-        _walletName.value = walletProfileLocalRepository.getNameById(walletId)
-        _trxUsdtRate.value = exchangeRatesLocalRepository.getRate(BinanceSymbol.TRX_USDT.symbol)
-    }
-
-    fun loadAmlFee() {
-        if (feeJob?.isActive == true) return
-
-        feeJob = viewModelScope.launch(ioDispatcher) {
-            _amlFee.value = AmlFeeState.Loading
-
-            val quote = try {
-                payment.quote()
-            } catch (error: CancellationException) {
-                throw error
-            } catch (_: Exception) {
-                null
-            }
-
-            _amlFee.value = quote?.let { AmlFeeState.Ready(it) } ?: AmlFeeState.Unavailable
-        }
-    }
-
-    fun loadAmlReport(tx: Transaction): Job? {
-        if (_amlPaymentEvent.value == AmlPaymentUiEvent.Loading || reportJob?.isActive == true) return null
-
-        val previous = _amlState.value
-        if (previous !is AmlUiState.Pending && previous !is AmlUiState.Success) {
-            _amlState.value = AmlUiState.Loading
-        }
-        reportJob = viewModelScope.launch(ioDispatcher) {
-            val userId = try {
-                profileLocalRepository.getUserId()
-            } catch (_: NoSuchElementException) {
-                _amlState.value = AmlUiState.Error("Не удалось найти профиль кошелька")
-                return@launch
-            }
-
-            val result = getAmlReportUseCase(
-                userId = userId,
-                address = tx.receiverAddress,
-                txHash = tx.txId,
-                tokenName = tx.tokenName,
-            )
-
-            val next = result.fold(
-                onSuccess = { report ->
-                    val reportState = report.toUiState()
-                    if (reportState is AmlUiState.Success) {
-                        pendingAmlTransactionLocalRepository.markAsSuccessful(tx.txId)
-                    } else if (report.status == AmlStatus.ERROR) {
-                        pendingAmlTransactionLocalRepository.markAsError(tx.txId)
-                    }
-
-                    reportState
-                },
-                onFailure = { error ->
-                    when (error) {
-                        is CancellationException -> throw error
-                        is AmlError.ReportNotFound -> if (pendingAmlTransactionLocalRepository.exists(tx.txId)) {
-                            AmlUiState.Pending()
-                        } else {
-                            AmlUiState.Missing
-                        }
-                        is AmlError.ProviderUnavailable -> AmlUiState.Error("Сервис AML временно недоступен")
-                        else -> AmlUiState.Error("Не удалось загрузить отчёт. Попробуйте ещё раз.")
-                    }
-                },
-            )
-
-            _amlState.value = when {
-                next is AmlUiState.Error && previous is AmlUiState.Success -> previous.copy(refreshFailed = true)
-                next is AmlUiState.Error && previous is AmlUiState.Pending -> previous.copy(delayed = true)
-                else -> next
+    private val details = route.transactionId?.takeIf { it > 0 }?.let { id ->
+        transactions.observeById(id).map { transaction ->
+            if (transaction == null) {
+                TransactionDetailsState.Unavailable
+            } else {
+                TransactionDetailsState.Ready(
+                    transaction = transaction,
+                    walletName = wallets.getNameById(transaction.walletId),
+                    trxRate = exchangeRates.getRate(BinanceSymbol.TRX_USDT.symbol),
+                )
             }
         }
+    } ?: flowOf(TransactionDetailsState.Unavailable)
 
-        return reportJob
-    }
+    val state = details.flowOn(io)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), TransactionDetailsState.Loading)
+}
 
-    fun processAmlPayment(tx: Transaction, quote: AmlPaymentQuote) {
-        if (network.state.value.issue != null) return
-
-        val state = _amlState.value
-        if (state != AmlUiState.Missing && state != AmlUiState.Failed) return
-        if (tx.receiverAddressId == null || quote.totalSun <= 0) return
-        if (_amlFee.value != AmlFeeState.Ready(quote)) return
-        if (!_amlPaymentEvent.compareAndSet(AmlPaymentUiEvent.Idle, AmlPaymentUiEvent.Loading)) return
-
-        viewModelScope.launch(ioDispatcher) {
-            try {
-                submitAmlPayment(tx, quote)
-            } catch (error: CancellationException) {
-                throw error
-            } catch (_: TronUnavailableException) {
-                _amlPaymentEvent.value = AmlPaymentUiEvent.Error("Оплата AML", "Сеть TRON недоступна")
-            } catch (_: Exception) {
-                _amlPaymentEvent.value = AmlPaymentUiEvent.Error("Оплата AML", "Не удалось завершить запрос")
-            }
-        }
-    }
-
-    private suspend fun submitAmlPayment(tx: Transaction, quote: AmlPaymentQuote) {
-        val outcome = payment.pay(tx.receiverAddress, tx.txId, tx.tokenName, confirmedQuote = quote)
-
-        _amlPaymentEvent.value = when (outcome) {
-            AmlPaymentOutcome.Accepted -> {
-                _amlState.value = AmlUiState.Pending()
-                AmlPaymentUiEvent.Success("Статус обновится в карточке перевода.")
-            }
-            AmlPaymentOutcome.Pending -> {
-                _amlState.value = AmlUiState.Pending()
-                AmlPaymentUiEvent.Idle
-            }
-            AmlPaymentOutcome.Unavailable ->
-                AmlPaymentUiEvent.Error("Оплата AML", "Проверьте соединение и доступность Системного TRX.")
-            AmlPaymentOutcome.PayerChanged -> {
-                loadAmlFee()
-                AmlPaymentUiEvent.Error("Оплата AML", "Кошелёк изменился. Проверьте стоимость заново.")
-            }
-            is AmlPaymentOutcome.InsufficientBalance -> AmlPaymentUiEvent.Error(
-                title = "Недостаточно средств",
-                message = "Необходимо ${outcome.requiredSun.toTokenAmount().toPlainString()} TRX",
-            )
-            is AmlPaymentOutcome.Rejected -> {
-                if (outcome.error == AmlError.QuoteChanged) loadAmlFee()
-
-                AmlPaymentUiEvent.Error("Оплата AML", outcome.error?.let(::mapAmlErrorToMessage) ?: "Платёж отклонён")
-            }
-        }
-    }
-
-    fun renewAmlReport(tx: Transaction) {
-        val previous = _amlState.value as? AmlUiState.Success ?: return
-        if (previous.refreshing || reportJob?.isActive == true) return
-
-        _amlState.value = previous.copy(refreshing = true, refreshFailed = false)
-        reportJob = viewModelScope.launch(ioDispatcher) {
-            try {
-                val userId = profileLocalRepository.getUserId()
-                val report = amlRepository.renewAmlReport(tx.txId, tx.receiverAddress, userId, tx.tokenName)
-                    .getOrThrow()
-                val next = report.toUiState()
-
-                _amlState.value = if (next is AmlUiState.Success) next else previous.copy(refreshFailed = true)
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                _amlState.value = previous.copy(refreshFailed = true)
-                _amlPaymentEvent.value = AmlPaymentUiEvent.Error("Обновление AML", mapAmlErrorToMessage(error))
-            }
-        }
-    }
-
-    fun resetAmlPaymentEvent() {
-        _amlPaymentEvent.value = AmlPaymentUiEvent.Idle
-    }
-
-    fun downloadPdf(txId: String) {
-        if (!_pdfDownloadEvent.compareAndSet(PdfDownloadUiEvent.Idle, PdfDownloadUiEvent.Loading)) return
-
-        viewModelScope.launch(ioDispatcher) {
-            val userId = try {
-                profileLocalRepository.getUserId()
-            } catch (_: NoSuchElementException) {
-                _pdfDownloadEvent.value = PdfDownloadUiEvent.Error("Не удалось найти профиль кошелька")
-                return@launch
-            }
-
-            _pdfDownloadEvent.value = downloadAmlPdfUseCase(userId, txId).fold(
-                onSuccess = { PdfDownloadUiEvent.Success(it) },
-                onFailure = {
-                    if (it is CancellationException) throw it
-                    PdfDownloadUiEvent.Error("Не удалось скачать PDF")
-                },
-            )
-        }
-    }
-
-    fun resetPdfDownloadEvent() {
-        _pdfDownloadEvent.value = PdfDownloadUiEvent.Idle
-    }
-
-    private fun mapAmlErrorToMessage(error: Throwable): String = when (error) {
-        is AmlError.ReportNotFound -> "AML отчёт не найден"
-        is AmlError.ProviderUnavailable -> "Сервис AML временно недоступен"
-        AmlError.QuoteChanged -> "Стоимость изменилась. Проверьте сумму и подтвердите оплату заново."
-        AmlError.BandwidthUnavailable -> "Ресурс Bandwidth недоступен. Оплата не отправлена."
-        is AmlError.RenewCooldownNotExpired -> "Обновление отчёта доступно раз в 24 часа"
-        is AmlError.InvalidPaymentRequest -> "Некорректные данные платежа"
-        is AmlError.ResourcePurchaseFailed -> "Не удалось приобрести ресурсы"
-        is AmlError.InvalidTransaction -> "Некорректная транзакция"
-        is NetworkError.TimeoutError, is NetworkError.ConnectionError -> "Уточните статус оплаты. Не повторяйте платёж."
-        else -> "Не удалось выполнить запрос"
-    }
+sealed interface TransactionDetailsState {
+    data object Loading : TransactionDetailsState
+    data object Unavailable : TransactionDetailsState
+    data class Ready(
+        val transaction: Transaction,
+        val walletName: String?,
+        val trxRate: Double,
+    ) : TransactionDetailsState
 }

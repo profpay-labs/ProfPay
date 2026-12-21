@@ -93,7 +93,7 @@ interface AddressDao {
         "SELECT * FROM addresses " +
             "WHERE addresses.address = :address ",
     )
-    fun getAddressWithTokensByAddressFlow(address: String): Flow<AddressWithTokens>
+    fun getAddressWithTokensByAddressFlow(address: String): Flow<AddressWithTokens?>
 
     @Query("SELECT * FROM addresses WHERE address =:address")
     fun getAddressEntityByAddressFlow(address: String): Flow<AddressEntity>

@@ -13,19 +13,15 @@ import kotlinx.coroutines.flow.update
 import javax.inject.Inject
 import javax.inject.Singleton
 
-enum class ConnectionIssue { Internet, Server, Tron, Profile }
+enum class ConnectionIssue { Internet, Profile }
 
 data class ConnectionState(
     val internet: Boolean = true,
-    val serverUnavailable: Boolean = false,
-    val tronUnavailable: Boolean = false,
     val profilePending: Boolean = false,
 ) {
     val issue: ConnectionIssue?
         get() = when {
             !internet -> ConnectionIssue.Internet
-            serverUnavailable -> ConnectionIssue.Server
-            tronUnavailable -> ConnectionIssue.Tron
             profilePending -> ConnectionIssue.Profile
             else -> null
         }
@@ -56,14 +52,6 @@ class NetworkMonitor @Inject constructor(@ApplicationContext context: Context) {
 
     fun recheck() {
         current.update { it.copy(internet = validated()) }
-    }
-
-    fun serverUnavailable(unavailable: Boolean) {
-        current.update { it.copy(serverUnavailable = unavailable) }
-    }
-
-    fun tronUnavailable(unavailable: Boolean) {
-        current.update { it.copy(tronUnavailable = unavailable) }
     }
 
     fun profilePending(pending: Boolean) {

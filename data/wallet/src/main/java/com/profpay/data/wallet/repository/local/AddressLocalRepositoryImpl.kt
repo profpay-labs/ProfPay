@@ -126,9 +126,9 @@ class AddressLocalRepositoryImpl @Inject constructor(
             .map { it.toLocal() }
     }
 
-    override fun observeAddressWithTokensByAddress(address: String): Flow<AddressWithTokensLocal> {
+    override fun observeAddressWithTokensByAddress(address: String): Flow<AddressWithTokensLocal?> {
         return addressDao.getAddressWithTokensByAddressFlow(address)
-            .map { it.toLocal() }
+            .map { it?.toLocal() }
     }
 
     override fun observeArchivalAddressesWithTokens(

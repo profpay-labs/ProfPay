@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -19,14 +18,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
-import androidx.core.content.edit
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.profpay.domain.wallet.model.TransactionSummary
 import com.profpay.domain.wallet.model.local.AddressWithTokensLocal
 import com.profpay.domain.wallet.model.local.WalletAddressLocal
-import com.profpay.wallet.PrefKeys
 import com.profpay.wallet.presentation.ui.components.custom.CustomBottomCard
 import com.profpay.wallet.presentation.ui.components.custom.CustomScaffoldWallet
 import com.profpay.wallet.presentation.ui.components.custom.SignalAction
@@ -43,9 +40,9 @@ import com.profpay.wallet.presentation.ui.feature.wallet.walletAddress.horizonta
 import com.profpay.wallet.presentation.ui.feature.wallet.walletAddress.model.GroupedTransactions
 import com.profpay.wallet.presentation.ui.feature.wallet.walletSots.SotHeader
 import com.profpay.wallet.presentation.ui.feature.wallet.walletSots.sotTitle
-import com.profpay.wallet.presentation.ui.shared.sharedPref
 import com.profpay.wallet.presentation.ui.widgets.dialog.AlertDialogWidget
 import com.profpay.wallet.presentation.viewmodel.dto.TokenName
+import com.profpay.wallet.presentation.viewmodel.wallet.walletSot.WalletAddressState
 import com.profpay.wallet.presentation.viewmodel.wallet.walletSot.WalletAddressViewModel
 
 @Composable
@@ -54,32 +51,35 @@ fun WalletAddressScreen(
     goToSendWalletAddress: (addressId: Long, tokenName: String) -> Unit,
     goToBack: () -> Unit,
     goToSystemTRX: () -> Unit,
-    goToTXDetailsScreen: () -> Unit,
+    goToTXDetailsScreen: (Long) -> Unit,
     goToReceive: (addressId: Long, tokenName: String) -> Unit,
 ) {
-    val preferences = sharedPref()
-    val address = rememberSaveable { preferences.getString(PrefKeys.ADDRESS_FOR_WALLET_ADDRESS, null).orEmpty() }
-    if (address.isBlank()) {
-        LaunchedEffect(Unit) { goToBack() }
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    val selectedAddress = state
+    if (selectedAddress !is WalletAddressState.Ready) {
+        WalletItemStatus(
+            title = "Сота",
+            unavailableMessage = "Эта сота недоступна в выбранном кошельке.",
+            loading = selectedAddress == WalletAddressState.Loading,
+            onBack = goToBack,
+        )
         return
     }
 
+    val entry = selectedAddress.entry
+    val walletId = entry.address.walletId
     var token by rememberSaveable {
-        val saved = preferences.getString("token_name", null)
-        mutableStateOf(TokenName.entries.firstOrNull { it.tokenName == saved } ?: TokenName.USDT)
+        mutableStateOf(TokenName.entries.firstOrNull { it.tokenName == viewModel.initialTokenName } ?: TokenName.USDT)
     }
-    val entry by remember(viewModel, address) {
-        viewModel.observeAddress(address)
-    }.collectAsStateWithLifecycle(initialValue = null)
-    val cells by remember(viewModel, token.blockchainName) {
-        viewModel.observeCells(token.blockchainName)
+    val cells by remember(viewModel, walletId, token.blockchainName) {
+        viewModel.observeCells(walletId, token.blockchainName)
     }.collectAsStateWithLifecycle(initialValue = emptyMap())
     val activated by viewModel.isActivated.collectAsStateWithLifecycle()
     val messages = rememberWalletMessages()
 
     val connection = LocalConnection.current
-    LifecycleResumeEffect(address, connection.issue) {
-        val check = if (connection.issue == null) viewModel.checkActivation(address) else null
+    LifecycleResumeEffect(entry.address.id, connection.issue) {
+        val check = if (connection.issue == null) viewModel.checkActivation() else null
         onPauseOrDispose { check?.cancel() }
     }
 
@@ -100,17 +100,16 @@ fun WalletAddressScreen(
     }
 
     // При смене актива не показываем предыдущую историю и не переносим сумму из формы перевода.
-    key(token) {
-        val history by remember(viewModel, address, token) {
-            viewModel.observeHistory(address, token.tokenName)
+    key(entry.address.id, token) {
+        val history by remember(viewModel, walletId, token) {
+            viewModel.observeHistory(walletId, token.tokenName)
         }.collectAsStateWithLifecycle(initialValue = null)
         var selected by remember { mutableStateOf<TransactionSummary?>(null) }
 
         val transfer = selected
-        val source = entry
-        if (transfer != null && source != null) {
+        if (transfer != null) {
             BottomSheetTransOnGeneralReceipt(
-                addressWithTokens = source,
+                addressWithTokens = entry,
                 transaction = transfer,
                 messages = messages,
                 onDismiss = { selected = null },
@@ -124,18 +123,12 @@ fun WalletAddressScreen(
             history = history,
             messages = messages,
             onBack = goToBack,
-            onTokenChange = {
-                token = it
-                preferences.edit { putString("token_name", it.tokenName) }
-            },
+            onTokenChange = { token = it },
             onSend = { cell ->
                 requireActivation { goToSendWalletAddress(cell.id, token.tokenName) }
             },
-            onReceive = { source?.let { goToReceive(it.address.id, token.tokenName) } },
-            onDetails = { transaction ->
-                preferences.edit { putLong("transaction_id", transaction.transactionId) }
-                goToTXDetailsScreen()
-            },
+            onReceive = { goToReceive(entry.address.id, token.tokenName) },
+            onDetails = { goToTXDetailsScreen(it.transactionId) },
             onAccept = { transaction ->
                 requireActivation { selected = transaction }
             },

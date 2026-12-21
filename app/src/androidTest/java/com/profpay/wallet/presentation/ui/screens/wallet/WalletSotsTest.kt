@@ -150,7 +150,7 @@ class WalletSotsTest {
             WalletNavigationBottomBarTheme(compose.activity, dark) {
                 Scaffold(Modifier.size(320.dp, 360.dp), bottomBar = { WalletBottomBar(BottomBarTab.Profile) {} }) { padding ->
                     CompositionLocalProvider(LocalBottomPadding provides padding.calculateBottomPadding().value) {
-                        ArchivalAddressListFeature(entries) { event = "address" }
+                        ArchivalAddressListFeature(entries, tokenName = TokenName.USDT.tokenName) { event = "address" }
                     }
                 }
             }

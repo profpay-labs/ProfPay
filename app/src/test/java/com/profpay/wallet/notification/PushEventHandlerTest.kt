@@ -6,7 +6,6 @@ import com.profpay.core.database.AppDatabase
 import com.profpay.core.database.dao.wallet.WalletProfileDao
 import com.profpay.core.database.dao.wallet.WalletSyncDao
 import com.profpay.core.tron.impl.ConfirmedTransferVerifier
-import com.profpay.domain.aml.usecase.PayAmlReport
 import com.profpay.data.transfer.service.IncomingTransactionProcessor
 import com.profpay.domain.aml.repository.PendingAmlTransactionLocalRepository
 import com.profpay.domain.contract.repository.SmartContractLocalRepository
@@ -17,6 +16,7 @@ import com.profpay.domain.wallet.repository.local.AddressLocalRepository
 import com.profpay.domain.wallet.repository.local.CentralAddressLocalRepository
 import com.profpay.wallet.PrefKeys
 import com.profpay.wallet.security.EmergencyPrivacy
+import com.profpay.wallet.workers.AutomaticAmlScheduler
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -39,6 +39,7 @@ class PushEventHandlerTest {
     private val processor = mockk<IncomingTransactionProcessor>()
     private val context = mockk<Context>()
     private val preferences = mockk<SharedPreferences>()
+    private val automaticAml = mockk<AutomaticAmlScheduler>(relaxUnitFun = true)
 
     private val handler = PushEventHandler(
         db,
@@ -49,7 +50,7 @@ class PushEventHandlerTest {
         addressRepository,
         mockk<SmartContractLocalRepository>(),
         processor,
-        mockk<PayAmlReport>(),
+        automaticAml,
     )
 
     private val event = PushEvent.NewTransaction(
@@ -174,6 +175,7 @@ class PushEventHandlerTest {
             processor.processNewTransaction("confirmed-tx", any(), any(), any(), any(), any(), any(), any(), true, "log:0")
             processor.processNewTransaction("another-tx", any(), any(), any(), any(), any(), any(), any(), false, "log:0")
         }
+        verify(exactly = 1) { automaticAml.request() }
     }
 
     @Test

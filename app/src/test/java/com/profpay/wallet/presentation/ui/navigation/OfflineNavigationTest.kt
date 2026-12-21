@@ -17,12 +17,11 @@ class OfflineNavigationTest {
     }
 
     @Test
-    fun internetRecoveryDoesNotMaskOtherOutages() {
-        val offline = ConnectionState(internet = false, serverUnavailable = true, tronUnavailable = true)
+    fun internetRecoveryStillRequiresProfileRecovery() {
+        val offline = ConnectionState(internet = false, profilePending = true)
+
         assertEquals(ConnectionIssue.Internet, offline.issue)
-        val connected = offline.copy(internet = true)
-        assertEquals(ConnectionIssue.Server, connected.issue)
-        assertEquals(ConnectionIssue.Tron, connected.copy(serverUnavailable = false).issue)
-        assertEquals(ConnectionIssue.Profile, ConnectionState(profilePending = true).issue)
+        assertEquals(ConnectionIssue.Profile, offline.copy(internet = true).issue)
+        assertEquals(null, ConnectionState().issue)
     }
 }

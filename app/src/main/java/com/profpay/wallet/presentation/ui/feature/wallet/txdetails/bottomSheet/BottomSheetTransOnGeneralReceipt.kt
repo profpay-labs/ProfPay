@@ -9,6 +9,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -44,21 +45,33 @@ internal fun BottomSheetTransOnGeneralReceipt(
 ) {
     val token = addressWithTokens.tokens.firstOrNull { it.tokenName == transaction.tokenName }
     val issue = LocalConnection.current.issue
-    val activationFee by viewModel.generalAddressActivatedCommission.collectAsStateWithLifecycle()
+    val session by viewModel.confirmationSession.collectAsStateWithLifecycle()
+    val prepared by viewModel.review.collectAsStateWithLifecycle()
     val event by viewModel.uiEventTransfer.collectAsStateWithLifecycle()
-    var quote by remember(transaction.transactionId, token?.tokenId) {
+    val receiptId = transaction.transactionId
+    val sender = addressWithTokens.address.address
+    val amount = transaction.amount
+    val review = prepared?.takeIf {
+        it.receiptId == receiptId && it.sender == sender && it.amount == amount && it.token.tokenName == transaction.tokenName
+    }
+    var quote by remember(session, receiptId, sender, token?.tokenId, amount) {
         mutableStateOf<CommissionUiState>(CommissionUiState.Loading)
     }
 
-    // Расчёт относится только к выбранному поступлению. Закрытие формы отменяет ожидание расчёта.
-    LaunchedEffect(transaction.transactionId, token?.tokenId, issue) {
-        if (event != TransferUiEvent.Idle) return@LaunchedEffect
+    DisposableEffect(viewModel, receiptId) {
+        onDispose { viewModel.closeReview(receiptId) }
+    }
 
+    // Расчёт относится только к выбранному поступлению. Закрытие формы отменяет ожидание расчёта.
+    LaunchedEffect(session, receiptId, sender, token?.tokenId, amount, issue) {
+        if (event != TransferUiEvent.Idle || session == null) return@LaunchedEffect
+
+        viewModel.closeReview(receiptId)
         quote = CommissionUiState.Loading
         quote = when {
             issue != null -> CommissionUiState.Error(issue.title)
             token == null -> CommissionUiState.Error("Баланс актива недоступен")
-            else -> viewModel.prepareTransaction(addressWithTokens, transaction.amount, transaction.tokenName)
+            else -> viewModel.prepareTransaction(addressWithTokens, amount, transaction.tokenName, receiptId)
         }
     }
 
@@ -78,19 +91,11 @@ internal fun BottomSheetTransOnGeneralReceipt(
         transaction = transaction,
         source = addressWithTokens.address.sotTitle,
         quote = quote,
-        activationFee = activationFee,
+        activationFee = review?.activationFee,
         sending = event == TransferUiEvent.Loading,
         onDismiss = onDismiss,
         onConfirm = { result, fee ->
-            viewModel.onConfirmTransaction(
-                addressWithTokens = addressWithTokens,
-                commission = fee,
-                tokenEntity = token,
-                amount = transaction.amount,
-                commissionResult = result,
-                sourceTransactionId = transaction.transactionId,
-                expectedReceived = amountToReceive(transaction, fee, activationFee),
-            )
+            review?.takeIf { it.quote === result && it.commission == fee }?.let(viewModel::onConfirmTransaction)
         },
     )
 }

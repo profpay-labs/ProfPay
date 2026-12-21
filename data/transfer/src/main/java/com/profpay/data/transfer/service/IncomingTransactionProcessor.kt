@@ -42,7 +42,6 @@ class IncomingTransactionProcessor @Inject constructor(
             val fromAddress: String,
             val toAddress: String,
             val txid: String,
-            val requiresAmlCheck: Boolean,
         ) : ProcessResult()
 
         data object Skipped : ProcessResult()
@@ -51,7 +50,7 @@ class IncomingTransactionProcessor @Inject constructor(
     /**
      * Обрабатывает входящую транзакцию.
      *
-     * @param autoCheckAml если true и транзакция требует AML, вернётся Received с requiresAmlCheck=true
+     * @param autoCheckAml сохранять задание AML для подходящего подтверждённого поступления
      */
     suspend fun processNewTransaction(
         txid: String,
@@ -107,6 +106,7 @@ class IncomingTransactionProcessor @Inject constructor(
                     commission = BigInteger.ZERO,
                 ),
                 eventKey,
+                enqueueAml = autoCheckAml && !isSender && senderAddressEntity == null && shouldCheckAml(tokenType, amount),
             )
             if (!claimed) return ProcessResult.Skipped
         }
@@ -125,18 +125,12 @@ class IncomingTransactionProcessor @Inject constructor(
             pendingTransactionLocalRepository.deleteByTxId(txid)
             ProcessResult.Sent(amount, tokenSymbol, to)
         } else {
-            // Определяем, нужна ли AML проверка
-            val requiresAmlCheck = autoCheckAml &&
-                senderAddressEntity == null &&
-                shouldCheckAml(tokenType, amount)
-
             ProcessResult.Received(
                 amount = amount,
                 tokenSymbol = tokenSymbol,
                 fromAddress = from,
                 toAddress = to,
                 txid = txid,
-                requiresAmlCheck = requiresAmlCheck,
             )
         }
     }

@@ -18,13 +18,14 @@ import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -43,7 +44,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
-import com.profpay.core.network.monitor.ConnectionIssue
 import com.profpay.domain.wallet.model.Transaction
 import com.profpay.wallet.presentation.ui.components.custom.CustomScaffoldWallet
 import com.profpay.wallet.presentation.ui.components.custom.SuccessCapsuleSpace
@@ -56,12 +56,16 @@ import com.profpay.wallet.presentation.ui.feature.wallet.txdetails.TransactionTi
 import com.profpay.wallet.presentation.ui.feature.wallet.txdetails.aml.AmlSection
 import com.profpay.wallet.presentation.ui.screens.wallet.aml.openPdfFile
 import com.profpay.wallet.presentation.ui.screens.wallet.aml.savePdfToDownloads
-import com.profpay.wallet.presentation.ui.shared.sharedPref
-import com.profpay.wallet.presentation.ui.theme.isGraphite
 import com.profpay.wallet.presentation.viewmodel.wallet.TXDetailsViewModel
+import com.profpay.wallet.presentation.viewmodel.wallet.TransactionDetailsState
+import com.profpay.wallet.presentation.viewmodel.wallet.aml.AmlCard
+import com.profpay.wallet.presentation.viewmodel.wallet.aml.AmlDetailsViewModel
 import com.profpay.wallet.presentation.viewmodel.wallet.aml.AmlPaymentUiEvent
+import com.profpay.wallet.presentation.viewmodel.wallet.aml.AmlTransaction
 import com.profpay.wallet.presentation.viewmodel.wallet.aml.AmlUiState
 import com.profpay.wallet.presentation.viewmodel.wallet.aml.PdfDownloadUiEvent
+import com.profpay.wallet.presentation.viewmodel.wallet.aml.amlTransaction
+import com.profpay.wallet.presentation.viewmodel.wallet.aml.canOrderAml
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -69,32 +73,25 @@ import kotlinx.coroutines.launch
 fun TXDetailsScreen(
     goToBack: () -> Unit,
     viewModel: TXDetailsViewModel = hiltViewModel(),
-    initialTransactionId: Long? = null,
-    focusAml: Boolean = false,
 ) {
-    val preferences = sharedPref()
-    val transactionId = rememberSaveable(initialTransactionId) {
-        initialTransactionId ?: preferences.getLong("transaction_id", 0L)
-    }
-
-    if (transactionId <= 0) {
-        LaunchedEffect(Unit) { goToBack() }
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    val details = state
+    if (details !is TransactionDetailsState.Ready) {
+        WalletItemStatus(
+            title = "Детали перевода",
+            unavailableMessage = "Перевод недоступен. Откройте его из истории.",
+            loading = details == TransactionDetailsState.Loading,
+            onBack = goToBack,
+        )
         return
     }
-    val transaction by remember(viewModel, transactionId) {
-        viewModel.observeTransaction(transactionId)
-    }.collectAsStateWithLifecycle(initialValue = null)
 
-    val walletName by viewModel.walletName.collectAsStateWithLifecycle()
-    val rate by viewModel.trxUsdtRate.collectAsStateWithLifecycle()
+    val tx = details.transaction
+    val amlViewModel = hiltViewModel<AmlDetailsViewModel>()
     val messages = rememberWalletMessages()
     val clipboard = LocalClipboard.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-
-    LaunchedEffect(viewModel, transaction?.walletId) {
-        transaction?.let { viewModel.loadWallet(it.walletId) }
-    }
 
     CustomScaffoldWallet(
         messages = messages,
@@ -103,35 +100,31 @@ fun TXDetailsScreen(
         TransactionTitle(goToBack)
         SuccessCapsuleSpace()
 
-        val tx = transaction
-        if (tx == null) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                val colors = MaterialTheme.colorScheme
-                CircularProgressIndicator(color = if (colors.isGraphite) colors.primary else colors.onPrimary)
-            }
-        } else {
-            TransactionDetailsContent(
-                tx = tx,
-                walletName = walletName,
-                trxRate = rate,
-                bottomPadding = bottomPadding.dp,
-                onCopy = { value ->
-                    scope.launch {
-                        val confirmation = if (value == tx.txId) "Хеш скопирован" else "Адрес скопирован"
-                        messages.copy(clipboard, ClipData.newPlainText("ProfPay", value), confirmation)
-                    }
-                },
-                onExplore = { url ->
-                    try {
-                        context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
-                    } catch (_: ActivityNotFoundException) {
-                        messages.signal("Tronscan", "Не найден браузер")
-                    }
-                },
-                focusAml = focusAml,
-                aml = { TransactionAml(tx, walletName, viewModel, messages) },
-            )
-        }
+        TransactionDetailsContent(
+            tx = tx,
+            walletName = details.walletName,
+            trxRate = details.trxRate,
+            bottomPadding = bottomPadding.dp,
+            onCopy = { value ->
+                scope.launch {
+                    val confirmation = if (value == tx.txId) "Хеш скопирован" else "Адрес скопирован"
+                    messages.copy(clipboard, ClipData.newPlainText("ProfPay", value), confirmation)
+                }
+            },
+            onExplore = { url ->
+                try {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
+                } catch (_: ActivityNotFoundException) {
+                    messages.signal("Tronscan", "Не найден браузер")
+                }
+            },
+            focusAml = viewModel.focusAml,
+            aml = {
+                tx.amlTransaction()?.let { target ->
+                    TransactionAml(target, details.walletName, amlViewModel, messages)
+                }
+            },
+        )
     }
 }
 
@@ -186,61 +179,90 @@ internal fun TransactionDetailsContent(
 
 @Composable
 private fun TransactionAml(
-    tx: Transaction,
+    transaction: AmlTransaction,
     walletName: String?,
-    viewModel: TXDetailsViewModel,
+    viewModel: AmlDetailsViewModel,
     messages: WalletMessages,
 ) {
-    val state by viewModel.amlState.collectAsStateWithLifecycle()
-    val fee by viewModel.amlFee.collectAsStateWithLifecycle()
-    val payment by viewModel.amlPaymentEvent.collectAsStateWithLifecycle()
-    val pdf by viewModel.pdfDownloadEvent.collectAsStateWithLifecycle()
+    var opened by remember(viewModel, transaction) { mutableStateOf<AmlCard?>(null) }
+    DisposableEffect(viewModel, transaction) {
+        val card = viewModel.open(transaction)
+        opened = card
+
+        onDispose { viewModel.close(card) }
+    }
+
+    val card = opened ?: return
+    key(card) {
+        BoundTransactionAml(card, walletName, viewModel, messages)
+    }
+}
+
+@Composable
+private fun BoundTransactionAml(
+    card: AmlCard,
+    walletName: String?,
+    viewModel: AmlDetailsViewModel,
+    messages: WalletMessages,
+) {
+    val ui by viewModel.state.collectAsStateWithLifecycle()
+    if (ui.card !== card) return
+
+    val state = ui.report
+    val payment = ui.payment
+    val pdf = ui.pdf
 
     val connection = LocalConnection.current
-    val canLoadReport = connection.issue == null || connection.issue == ConnectionIssue.Tron
+    val canLoadReport = connection.issue == null
     val canPay = connection.issue == null
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val pending = state as? AmlUiState.Pending
 
-    LaunchedEffect(viewModel, tx.txId, tx.receiverAddress, tx.tokenName, canLoadReport) {
-        if (!canLoadReport) return@LaunchedEffect
-
+    LaunchedEffect(viewModel, card, lifecycle, canLoadReport) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            viewModel.loadAmlReport(tx)
+            viewModel.loadReport(card, allowNetwork = canLoadReport)
         }
     }
 
-    val needsPrice = state == AmlUiState.Missing || state == AmlUiState.Failed
-    LaunchedEffect(viewModel, tx.txId, needsPrice, canPay) {
-        if (needsPrice && canPay) viewModel.loadAmlFee()
+    val needsPrice = state.canOrderAml
+    LaunchedEffect(viewModel, card, needsPrice, canPay) {
+        if (needsPrice && canPay) viewModel.loadFee(card)
     }
 
-    LaunchedEffect(viewModel, lifecycle, tx.txId, tx.receiverAddress, tx.tokenName, canLoadReport, pending) {
+    LaunchedEffect(viewModel, lifecycle, card, canLoadReport, pending) {
         if (!canLoadReport || pending == null) return@LaunchedEffect
 
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             val interval = if (pending.delayed) 30_000L else 10_000L
             while (true) {
                 delay(interval)
-                viewModel.loadAmlReport(tx)?.join()
+                viewModel.loadReport(card)?.join()
             }
         }
     }
 
-    LaunchedEffect(payment) {
+    LaunchedEffect(card, payment) {
+        if (!viewModel.isCurrent(card)) return@LaunchedEffect
+
         when (val event = payment) {
             is AmlPaymentUiEvent.Success -> messages.success("Запрос AML отправлен")
             is AmlPaymentUiEvent.Error -> messages.critical(event.title, event.message)
             AmlPaymentUiEvent.Idle, AmlPaymentUiEvent.Loading -> return@LaunchedEffect
         }
-        viewModel.resetAmlPaymentEvent()
+        viewModel.consumePayment(card, payment)
     }
 
     val context = LocalContext.current
-    LaunchedEffect(pdf) {
+    LaunchedEffect(card, pdf) {
+        if (!viewModel.isCurrent(card)) return@LaunchedEffect
+
         when (val event = pdf) {
             is PdfDownloadUiEvent.Success -> {
-                val uri = savePdfToDownloads(context, event.pdfBytes, tx.txId)
+                val uri = savePdfToDownloads(context, event.pdfBytes, card.transaction.hash) {
+                    viewModel.isCurrent(card)
+                }
+                if (!viewModel.isCurrent(card)) return@LaunchedEffect
+
                 if (uri == null) {
                     messages.signal("Отчёт AML", "Не удалось сохранить PDF")
                 } else {
@@ -252,7 +274,7 @@ private fun TransactionAml(
             is PdfDownloadUiEvent.Error -> messages.signal("Отчёт AML", event.message)
             PdfDownloadUiEvent.Idle, PdfDownloadUiEvent.Loading -> return@LaunchedEffect
         }
-        viewModel.resetPdfDownloadEvent()
+        viewModel.consumePdf(card, pdf)
     }
 
     if (!canLoadReport && state == AmlUiState.Loading && payment != AmlPaymentUiEvent.Loading) {
@@ -263,15 +285,15 @@ private fun TransactionAml(
     AmlSection(
         state = state,
         walletName = walletName,
-        fee = fee,
+        fee = ui.fee,
         paying = payment == AmlPaymentUiEvent.Loading,
         downloading = pdf == PdfDownloadUiEvent.Loading || pdf is PdfDownloadUiEvent.Success,
         canLoadReport = canLoadReport,
         canPay = canPay,
-        onRefresh = { viewModel.loadAmlReport(tx) },
-        onRenewReport = { viewModel.renewAmlReport(tx) },
-        onRetryFee = { viewModel.loadAmlFee() },
-        onPay = { viewModel.processAmlPayment(tx, it) },
-        onPdf = { viewModel.downloadPdf(tx.txId) },
+        onRefresh = { viewModel.loadReport(card) },
+        onRenewReport = { viewModel.renew(card) },
+        onRetryFee = { viewModel.loadFee(card) },
+        onPay = { viewModel.pay(card, it) },
+        onPdf = { viewModel.downloadPdf(card) },
     )
 }

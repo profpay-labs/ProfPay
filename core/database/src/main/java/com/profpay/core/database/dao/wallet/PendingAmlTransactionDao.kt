@@ -4,12 +4,24 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import com.profpay.core.database.entities.wallet.PendingAmlTransactionEntity
 
 @Dao
 interface PendingAmlTransactionDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insert(pendingAmlTransactionEntity: PendingAmlTransactionEntity): Long
+
+    @Query("UPDATE automatic_aml_jobs SET submissionStarted = 1 WHERE txId = :txId AND submissionStarted = 0")
+    suspend fun markAutomaticSubmissionStarted(txId: String): Int
+
+    @Transaction
+    suspend fun reservePayment(payment: PendingAmlTransactionEntity, automatic: Boolean): Long {
+        val claimed = markAutomaticSubmissionStarted(payment.txid)
+        if (automatic && claimed == 0) return -1L
+
+        return insert(payment)
+    }
 
     @Query("UPDATE pending_aml_transactions SET is_successful = 1 WHERE tx_id = :txId")
     suspend fun markAsSuccessful(txId: String)

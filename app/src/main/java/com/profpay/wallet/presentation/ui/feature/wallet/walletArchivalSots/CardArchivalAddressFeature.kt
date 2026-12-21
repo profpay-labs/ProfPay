@@ -15,28 +15,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import androidx.core.content.edit
 import com.profpay.core.common.converter.toTokenAmount
 import com.profpay.domain.wallet.model.local.AddressWithTokensLocal
-import com.profpay.wallet.PrefKeys
-import com.profpay.wallet.presentation.ui.shared.sharedPref
-import com.profpay.wallet.presentation.viewmodel.dto.TokenName
 import java.math.BigInteger
 
 @Composable
 internal fun CardArchivalAddressFeature(
+    tokenName: String,
     goToWalletAddress: () -> Unit,
     addressWithTokens: AddressWithTokensLocal,
 ) {
-    val sharedPref = sharedPref()
-
-    val tokenName = sharedPref.getString("token_name", TokenName.USDT.tokenName)
-    val tokenEntity =
-        addressWithTokens.tokens
-            .stream()
-            .filter { currentToken -> currentToken.tokenName == tokenName }
-            .findFirst()
-            .orElse(null)
+    val tokenEntity = addressWithTokens.tokens.firstOrNull { it.tokenName == tokenName }
 
     val balanceWF = tokenEntity?.availableBalance ?: BigInteger.ZERO
 
@@ -47,15 +36,7 @@ internal fun CardArchivalAddressFeature(
                 .padding(vertical = 4.dp)
                 .fillMaxWidth()
                 .height(IntrinsicSize.Min),
-        onClick = {
-            sharedPref.edit {
-                putString(
-                    PrefKeys.ADDRESS_FOR_WALLET_ADDRESS,
-                    addressWithTokens.address.address,
-                )
-            }
-            goToWalletAddress()
-        },
+        onClick = goToWalletAddress,
     ) {
         Row(
             modifier =

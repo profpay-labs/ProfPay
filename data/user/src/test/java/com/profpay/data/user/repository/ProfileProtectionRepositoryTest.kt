@@ -1,5 +1,6 @@
 package com.profpay.data.user.repository
 
+import com.profpay.core.network.auth.WalletRequestAuthorization
 import com.profpay.data.user.api.UserApi
 import com.profpay.data.user.dto.BackupCommandDto
 import com.profpay.data.user.dto.BackupHistoryDto
@@ -12,6 +13,7 @@ import com.profpay.domain.user.model.LinkedDevice
 import com.profpay.domain.user.model.LoginAlert
 import com.profpay.domain.user.model.PendingProfileDevice
 import com.profpay.domain.user.model.ProfileProtectionStatus
+import com.profpay.domain.user.repository.ProfileDeviceAccess
 import com.profpay.domain.user.repository.local.ProfileLocalRepository
 import io.mockk.coEvery
 import io.mockk.mockk
@@ -48,10 +50,14 @@ class ProfileProtectionRepositoryTest {
             """.trimIndent(),
         )
         val request = slot<DeviceStatusRequest>()
-        coEvery { api.devices(capture(request)) } returns Response.success(response)
+        val authorization = slot<WalletRequestAuthorization>()
+        coEvery { api.devices(capture(request), capture(authorization)) } returns Response.success(response)
 
-        val status = repository.load(acknowledge = "previous")
+        val access = ProfileDeviceAccess("root") { true }
+        val status = repository.load(access, acknowledge = "previous")
 
+        assertEquals(access.wallet, authorization.captured.address)
+        assertEquals(access.isCurrent, authorization.captured.isCurrent)
         assertEquals("installation", request.captured.appId)
         assertEquals("device-token", request.captured.deviceToken)
         assertEquals("previous", request.captured.acknowledge)

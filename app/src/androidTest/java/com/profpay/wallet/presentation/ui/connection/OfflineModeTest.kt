@@ -69,7 +69,7 @@ class OfflineModeTest {
                                 tokens = tokens,
                                 changes = emptyMap(),
                                 rate = BigDecimal("0.28"),
-                                transactions = emptyList(),
+                                recentTransactions = emptyList(),
                                 hidden = false,
                                 refreshing = false,
                                 onRefresh = { false },
@@ -118,12 +118,12 @@ class OfflineModeTest {
     }
 
     @Test
-    fun capsuleChangesCauseWithoutLosingFormOrBackAction() {
+    fun reconnectingKeepsTheDraftAndBackAction() {
         var state by mutableStateOf(ConnectionState())
         var back = 0
         var retries = 0
         compose.setContent {
-            WalletNavigationBottomBarTheme(compose.activity, state.tronUnavailable) {
+            WalletNavigationBottomBarTheme(compose.activity, true) {
                 ConnectionHost(state, { retries++ }) {
                     Column(Modifier.fillMaxSize().walletBackdrop()) {
                         CustomTopAppBar("Кошельки", goToBack = { back++ })
@@ -136,16 +136,13 @@ class OfflineModeTest {
 
         compose.onNodeWithText("Название").performTextInput("Wallet 2")
 
-        compose.runOnIdle { state = ConnectionState(serverUnavailable = true) }
-        compose.onNodeWithText("Нет связи").performClick()
-        compose.onNodeWithText("Сервер ProfPay недоступен").assertIsDisplayed()
+        compose.runOnIdle { state = ConnectionState(internet = false) }
+        compose.onNodeWithText("Офлайн").performClick()
+        compose.onNodeWithText("Нет интернета").assertIsDisplayed()
         compose.onNodeWithText("Проверить связь").performClick()
 
-        compose.runOnIdle { state = ConnectionState(tronUnavailable = true) }
-        compose.onNodeWithText("TRON").performClick()
-        compose.onNodeWithText("Нет связи с нодой TRON").assertIsDisplayed()
         compose.runOnIdle { state = ConnectionState() }
-        compose.onNodeWithText("Нет связи с нодой TRON").assertDoesNotExist()
+        compose.onNodeWithText("Офлайн").assertDoesNotExist()
         compose.onNodeWithText("Wallet 2").assertIsDisplayed()
         compose.onNodeWithContentDescription("Назад").performClick()
         compose.runOnIdle {

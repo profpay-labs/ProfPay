@@ -133,7 +133,7 @@ interface AddressLocalRepository {
     /**
      * Наблюдать за адресом с токенами по строке адреса.
      */
-    fun observeAddressWithTokensByAddress(address: String): Flow<AddressWithTokensLocal>
+    fun observeAddressWithTokensByAddress(address: String): Flow<AddressWithTokensLocal?>
 
     /**
      * Наблюдать за архивными адресами с токенами.

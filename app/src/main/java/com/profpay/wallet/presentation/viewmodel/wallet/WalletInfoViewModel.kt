@@ -3,6 +3,8 @@ package com.profpay.wallet.presentation.viewmodel.wallet
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.paging.PagingData
+import androidx.paging.cachedIn
 import com.profpay.core.common.di.IoDispatcher
 import com.profpay.domain.transfer.model.WalletHistoryStatus
 import com.profpay.domain.market.model.BinanceSymbol
@@ -26,21 +28,20 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.math.BigDecimal
-import java.time.Instant
-import java.time.ZoneId
 import javax.inject.Inject
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class WalletInfoViewModel @Inject constructor(
     private val walletProfileLocalRepository: WalletProfileLocalRepository,
-    private val transactionLocalRepository: TransactionLocalRepository,
+    transactionLocalRepository: TransactionLocalRepository,
     private val addressLocalRepository: AddressLocalRepository,
     private val exchangeRatesLocalRepository: ExchangeRatesLocalRepository,
     private val tradingInsightsLocalRepository: TradingInsightsLocalRepository,
@@ -49,7 +50,9 @@ class WalletInfoViewModel @Inject constructor(
     private val activeWalletManager: ActiveWalletManager,
     @param:IoDispatcher private val ioDispatcher: CoroutineDispatcher,
 ) : ViewModel() {
-    val syncStatus = activeWalletManager.activeWalletIdFlow
+    val walletId = activeWalletManager.activeWalletIdFlow
+
+    val syncStatus = walletId
         .flatMapLatest { history.status(it) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), WalletHistoryStatus())
 
@@ -59,7 +62,7 @@ class WalletInfoViewModel @Inject constructor(
 
     fun refreshBalances(): Boolean = history.requestBalanceRefresh(activeWalletManager.activeWalletId)
 
-    internal val portfolio = activeWalletManager.activeWalletIdFlow
+    internal val portfolio = walletId
         .flatMapLatest { walletId ->
             val name = walletProfileLocalRepository
                 .observeAll()
@@ -75,17 +78,14 @@ class WalletInfoViewModel @Inject constructor(
         }.flowOn(ioDispatcher)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000, replayExpirationMillis = 0), WalletPortfolio())
 
-    val transactionsByDate = activeWalletManager.activeWalletIdFlow
-        .flatMapLatest(transactionLocalRepository::observeAllByWalletId)
-        .map { transactions ->
-            // Дата заголовка и время в строке должны относиться к одному часовому поясу.
-            val zone = ZoneId.systemDefault()
-            transactions.sortedByDescending { it.timestamp }
-                .groupBy { Instant.ofEpochMilli(it.timestamp).atZone(zone).toLocalDate() }
-                .values.toList()
-        }
-        .flowOn(ioDispatcher)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    val recentTransactions = walletId.flatMapLatest { id ->
+        if (id > 0) transactionLocalRepository.observeRecent(id).onStart { emit(emptyList()) }
+        else flowOf(emptyList())
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val historyPages = walletId.flatMapLatest { id ->
+        if (id > 0) transactionLocalRepository.historyPages(id) else flowOf(PagingData.empty())
+    }.cachedIn(viewModelScope)
 
     private fun sumTokens(addresses: List<AddressWithTokensLocal>): List<TokenLocal> {
         if (addresses.isEmpty()) return emptyList()

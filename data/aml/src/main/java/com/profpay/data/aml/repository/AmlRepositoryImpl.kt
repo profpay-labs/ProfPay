@@ -1,5 +1,6 @@
 package com.profpay.data.aml.repository
 
+import com.profpay.core.network.auth.WalletRequestAuthorization
 import com.profpay.core.network.exception.ApiException
 import com.profpay.core.network.exception.NetworkError
 import com.profpay.core.network.exception.safeApiCall
@@ -10,6 +11,7 @@ import com.profpay.data.aml.dto.CreateAmlPaymentRequest
 import com.profpay.data.aml.dto.RenewAmlReportRequest
 import com.profpay.data.aml.mapper.toDomain
 import com.profpay.domain.aml.exception.AmlError
+import com.profpay.domain.aml.model.AmlPaymentAuthorization
 import com.profpay.domain.aml.model.AmlPaymentQuote
 import com.profpay.domain.aml.model.AmlPaymentResult
 import com.profpay.domain.aml.model.AmlReport
@@ -94,6 +96,7 @@ internal class AmlRepositoryImpl @Inject constructor(
         txnBytes: String,
         tokenName: String?,
         quotedServiceFeeSun: Long?,
+        authorization: AmlPaymentAuthorization?,
     ): Result<AmlPaymentResult> {
         val apiResult: Result<AmlPaymentResponseDto> = safeApiCall(json) {
             amlApi.createAmlPayment(
@@ -107,6 +110,7 @@ internal class AmlRepositoryImpl @Inject constructor(
                     tokenName = tokenName,
                     quotedServiceFeeSun = quotedServiceFeeSun,
                 ),
+                authorization = authorization?.let { WalletRequestAuthorization(it.walletAddress, it.isCurrent) },
             )
         }
 

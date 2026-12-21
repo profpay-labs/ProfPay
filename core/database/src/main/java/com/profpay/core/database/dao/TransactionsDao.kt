@@ -1,5 +1,6 @@
 package com.profpay.core.database.dao
 
+import androidx.paging.PagingSource
 import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.Query
@@ -30,6 +31,12 @@ interface TransactionsDao {
     @Query("SELECT * FROM transactions WHERE tx_id = :txId AND wallet_id = :walletId")
     suspend fun events(txId: String, walletId: Long): List<TransactionEntity>
 
+    @Query("""
+        DELETE FROM transactions
+        WHERE tx_id = :txId AND wallet_id = :walletId AND status_code = 0 AND event_key = ''
+    """)
+    suspend fun deleteUnsubmittedTransfer(txId: String, walletId: Long): Int
+
     @Transaction
     suspend fun insertIfMissing(row: TransactionEntity): Boolean {
         // Ответ истории по адресу не содержит позиции лога. Не дублируем уже разобранную транзакцию.
@@ -41,8 +48,18 @@ interface TransactionsDao {
     @Query("UPDATE transactions SET incoming_claimed = 1 WHERE tx_id = :txId AND wallet_id = :walletId")
     suspend fun markIncomingClaimed(txId: String, walletId: Long)
 
+    @Query("""
+        INSERT OR IGNORE INTO automatic_aml_jobs (txId, walletId, userId, address, token, createdAt, submissionStarted)
+        SELECT :txId, :walletId, user_id, :recipient, :token, :recordedAt,
+               EXISTS (SELECT 1 FROM pending_aml_transactions WHERE tx_id = :txId)
+        FROM profile
+        WHERE user_id > 0 AND EXISTS (SELECT 1 FROM wallet_profile WHERE id = :walletId)
+        LIMIT 1
+    """)
+    suspend fun enqueueAutomaticAml(txId: String, walletId: Long, recipient: String, token: String, recordedAt: Long)
+
     @Transaction
-    suspend fun recordIncoming(row: TransactionEntity): Boolean {
+    suspend fun recordIncoming(row: TransactionEntity, enqueueAml: Boolean = false): Boolean {
         // История и push могут прийти в любом порядке. AML и активацию запускаем один раз на транзакцию.
         val existing = events(row.txId, row.walletId)
         if (row.eventKey.isNotEmpty()) {
@@ -52,6 +69,11 @@ interface TransactionsDao {
         }
         if (existing.any { it.incomingClaimed }) return false
         markIncomingClaimed(row.txId, row.walletId)
+
+        if (enqueueAml) {
+            enqueueAutomaticAml(row.txId, row.walletId, row.receiverAddress, row.tokenName, System.currentTimeMillis())
+        }
+
         return true
     }
 
@@ -86,14 +108,26 @@ interface TransactionsDao {
     @Query("SELECT EXISTS(SELECT * FROM transactions WHERE tx_id = :txid AND status_code = 0)")
     suspend fun isTransactionPending(txid: String): Boolean
 
-    @Transaction
     @Query(
-        "SELECT *, DATE(ROUND(transactions.timestamp / 1000), 'unixepoch') AS transaction_date " +
-            "FROM transactions " +
-            "WHERE wallet_id = :walletId " +
-            "ORDER BY timestamp DESC",
+        """
+        SELECT *, DATE(timestamp / 1000, 'unixepoch') AS transaction_date
+        FROM transactions
+        WHERE wallet_id = :walletId
+        ORDER BY timestamp DESC, transaction_id DESC
+        LIMIT 3
+        """,
     )
-    fun getAllRelatedTransactionsFlow(walletId: Long): Flow<List<TransactionModel>>
+    fun observeRecentTransactions(walletId: Long): Flow<List<TransactionModel>>
+
+    @Query(
+        """
+        SELECT *, DATE(timestamp / 1000, 'unixepoch') AS transaction_date
+        FROM transactions
+        WHERE wallet_id = :walletId
+        ORDER BY timestamp DESC, transaction_id DESC
+        """,
+    )
+    fun pageTransactions(walletId: Long): PagingSource<Int, TransactionModel>
 
     @Query(
         """
@@ -112,7 +146,7 @@ interface TransactionsDao {
     fun notificationTransfers(txId: String): Flow<List<NotificationTransfer>>
 
     @Query("SELECT * FROM transactions WHERE transaction_id = :transactionId")
-    fun getTransactionFlowById(transactionId: Long): Flow<TransactionEntity>
+    fun getTransactionFlowById(transactionId: Long): Flow<TransactionEntity?>
 
     @Query("SELECT * FROM transactions WHERE transaction_id = :id")
     suspend fun transactionForReceipt(id: Long): TransactionEntity?

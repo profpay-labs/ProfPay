@@ -63,7 +63,8 @@ class IncomingTransferTest {
         }
 
         migrations.runMigrationsAndValidate(
-            name, 5, true, TRANSFER_ATTEMPT_MIGRATION, WALLET_SYNC_MIGRATION, TRANSFER_RESERVATION_MIGRATION,
+            name, 7, true, TRANSFER_ATTEMPT_MIGRATION, WALLET_SYNC_MIGRATION,
+            TRANSFER_RESERVATION_MIGRATION, AUTOMATIC_AML_MIGRATION, WALLET_HISTORY_INDEX_MIGRATION,
         ).close()
         val attempt = TransferAttempt("request", "owner", "from", "to", "TRX", "5", "tx", 1000)
         val first = Room.databaseBuilder(context, AppDatabase::class.java, name).build()
@@ -98,7 +99,8 @@ class IncomingTransferTest {
                 txId, expiresAt, accepted, outcome) VALUES ('key','wallet','a','b','TRX','1','tx',200,1,NULL)""")
         }
         migrations.runMigrationsAndValidate(
-            name, 5, true, WALLET_SYNC_MIGRATION, TRANSFER_RESERVATION_MIGRATION,
+            name, 7, true, WALLET_SYNC_MIGRATION, TRANSFER_RESERVATION_MIGRATION,
+            AUTOMATIC_AML_MIGRATION, WALLET_HISTORY_INDEX_MIGRATION,
         ).close()
 
         val task = BalanceRefresh("wallet", "address", "USDT")

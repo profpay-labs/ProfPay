@@ -68,9 +68,12 @@ class EmergencyProtection @Inject constructor(
         valid
     }
 
-    suspend fun disarm() {
+    suspend fun disarm(requireAccess: () -> Unit = {}) {
         check(WalletSpace.current == WalletSpace.Primary)
-        store.edit { it.remove(ARMED) }
+        store.edit {
+            requireAccess()
+            it.remove(ARMED)
+        }
     }
 
     suspend fun beginVerification(): BackupCheck = withContext(io) {
@@ -103,7 +106,7 @@ class EmergencyProtection @Inject constructor(
         }
     }
 
-    suspend fun arm(check: BackupCheck) = withContext(io) {
+    suspend fun arm(check: BackupCheck, requireAccess: () -> Unit = {}): Unit = withContext(io) {
         check(WalletSpace.current == WalletSpace.Primary && pins.enabled() && check.complete)
 
         writes.withLock {
@@ -113,6 +116,7 @@ class EmergencyProtection @Inject constructor(
 
                 store.edit {
                     check(it[READY] == true && it[PENDING] == null)
+                    requireAccess()
                     it[ARMED] = current.digest
                 }
             }

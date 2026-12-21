@@ -10,6 +10,7 @@ import com.profpay.core.database.entities.wallet.TokenEntity
 import com.profpay.core.database.entities.wallet.TransactionEntity
 import com.profpay.core.database.entities.wallet.TransferAttempt
 import com.profpay.core.network.auth.WalletAuthProvider
+import com.profpay.domain.transfer.exception.TransferError
 import com.profpay.domain.transfer.model.CreateTransferParams
 import com.profpay.domain.transfer.model.EstimateCommissionParams
 import com.profpay.domain.transfer.model.TransferOutcome
@@ -57,7 +58,11 @@ class TransferRecoveryRoomTest {
                 if (status.requestId == requestId) status else TransferRequestStatus(requestId, State.NOT_FOUND, null, null),
             )
         }
-        override suspend fun createTransfer(params: CreateTransferParams) = error("Unexpected submission")
+        override suspend fun createTransfer(
+            params: CreateTransferParams,
+            walletAddress: String,
+            isAuthorized: () -> Boolean,
+        ) = error("Unexpected submission")
         override suspend fun estimateCommission(params: EstimateCommissionParams) = error("Unexpected estimate")
     }
 
@@ -145,6 +150,8 @@ class TransferRecoveryRoomTest {
     fun anAcceptedTransferIsNotReleasedByAnExpiredMissingResponse() = runBlocking {
         assertTrue(recovery.begin(attempt, BigInteger.TEN, BigInteger.ONE))
         recovery.accepted(attempt, "request")
+        assertFalse(recovery.discardUnsubmitted(attempt, walletId = 1))
+
         status = TransferRequestStatus("request", State.NOT_FOUND, null, null, checkedAtMs = 200_000)
         assertTrue(recovery.reconcile("owner"))
         assertTrue(db.getTransferAttemptDao().pending("owner").single().accepted)
@@ -155,6 +162,41 @@ class TransferRecoveryRoomTest {
         assertEquals("ONLY_COMMISSION", row.status)
         assertEquals(BigInteger.ONE, row.commission)
         assertFalse(db.getPendingTransactionDao().pendingTransactionIsExistsByTxId("tx"))
+    }
+
+    @Test
+    fun expiredConfirmationRollsBackReservationAndLeavesOtherHistoryIntact() = runBlocking {
+        val transactions = db.getTransactionsDao()
+        val otherWallet = TransactionEntity(
+            txId = "tx", walletId = 2, tokenName = "TRX",
+            senderAddressId = null, receiverAddressId = null,
+            senderAddress = "sender", receiverAddress = "recipient",
+            amount = BigInteger.TEN, commission = BigInteger.ZERO,
+            timestamp = 1, status = "Success", statusCode = 1, type = 0,
+        )
+        transactions.insertRow(otherWallet)
+        assertTrue(recovery.begin(attempt, BigInteger.TEN, BigInteger.ONE))
+
+        assertTrue(recovery.discardUnsubmitted(attempt, walletId = 1))
+
+        assertNull(db.getTransferAttemptDao().byId(attempt.requestId))
+        assertFalse(db.getPendingTransactionDao().pendingTransactionIsExistsByTxId(attempt.txId))
+        assertTrue(transactions.events(attempt.txId, 1).isEmpty())
+        assertEquals(1, transactions.events(attempt.txId, 2).single().statusCode)
+        assertTrue(recovery.begin(attempt, BigInteger.TEN, BigInteger.ONE))
+    }
+
+    @Test
+    fun authorizationIsCheckedAgainBeforeCommittingTheReservation() = runBlocking {
+        var checks = 0
+        val failure = runCatching {
+            recovery.begin(attempt, BigInteger.TEN, BigInteger.ONE) { ++checks == 1 }
+        }.exceptionOrNull()
+
+        assertEquals(TransferError.ConfirmationExpired, failure)
+        assertNull(db.getTransferAttemptDao().byId(attempt.requestId))
+        assertFalse(db.getPendingTransactionDao().pendingTransactionIsExistsByTxId(attempt.txId))
+        assertTrue(db.getTransactionsDao().events(attempt.txId, 1).isEmpty())
     }
 
     @Test

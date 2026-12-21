@@ -3,11 +3,14 @@ package com.profpay.data.aml.service
 import com.profpay.core.common.di.IoDispatcher
 import com.profpay.core.crypto.util.ByteUtils
 import com.profpay.core.crypto.util.toBase64
+import com.profpay.core.network.auth.WalletAuthProvider
+import com.profpay.core.network.auth.WalletRequestAuthorizationRejected
 import com.profpay.core.network.exception.ApiException
 import com.profpay.core.network.exception.NetworkError
 import com.profpay.core.network.monitor.NetworkMonitor
 import com.profpay.core.tron.Tron
 import com.profpay.domain.aml.exception.AmlError
+import com.profpay.domain.aml.model.AmlPaymentAuthorization
 import com.profpay.domain.aml.model.AmlPaymentQuote
 import com.profpay.domain.aml.model.PaymentStatus
 import com.profpay.domain.aml.model.local.PendingAmlTransactionLocal
@@ -35,6 +38,7 @@ class AmlPaymentProcessor @Inject constructor(
     private val reports: AmlRepository,
     private val submitPayment: ProcessAmlPaymentUseCase,
     private val network: NetworkMonitor,
+    private val auth: WalletAuthProvider,
     @param:IoDispatcher private val ioDispatcher: CoroutineDispatcher,
 ) : PayAmlReport {
     private val payments = Mutex()
@@ -49,13 +53,20 @@ class AmlPaymentProcessor @Inject constructor(
         txId: String,
         tokenName: String?,
         confirmedQuote: AmlPaymentQuote?,
+        automaticUserId: Long?,
         canSubmit: () -> Boolean,
     ): AmlPaymentOutcome = withContext(ioDispatcher) {
         payments.withLock {
             if (pending.exists(txId)) return@withLock AmlPaymentOutcome.Pending
             if (!canSubmit() || network.state.value.issue != null) return@withLock AmlPaymentOutcome.Unavailable
 
+            val wallet = auth.getWalletAddress() ?: return@withLock AmlPaymentOutcome.Unavailable
+            val authorization = AmlPaymentAuthorization(wallet) {
+                canSubmit() && auth.getWalletAddress() == wallet && network.state.value.issue == null
+            }
             val userId = profiles.getUserId()
+            if (automaticUserId != null && automaticUserId != userId) return@withLock AmlPaymentOutcome.Unavailable
+
             val payer = centralAddressLocalRepository.get() ?: return@withLock AmlPaymentOutcome.Unavailable
             val quote = confirmedQuote ?: reports.quoteAmlPayment(payer.address).getOrThrow()
             val amount = quote.totalSun.toBigInteger()
@@ -77,14 +88,15 @@ class AmlPaymentProcessor @Inject constructor(
                 key.fill(0)
             }
 
-            if (!canSubmit() || network.state.value.issue != null || profiles.getUserId() != userId) {
-                return@withLock AmlPaymentOutcome.Unavailable
+            if (profiles.getUserId() != userId) return@withLock AmlPaymentOutcome.Unavailable
+            if (centralAddressLocalRepository.get()?.address != payer.address) return@withLock AmlPaymentOutcome.PayerChanged
+            if (!authorization.isCurrent()) return@withLock AmlPaymentOutcome.Unavailable
+
+            // Сохраняем отметку ожидания и переводим автоматическое задание на сверку статуса.
+            if (pending.insert(PendingAmlTransactionLocal(txId = txId), automatic = automaticUserId != null) == -1L) {
+                return@withLock AmlPaymentOutcome.Pending
             }
 
-            if (centralAddressLocalRepository.get()?.address != payer.address) return@withLock AmlPaymentOutcome.PayerChanged
-
-            // Сохраняем только отметку ожидания. После сбоя проверяем статус через API.
-            pending.insert(PendingAmlTransactionLocal(txId = txId))
             val result = submitPayment(
                 ProcessAmlPaymentUseCase.Params(
                     userId = userId,
@@ -95,6 +107,7 @@ class AmlPaymentProcessor @Inject constructor(
                     txnBytes = payment,
                     tokenName = tokenName,
                     quotedServiceFeeSun = quote.serviceFeeSun,
+                    authorization = authorization,
                 ),
             )
 
@@ -126,6 +139,7 @@ class AmlPaymentProcessor @Inject constructor(
         AmlError.QuoteChanged, AmlError.BandwidthUnavailable,
         is AmlError.InvalidPaymentRequest, is AmlError.InvalidTransaction -> true
         is NetworkError.HttpError -> code == 400 || code == 401 || code == 403
+        is NetworkError.UnknownError -> cause is WalletRequestAuthorizationRejected
         is ApiException -> httpCode == 400 || httpCode == 401 || httpCode == 403
         else -> false
     }

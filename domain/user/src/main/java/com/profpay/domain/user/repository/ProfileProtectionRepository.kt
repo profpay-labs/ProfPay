@@ -6,11 +6,16 @@ import com.profpay.domain.user.model.DeviceStatus
 import com.profpay.domain.user.model.ProfileProtectionStatus
 
 interface ProfileProtectionRepository {
-    suspend fun load(acknowledge: String? = null): DeviceStatus
+    suspend fun load(access: ProfileDeviceAccess, acknowledge: String? = null): DeviceStatus
 
-    suspend fun setRecoveryFile(code: String): ProfileProtectionStatus
+    suspend fun setRecoveryFile(access: ProfileDeviceAccess, code: String): ProfileProtectionStatus
 
-    suspend fun decideDevice(id: String, approve: Boolean, mergeToken: String?): ProfileProtectionStatus
+    suspend fun decideDevice(
+        access: ProfileDeviceAccess,
+        id: String,
+        approve: Boolean,
+        mergeToken: String?,
+    ): ProfileProtectionStatus
 
     suspend fun listBackups(): BackupHistory
 
@@ -18,3 +23,5 @@ interface ProfileProtectionRepository {
 
     suspend fun revokeBackup(id: String): BackupHistory
 }
+
+class ProfileDeviceAccess(val wallet: String, val isCurrent: () -> Boolean)
