@@ -6,6 +6,7 @@ import com.profpay.core.common.WalletSpace
 import com.profpay.core.database.AUTOMATIC_AML_MIGRATION
 import com.profpay.core.database.AppDatabase
 import com.profpay.core.database.HISTORY_MIGRATION
+import com.profpay.core.database.NOTIFICATION_TARGET_MIGRATION
 import com.profpay.core.database.TRANSFER_ATTEMPT_MIGRATION
 import com.profpay.core.database.TRANSFER_RESERVATION_MIGRATION
 import com.profpay.core.database.WALLET_HISTORY_INDEX_MIGRATION
@@ -38,5 +39,6 @@ object DatabaseModule {
         AUTOMATIC_AML_MIGRATION,
         WALLET_HISTORY_INDEX_MIGRATION,
         WALLET_SYNC_STATUS_MIGRATION,
+        NOTIFICATION_TARGET_MIGRATION,
     ).build()
 }

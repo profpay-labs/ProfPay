@@ -102,6 +102,13 @@ class PushEventHandlerTest {
 
         handler.handle(context, event)
 
+        coVerify(exactly = 1) {
+            sync.claim(match {
+                it.eventId == "confirmed-tx:log:0" && it.transfer?.let { target ->
+                    target.walletId == 1L && target.recipient == "receiver" && target.token == "USDT"
+                } == true
+            })
+        }
         verify(exactly = 1) {
             NotificationUtils.showNotification(
                 context,

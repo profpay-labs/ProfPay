@@ -1,6 +1,7 @@
 package com.profpay.wallet.notification
 
 import com.profpay.core.common.converter.toTokenAmount
+import com.profpay.core.database.entities.wallet.NotificationTransferHint
 import com.profpay.wallet.presentation.ui.shared.utils.tokenAmount
 
 internal data class WalletNotice(
@@ -8,11 +9,12 @@ internal data class WalletNotice(
     val title: String,
     val text: String,
     val kind: NoticeKind,
+    val transfer: NotificationTransferHint? = null,
 )
 
 private fun String.shortAddress(): String = if (length > 12) take(6) + "…" + takeLast(4) else this
 
-internal fun PushEvent.NewTransaction.incomeNotice(eventKey: String): WalletNotice {
+internal fun PushEvent.NewTransaction.incomeNotice(eventKey: String, walletId: Long): WalletNotice {
     val value = amount.toBigInteger().toTokenAmount().tokenAmount()
     val source = if (type == RestTransactionType.CENTRAL) "Системный адрес · от" else "Отправитель ·"
 
@@ -21,15 +23,12 @@ internal fun PushEvent.NewTransaction.incomeNotice(eventKey: String): WalletNoti
         "Получено $value ${token.symbol}",
         "$source ${from.shortAddress()}",
         NoticeKind.Income,
+        NotificationTransferHint(walletId = walletId, recipient = to, token = token.symbol),
     )
 }
 
 internal fun PushEvent.TransferSuccess.notice(): WalletNotice {
-    val symbol = when (transactionType) {
-        "USDT_TRC20", "USDT" -> "USDT"
-        "TRX" -> "TRX"
-        else -> null
-    }
+    val symbol = transactionType.tokenSymbol()
 
     val title = if (symbol != null && amount > 0) {
         "Отправлено ${amount.toBigInteger().toTokenAmount().tokenAmount()} $symbol"
@@ -43,7 +42,18 @@ internal fun PushEvent.TransferSuccess.notice(): WalletNotice {
         "Получатель · ${recipient.shortAddress()}"
     }
 
-    return WalletNotice("transfer-ok:$txid", title, text, NoticeKind.Transfer)
+    return WalletNotice(
+        "transfer-ok:$txid",
+        title,
+        text,
+        NoticeKind.Transfer,
+        NotificationTransferHint(
+            sender = senderAddress.takeIf(String::isNotBlank),
+            recipient = recipient?.takeIf(String::isNotBlank),
+            token = symbol,
+            amount = amount.takeIf { it > 0 }?.toString(),
+        ),
+    )
 }
 
 internal fun PushEvent.TransferError.notice() = WalletNotice(
@@ -51,7 +61,18 @@ internal fun PushEvent.TransferError.notice() = WalletNotice(
     "Перевод не подтверждён",
     "Перед повторной отправкой проверьте статус перевода в истории.",
     NoticeKind.Attention,
+    NotificationTransferHint(
+        sender = senderAddress.takeIf(String::isNotBlank),
+        token = transactionType.tokenSymbol(),
+        amount = amount.takeIf { it > 0 }?.toString(),
+    ),
 )
+
+private fun String.tokenSymbol(): String? = when (this) {
+    "USDT_TRC20", "USDT" -> "USDT"
+    "TRX" -> "TRX"
+    else -> null
+}
 
 internal fun PushEvent.AmlPaymentSuccess.notice() = WalletNotice(
     "aml-ok:$transactionId",

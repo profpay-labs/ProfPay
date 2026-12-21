@@ -1,6 +1,6 @@
 package com.profpay.domain.aml.usecase
 
-import com.profpay.domain.aml.model.AmlPaymentAuthorization
+import com.profpay.domain.aml.model.AmlRequestAuthorization
 import com.profpay.domain.aml.model.AmlPaymentResult
 import com.profpay.domain.aml.repository.AmlRepository
 import javax.inject.Inject
@@ -30,6 +30,6 @@ class ProcessAmlPaymentUseCase @Inject constructor(
         val txnBytes: String,
         val tokenName: String? = null,
         val quotedServiceFeeSun: Long? = null,
-        val authorization: AmlPaymentAuthorization? = null,
+        val authorization: AmlRequestAuthorization,
     )
 }

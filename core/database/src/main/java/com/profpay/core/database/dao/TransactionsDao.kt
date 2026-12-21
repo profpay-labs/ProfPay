@@ -136,13 +136,16 @@ interface TransactionsDao {
         """
         SELECT t.transaction_id AS id, t.event_key AS eventKey, t.wallet_id AS walletId,
                sender.wallet_id = t.wallet_id AS outgoing,
-               recipient.wallet_id = t.wallet_id AS incoming
+               recipient.wallet_id = t.wallet_id AS incoming,
+               t.sender_address AS sender, t.receiver_address AS recipient,
+               t.token_name AS token, t.amount AS amount
         FROM transactions AS t
         LEFT JOIN addresses AS sender ON sender.address_id = t.sender_address_id
         LEFT JOIN addresses AS recipient ON recipient.address_id = t.receiver_address_id
         WHERE t.tx_id = :txId AND (
             EXISTS(SELECT 1 FROM wallet_profile WHERE id = t.wallet_id)
-            OR (t.wallet_id = 0 AND t.type = 4 AND t.receiver_address IN (SELECT address FROM central_address))
+            OR (t.wallet_id = 0 AND t.type = 4 AND t.receiver_address =
+                (SELECT address FROM central_address ORDER BY central_id LIMIT 1))
         )
         """,
     )
@@ -208,6 +211,10 @@ data class NotificationTransfer(
     val walletId: Long,
     val outgoing: Boolean?,
     val incoming: Boolean?,
+    val sender: String,
+    val recipient: String,
+    val token: String,
+    val amount: String,
 )
 
 private const val UNINDEXED_EVENT_PREFIX = "unindexed:"

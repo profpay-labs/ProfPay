@@ -21,6 +21,7 @@ import com.profpay.wallet.PrefKeys
 import com.profpay.wallet.initializer.AppInitializer
 import com.profpay.wallet.initializer.ProfileMergeAttempts
 import com.profpay.wallet.initializer.DeviceUnavailable
+import com.profpay.wallet.security.WalletSession
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.sync.Mutex
@@ -47,7 +48,7 @@ internal class ImportWalletBackup @Inject constructor(
         selected: Set<String>,
         includeReserve: Boolean,
         consent: String?,
-        access: BackupImportAccess,
+        access: WalletSession,
     ): Long = imports.withLock {
         store.requireAccess(access)
         val current = state.getAppState()

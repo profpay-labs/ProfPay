@@ -4,6 +4,7 @@ import com.profpay.domain.aml.model.AmlPaymentQuote
 import com.profpay.domain.aml.model.AmlReport
 import com.profpay.domain.aml.model.AmlStatus
 import com.profpay.domain.wallet.model.Transaction
+import com.profpay.wallet.security.WalletAmlAccess
 
 internal data class AmlTransaction(
     val id: Long,
@@ -17,7 +18,10 @@ internal fun Transaction.amlTransaction(): AmlTransaction? =
     receiverAddressId?.let { AmlTransaction(id, walletId, txId, receiverAddress, tokenName) }
 
 // Каждый показ карточки получает новый объект, даже при повторном открытии той же транзакции.
-internal class AmlCard(val transaction: AmlTransaction)
+internal class AmlCard(
+    val transaction: AmlTransaction,
+    val access: WalletAmlAccess.Request,
+)
 
 internal data class AmlDetailsState(
     val card: AmlCard? = null,

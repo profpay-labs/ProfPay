@@ -11,7 +11,7 @@ import com.profpay.data.aml.dto.CreateAmlPaymentRequest
 import com.profpay.data.aml.dto.RenewAmlReportRequest
 import com.profpay.data.aml.mapper.toDomain
 import com.profpay.domain.aml.exception.AmlError
-import com.profpay.domain.aml.model.AmlPaymentAuthorization
+import com.profpay.domain.aml.model.AmlRequestAuthorization
 import com.profpay.domain.aml.model.AmlPaymentQuote
 import com.profpay.domain.aml.model.AmlPaymentResult
 import com.profpay.domain.aml.model.AmlReport
@@ -26,8 +26,11 @@ internal class AmlRepositoryImpl @Inject constructor(
     private val json: Json,
 ) : AmlRepository {
 
-    override suspend fun quoteAmlPayment(payerAddress: String): Result<AmlPaymentQuote> =
-        safeApiCall(json) { amlApi.quoteAmlPayment(payerAddress) }.mapCatching { quote ->
+    override suspend fun quoteAmlPayment(
+        payerAddress: String,
+        authorization: AmlRequestAuthorization,
+    ): Result<AmlPaymentQuote> =
+        safeApiCall(json) { amlApi.quoteAmlPayment(payerAddress, authorization.toWalletAuthorization()) }.mapCatching { quote ->
             require(
                 quote.serviceFeeSun > 0 && quote.bandwidthFeeSun >= 0 &&
                     quote.totalSun >= quote.serviceFeeSun && quote.totalSun - quote.serviceFeeSun == quote.bandwidthFeeSun &&
@@ -48,6 +51,7 @@ internal class AmlRepositoryImpl @Inject constructor(
         address: String,
         userId: Long,
         tokenName: String,
+        authorization: AmlRequestAuthorization,
     ): Result<AmlReport> {
         val apiResult: Result<AmlReportDto> = safeApiCall(json) {
             amlApi.getAmlReport(
@@ -55,6 +59,7 @@ internal class AmlRepositoryImpl @Inject constructor(
                 address = address,
                 userId = userId,
                 tokenName = tokenName,
+                authorization = authorization.toWalletAuthorization(),
             )
         }
 
@@ -70,6 +75,7 @@ internal class AmlRepositoryImpl @Inject constructor(
         address: String,
         userId: Long,
         tokenName: String,
+        authorization: AmlRequestAuthorization,
     ): Result<AmlReport> {
         val apiResult: Result<AmlReportDto> = safeApiCall(json) {
             amlApi.renewAmlReport(
@@ -79,6 +85,7 @@ internal class AmlRepositoryImpl @Inject constructor(
                     userId = userId,
                     tokenName = tokenName,
                 ),
+                authorization = authorization.toWalletAuthorization(),
             )
         }
 
@@ -96,7 +103,7 @@ internal class AmlRepositoryImpl @Inject constructor(
         txnBytes: String,
         tokenName: String?,
         quotedServiceFeeSun: Long?,
-        authorization: AmlPaymentAuthorization?,
+        authorization: AmlRequestAuthorization,
     ): Result<AmlPaymentResult> {
         val apiResult: Result<AmlPaymentResponseDto> = safeApiCall(json) {
             amlApi.createAmlPayment(
@@ -110,7 +117,7 @@ internal class AmlRepositoryImpl @Inject constructor(
                     tokenName = tokenName,
                     quotedServiceFeeSun = quotedServiceFeeSun,
                 ),
-                authorization = authorization?.let { WalletRequestAuthorization(it.walletAddress, it.isCurrent) },
+                authorization = authorization.toWalletAuthorization(),
             )
         }
 
@@ -122,8 +129,9 @@ internal class AmlRepositoryImpl @Inject constructor(
     override suspend fun downloadAmlPdf(
         userId: Long,
         txHash: String,
+        authorization: AmlRequestAuthorization,
     ): Result<ByteArray> = runCatching {
-        val response = amlApi.downloadAmlPdf(userId, txHash)
+        val response = amlApi.downloadAmlPdf(userId, txHash, authorization.toWalletAuthorization())
 
         if (!response.isSuccessful) {
             val status = response.code()
@@ -135,6 +143,8 @@ internal class AmlRepositoryImpl @Inject constructor(
     }.recoverCatching { e ->
         throw e.toAmlError(txHash)
     }
+
+    private fun AmlRequestAuthorization.toWalletAuthorization() = WalletRequestAuthorization(walletAddress, isCurrent)
 
     private fun Throwable.toAmlError(txHash: String): Throwable = when (this) {
         is NetworkError.HttpError -> when {

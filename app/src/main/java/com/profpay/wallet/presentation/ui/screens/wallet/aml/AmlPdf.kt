@@ -42,7 +42,10 @@ internal suspend fun savePdfToDownloads(
                 if (!canSave()) return@withContext null
 
                 val ready = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
-                saved = resolver.update(uri, ready, null, null) > 0
+                if (resolver.update(uri, ready, null, null) == 0) return@withContext null
+                ensureActive()
+
+                saved = canSave()
                 uri.takeIf { saved }
             } finally {
                 if (!saved) resolver.delete(uri, null, null)

@@ -4,10 +4,12 @@ import android.content.Context
 import android.util.Log
 import com.profpay.core.database.AppDatabase
 import com.profpay.core.database.entities.wallet.AutomaticAmlJob
+import com.profpay.core.database.entities.wallet.NotificationTransferHint
 import com.profpay.core.database.entities.wallet.ShownNotification
 import com.profpay.core.network.auth.WalletAuthProvider
 import com.profpay.core.security.lock.AppLockManager
 import com.profpay.domain.aml.exception.AmlError
+import com.profpay.domain.aml.model.AmlRequestAuthorization
 import com.profpay.domain.aml.model.AmlStatus
 import com.profpay.domain.aml.usecase.AmlPaymentOutcome
 import com.profpay.domain.aml.usecase.GetAmlReportUseCase
@@ -64,6 +66,7 @@ class AutomaticAmlQueue @Inject constructor(
                 !EmergencyPrivacy.active(context)
         }
 
+        val authorization = AmlRequestAuthorization(userId, root, isCurrent)
         var shouldRetry = batch.size == BATCH_SIZE
         for (job in batch) {
             if (!isCurrent()) return@withLock false
@@ -74,7 +77,7 @@ class AutomaticAmlQueue @Inject constructor(
                 continue
             }
 
-            val outcome = process(job, isCurrent)
+            val outcome = process(job, authorization)
             when (outcome) {
                 Outcome.Complete -> jobs.remove(job.txId)
                 Outcome.NeedsAttention -> {
@@ -88,9 +91,10 @@ class AutomaticAmlQueue @Inject constructor(
         shouldRetry
     }
 
-    private suspend fun process(job: AutomaticAmlJob, isCurrent: () -> Boolean): Outcome {
+    private suspend fun process(job: AutomaticAmlJob, authorization: AmlRequestAuthorization): Outcome {
+        val pending = database.getPendingAmlTransactionDao()
         val known = try {
-            reports(job.userId, job.address, job.txId, job.token).getOrThrow()
+            reports(job.userId, job.address, job.txId, job.token, authorization).getOrThrow()
         } catch (_: AmlError.ReportNotFound) {
             null
         } catch (cancelled: CancellationException) {
@@ -100,14 +104,13 @@ class AutomaticAmlQueue @Inject constructor(
             return retryOrNotify(job)
         }
 
+        if (!authorization.isCurrent()) return Outcome.Retry
+
         if (known != null) {
-            if (known.status == AmlStatus.ERROR) {
-                database.getPendingAmlTransactionDao().markAsError(job.txId)
-                return Outcome.NeedsAttention
-            }
+            if (known.status == AmlStatus.ERROR) return Outcome.NeedsAttention
 
             if (known.status == AmlStatus.SUCCESS && known.amlId.isNotBlank() && known.riskScore in 0.0..100.0) {
-                database.getPendingAmlTransactionDao().markAsSuccessful(job.txId)
+                pending.markAsSuccessful(job.txId)
             }
 
             return Outcome.Complete
@@ -117,11 +120,16 @@ class AutomaticAmlQueue @Inject constructor(
         if (job.submissionStarted) return retryOrNotify(job)
         if (!enabled()) return Outcome.Complete
         if (expired(job)) return Outcome.NeedsAttention
-        if (!isCurrent()) return Outcome.Retry
 
         val payment = try {
-            payments.pay(job.address, job.txId, job.token, automaticUserId = job.userId) {
-                isCurrent() && enabled() && !expired(job)
+            payments.pay(
+                job.address,
+                job.txId,
+                job.token,
+                automatic = true,
+                authorization = authorization,
+            ) {
+                authorization.isCurrent() && enabled() && !expired(job)
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -148,7 +156,8 @@ class AutomaticAmlQueue @Inject constructor(
     private suspend fun notifyFailure(job: AutomaticAmlJob) {
         val key = "aml-auto:${job.txId}"
         val notifications = database.getWalletSyncDao()
-        if (notifications.claim(ShownNotification(key)) == -1L) return
+        val transfer = NotificationTransferHint(walletId = job.walletId, recipient = job.address, token = job.token)
+        if (notifications.claim(ShownNotification(key, transfer)) == -1L) return
 
         val posted = try {
             NotificationUtils.showNotification(

@@ -19,6 +19,7 @@ import com.profpay.domain.wallet.model.WalletAddressesData
 import com.profpay.domain.wallet.model.local.CentralAddressLocal
 import com.profpay.domain.wallet.repository.WalletCreationRepository
 import com.profpay.domain.wallet.repository.local.CentralAddressLocalRepository
+import com.profpay.wallet.security.WalletSession
 import javax.inject.Inject
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -40,10 +41,10 @@ internal class WalletBackupStore @Inject constructor(
     private val wallets get() = db.getWalletProfileDao()
     private val addresses get() = db.getAddressDao()
 
-    fun isCurrent(access: BackupImportAccess): Boolean =
-        active.activeWalletSelection.value === access.wallet && lock.unlockedSession.value === access.session
+    fun isCurrent(access: WalletSession): Boolean =
+        active.activeWalletSelection.value === access.wallet && lock.unlockedSession.value === access.unlock
 
-    suspend fun requireAccess(access: BackupImportAccess? = null) {
+    suspend fun requireAccess(access: WalletSession? = null) {
         currentCoroutineContext().ensureActive()
         check(WalletSpace.current == WalletSpace.Primary)
 
@@ -54,8 +55,8 @@ internal class WalletBackupStore @Inject constructor(
         }
     }
 
-    suspend fun inventory(): BackupInventory {
-        requireAccess()
+    suspend fun inventory(access: WalletSession? = null): BackupInventory {
+        requireAccess(access)
         val items = addresses.getGeneralAddresses().sortedBy { it.walletId }.map { root ->
             val name = checkNotNull(wallets.getWalletNameById(root.walletId))
             BackupItem(root.address, name, addresses.getWalletAddresses(root.walletId).size)
@@ -64,8 +65,8 @@ internal class WalletBackupStore @Inject constructor(
         return BackupInventory(items, db.getCentralAddressDao().getCentralAddress()?.address)
     }
 
-    suspend fun snapshot(selected: Set<String>, reserve: String?): WalletArchive {
-        requireAccess()
+    suspend fun snapshot(selected: Set<String>, reserve: String?, access: WalletSession? = null): WalletArchive {
+        requireAccess(access)
         val owner = profiles.getUserId()
         val entries = mutableListOf<WalletEntry>()
         var system: ReserveEntry? = null
@@ -74,7 +75,7 @@ internal class WalletBackupStore @Inject constructor(
             val roots = addresses.getGeneralAddresses().filter { it.address in selected }
             check(roots.size == selected.size && roots.isNotEmpty())
             for (root in roots.sortedBy { it.walletId }) {
-                requireAccess()
+                requireAccess(access)
                 val rows = addresses.getWalletAddresses(root.walletId)
                 val entry = readEntry(root, rows)
                 entries.add(entry)
@@ -82,14 +83,16 @@ internal class WalletBackupStore @Inject constructor(
             }
 
             if (reserve != null) {
+                requireAccess(access)
                 val current = checkNotNull(central.get())
                 check(current.address == reserve)
                 system = ReserveEntry(reserve, ByteUtils.parseHex(current.privateKey))
                 systemAddress(system)
             }
 
-            requireAccess()
+            requireAccess(access)
             check(profiles.getUserId() == owner)
+            requireAccess(access)
 
             return WalletArchive(owner, entries, system)
         } catch (failure: Throwable) {
@@ -171,7 +174,7 @@ internal class WalletBackupStore @Inject constructor(
         incoming: List<PreparedWallet>,
         reserve: CentralAddressLocal?,
         verified: UserProfile,
-        access: BackupImportAccess,
+        access: WalletSession,
     ): Long = db.withTransaction {
         validateLocal(incoming, reserve)
         requireAccess(access)

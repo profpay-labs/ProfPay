@@ -79,7 +79,7 @@ class AutomaticAmlQueueTest {
         coEvery { jobs.removeUnsubmitted() } answers {
             if (stored?.submissionStarted == false) stored = null
         }
-        coEvery { reports(job.userId, job.address, job.txId, job.token) } returns
+        coEvery { reports(job.userId, job.address, job.txId, job.token, any()) } returns
             Result.failure(AmlError.ReportNotFound(job.txId))
     }
 
@@ -92,19 +92,19 @@ class AutomaticAmlQueueTest {
         assertFalse(queue().drain())
 
         lock.unlock()
-        coEvery { payments.pay(job.address, job.txId, job.token, null, job.userId, any()) } coAnswers {
-            assertTrue(arg<() -> Boolean>(5).invoke())
+        coEvery { payments.pay(job.address, job.txId, job.token, null, true, any(), any()) } coAnswers {
+            assertTrue(arg<() -> Boolean>(6).invoke())
             AmlPaymentOutcome.Accepted
         }
 
         assertFalse(queue().drain())
         assertNull(stored)
-        coVerify(exactly = 1) { payments.pay(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 1) { payments.pay(any(), any(), any(), any(), any(), any(), any()) }
     }
 
     @Test
     fun lostPaymentResponseChecksServerAfterRestartWithoutSendingAgain() = runTest {
-        coEvery { payments.pay(job.address, job.txId, job.token, null, job.userId, any()) } answers {
+        coEvery { payments.pay(job.address, job.txId, job.token, null, true, any(), any()) } answers {
             stored = job.copy(submissionStarted = true)
             AmlPaymentOutcome.Pending
         }
@@ -112,24 +112,24 @@ class AutomaticAmlQueueTest {
         assertTrue(queue().drain())
         assertTrue(queue().drain())
 
-        coEvery { reports(job.userId, job.address, job.txId, job.token) } returns
+        coEvery { reports(job.userId, job.address, job.txId, job.token, any()) } returns
             Result.success(AmlReport(1L, "", 0.0, AmlStatus.PENDING, emptyList(), 1L))
         assertFalse(queue().drain())
         assertNull(stored)
-        coVerify(exactly = 1) { payments.pay(any(), any(), any(), any(), any(), any()) }
-        coVerify(exactly = 3) { reports(job.userId, job.address, job.txId, job.token) }
+        coVerify(exactly = 1) { payments.pay(any(), any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 3) { reports(job.userId, job.address, job.txId, job.token, any()) }
     }
 
     @Test
     fun existingManualReportConsumesQueuedWorkWithoutBilling() = runTest {
-        coEvery { reports(job.userId, job.address, job.txId, job.token) } returns
+        coEvery { reports(job.userId, job.address, job.txId, job.token, any()) } returns
             Result.success(AmlReport(1L, "report", 11.0, AmlStatus.SUCCESS, emptyList(), 1L))
 
         assertFalse(queue().drain())
 
         assertNull(stored)
         coVerify(exactly = 1) { pendingPayments.markAsSuccessful(job.txId) }
-        coVerify(exactly = 0) { payments.pay(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { payments.pay(any(), any(), any(), any(), any(), any(), any()) }
     }
 
     @Test
@@ -142,14 +142,14 @@ class AutomaticAmlQueueTest {
         assertFalse(queue().drain())
 
         assertNull(stored)
-        coVerify(exactly = 0) { reports(any(), any(), any(), any()) }
-        coVerify(exactly = 0) { payments.pay(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { reports(any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { payments.pay(any(), any(), any(), any(), any(), any(), any()) }
     }
 
     @Test
     fun returningToSameWalletDuringPreparationInvalidatesTheBackgroundPayment() = runTest {
-        coEvery { payments.pay(job.address, job.txId, job.token, null, job.userId, any()) } coAnswers {
-            val canSubmit = arg<() -> Boolean>(5)
+        coEvery { payments.pay(job.address, job.txId, job.token, null, true, any(), any()) } coAnswers {
+            val canSubmit = arg<() -> Boolean>(6)
             assertTrue(canSubmit())
 
             wallet.value = ActiveWalletManager.Selection(2)
@@ -170,7 +170,7 @@ class AutomaticAmlQueueTest {
         assertFalse(queue().drain())
 
         assertNull(stored)
-        coVerify(exactly = 0) { payments.pay(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { payments.pay(any(), any(), any(), any(), any(), any(), any()) }
     }
 
     private fun queue() = AutomaticAmlQueue(context, database, wallets, lock, auth, reports, payments)

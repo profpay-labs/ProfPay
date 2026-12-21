@@ -1,6 +1,7 @@
 package com.profpay.domain.aml.usecase
 
 import com.profpay.domain.aml.model.AmlReport
+import com.profpay.domain.aml.model.AmlRequestAuthorization
 import com.profpay.domain.aml.repository.AmlRepository
 import javax.inject.Inject
 
@@ -12,10 +13,12 @@ class GetAmlReportUseCase @Inject constructor(
         address: String,
         txHash: String,
         tokenName: String = "USDT",
+        authorization: AmlRequestAuthorization,
     ): Result<AmlReport> = amlRepository.getAmlReport(
         txHash = txHash,
         address = address,
         userId = userId,
         tokenName = tokenName,
+        authorization = authorization,
     )
 }

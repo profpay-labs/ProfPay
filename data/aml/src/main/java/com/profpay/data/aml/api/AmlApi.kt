@@ -21,8 +21,10 @@ import retrofit2.http.Tag
  */
 interface AmlApi {
     @GET("aml/payments/quote")
-    suspend fun quoteAmlPayment(@Query("payerAddress") payerAddress: String): Response<AmlPaymentQuoteDto>
-
+    suspend fun quoteAmlPayment(
+        @Query("payerAddress") payerAddress: String,
+        @Tag authorization: WalletRequestAuthorization,
+    ): Response<AmlPaymentQuoteDto>
 
     /**
      * Получить AML отчёт по транзакции
@@ -33,6 +35,7 @@ interface AmlApi {
         @Query("address") address: String,
         @Query("userId") userId: Long,
         @Query("tokenName") tokenName: String = "USDT",
+        @Tag authorization: WalletRequestAuthorization,
     ): Response<AmlReportDto>
 
     /**
@@ -44,6 +47,7 @@ interface AmlApi {
     suspend fun renewAmlReport(
         @Path("tx") txHash: String,
         @Body request: RenewAmlReportRequest,
+        @Tag authorization: WalletRequestAuthorization,
     ): Response<AmlReportDto>
 
     /**
@@ -52,7 +56,7 @@ interface AmlApi {
     @POST("aml/payments")
     suspend fun createAmlPayment(
         @Body request: CreateAmlPaymentRequest,
-        @Tag authorization: WalletRequestAuthorization?,
+        @Tag authorization: WalletRequestAuthorization,
     ): Response<AmlPaymentResponseDto>
 
     /**
@@ -63,5 +67,6 @@ interface AmlApi {
     suspend fun downloadAmlPdf(
         @Query("user_id") userId: Long,
         @Query("tx_id") txHash: String,
+        @Tag authorization: WalletRequestAuthorization,
     ): Response<ResponseBody>
 }

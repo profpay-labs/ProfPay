@@ -1,29 +1,23 @@
 package com.profpay.wallet.notification
 
 import android.content.Intent
-import android.database.sqlite.SQLiteException
 import androidx.lifecycle.ViewModel
-import com.profpay.core.database.AppDatabase
-import com.profpay.core.database.dao.NotificationTransfer
 import com.profpay.core.security.lock.AppLockManager
 import com.profpay.wallet.presentation.ui.navigation.Route
 import dagger.hilt.android.lifecycle.HiltViewModel
-import io.sentry.Sentry
+import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.withTimeoutOrNull
-import javax.inject.Inject
 
 @HiltViewModel
-class NotificationOpenViewModel @Inject constructor(
-    private val db: AppDatabase,
+class NotificationOpenViewModel @Inject internal constructor(
+    private val notifications: NotificationRepository,
     private val lock: AppLockManager,
 ) : ViewModel() {
-    private val pending = MutableStateFlow<String?>(null)
+    private class Tap(val key: String)
+
+    private val pending = MutableStateFlow<Tap?>(null)
 
     fun accept(intent: Intent, privateMode: Boolean, requirePin: () -> Unit) {
         val privateNotice = intent.action == NotificationUtils.OPEN_PRIVATE_EVENT
@@ -33,7 +27,7 @@ class NotificationOpenViewModel @Inject constructor(
 
         // Закрываем сессию до публикации ключа, даже если приложение уже на экране.
         if (privateNotice || privateMode) requirePin()
-        pending.value = key
+        pending.value = Tap(key)
     }
 
     fun clearPending() {
@@ -42,27 +36,20 @@ class NotificationOpenViewModel @Inject constructor(
 
     suspend fun openWhenUnlocked(open: (Route) -> Unit) {
         // При блокировке отменяем ожидание Room. Нажатие остаётся в памяти до успешного входа.
-        combine(pending, lock.isLocked) { key, locked -> key.takeUnless { locked } }
-            .collectLatest { key ->
-                if (key == null) return@collectLatest
+        combine(pending, lock.unlockedSession, ::Pair).collectLatest { (tap, session) ->
+            if (tap == null || session == null) return@collectLatest
+            if (pending.value !== tap || lock.unlockedSession.value !== session) return@collectLatest
 
-                val target = try {
-                    resolve(key)
-                } catch (_: SQLiteException) {
-                    Sentry.captureMessage("Не удалось открыть операцию из уведомления")
-                    Route.WalletDetails
-                }
+            val target = resolve(tap.key)
 
-                if (lock.isLocked.value || pending.value != key) return@collectLatest
-
-                if (target != null) open(target)
-                pending.compareAndSet(key, null)
-            }
+            if (lock.unlockedSession.value !== session || !pending.compareAndSet(tap, null)) return@collectLatest
+            if (target != null) open(target)
+        }
     }
 
     private suspend fun resolve(key: String): Route? {
         // MainActivity экспортирована. Разрешаем только события, зарегистрированные этим профилем.
-        if (!db.getWalletSyncDao().wasShown(key)) return null
+        if (!notifications.wasShown(key)) return null
 
         val type = key.substringBefore(':')
         val value = key.substringAfter(':')
@@ -71,44 +58,26 @@ class NotificationOpenViewModel @Inject constructor(
             "login" -> Route.SettingsDevices()
             "deal" -> Route.SmartContractList(value.substringBefore(':').toLongOrNull())
             "contract", "contract-error" -> Route.SmartContractList()
-            "aml-ok", "aml-error", "aml-auto" -> transfer(value, aml = true)
-            "transfer-ok", "transfer-error" -> transfer(value)
+            "aml-ok", "aml-error", "aml-auto" -> transfer(key, value, aml = true)
+            "transfer-ok", "transfer-error" -> transfer(key, value)
             "operation" -> when (value.substringBefore(':')) {
                 "CONTRACT_DEPLOY", "CONTRACT_CALL" -> Route.SmartContractList()
-                "AML_CHECK" -> transfer(value.substringAfterLast(':'), aml = true)
-                else -> transfer(value.substringAfterLast(':'))
+                "AML_CHECK" -> transfer(key, value.substringAfterLast(':'), aml = true)
+                else -> transfer(key, value.substringAfterLast(':'))
             }
-            else -> transfer(type, eventKey = value)
+
+            else -> transfer(key, type, eventKey = value)
         }
     }
 
-    private suspend fun transfer(txId: String, eventKey: String? = null, aml: Boolean = false): Route {
-        if (txId.isBlank()) return Route.WalletDetails
+    private suspend fun transfer(key: String, txId: String, eventKey: String? = null, aml: Boolean = false): Route {
+        val operation = notifications.awaitTransfer(key, txId, incoming = eventKey != null || aml, eventKey = eventKey)
+            ?: return Route.WalletDetails
 
-        // Нажатие может опередить запись в историю. Ждём изменения Room без опроса сети.
-        val row = withTimeoutOrNull(3_000) {
-            db.getTransactionsDao().notificationTransfers(txId)
-                .map { rows -> rows.matchTransfer(eventKey, aml) }
-                .filterNotNull()
-                .first()
-        } ?: return Route.WalletDetails
-
-        return if (row.walletId == 0L) {
-            Route.CentralAddressTransactionHistory(row.id)
+        return if (operation.systemTrx) {
+            Route.CentralAddressTransactionHistory(operation.id)
         } else {
-            Route.TransactionDetails(row.id, focusAml = aml)
+            Route.TransactionDetails(operation.id, focusAml = aml)
         }
     }
-}
-
-internal fun List<NotificationTransfer>.matchTransfer(eventKey: String?, aml: Boolean): NotificationTransfer? {
-    if (eventKey != null) {
-        return singleOrNull { it.eventKey == eventKey && (it.incoming == true || it.walletId == 0L) }
-    }
-
-    if (aml) return singleOrNull { it.incoming == true }
-
-    val sent = filter { it.outgoing == true }
-
-    return sent.singleOrNull { it.eventKey.isEmpty() } ?: sent.singleOrNull()
 }

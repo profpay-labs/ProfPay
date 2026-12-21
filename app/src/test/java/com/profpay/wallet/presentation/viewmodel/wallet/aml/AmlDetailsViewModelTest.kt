@@ -2,6 +2,7 @@ package com.profpay.wallet.presentation.viewmodel.wallet.aml
 
 import androidx.lifecycle.viewModelScope
 import com.google.protobuf.ByteString
+import com.profpay.core.network.auth.WalletAuthProvider
 import com.profpay.core.network.exception.NetworkError
 import com.profpay.core.network.monitor.ConnectionState
 import com.profpay.core.network.monitor.NetworkMonitor
@@ -13,6 +14,7 @@ import com.profpay.data.aml.service.AmlPaymentProcessor
 import com.profpay.domain.aml.exception.AmlError
 import com.profpay.domain.aml.model.AmlPaymentQuote
 import com.profpay.domain.aml.model.AmlReport
+import com.profpay.domain.aml.model.AmlRequestAuthorization
 import com.profpay.domain.aml.model.AmlStatus
 import com.profpay.domain.aml.repository.AmlRepository
 import com.profpay.domain.aml.repository.PendingAmlTransactionLocalRepository
@@ -22,10 +24,12 @@ import com.profpay.domain.aml.usecase.AmlPaymentOutcome
 import com.profpay.domain.aml.usecase.PayAmlReport
 import com.profpay.domain.aml.usecase.ProcessAmlPaymentUseCase
 import com.profpay.domain.user.repository.local.ProfileLocalRepository
+import com.profpay.domain.wallet.ActiveWalletManager
 import com.profpay.domain.wallet.model.local.CentralAddressLocal
 import com.profpay.domain.wallet.repository.local.CentralAddressLocalRepository
 import com.profpay.wallet.presentation.ui.screens.wallet.AMLType
 import com.profpay.wallet.presentation.ui.screens.wallet.aml.toAmlType
+import com.profpay.wallet.security.WalletAmlAccess
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -46,13 +50,16 @@ import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withContext
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import java.io.IOException
 
 @OptIn(ExperimentalCoroutinesApi::class)
-class TXDetailsViewModelTest {
+class AmlDetailsViewModelTest {
     private val dispatcher = StandardTestDispatcher()
     private val connection = MutableStateFlow(ConnectionState())
     private val reports = mockk<AmlRepository>()
@@ -65,6 +72,14 @@ class TXDetailsViewModelTest {
     private val tx = AmlTransaction(id = 1, walletId = 3, hash = "transfer", address = "receiver", token = "TRX")
     private val other = tx.copy(id = 2, hash = "another-transfer", address = "another-receiver")
     private val lock = AppLockManager(mockk())
+    private val selection = MutableStateFlow(ActiveWalletManager.Selection(tx.walletId))
+    private val wallets = mockk<ActiveWalletManager> {
+        every { activeWalletSelection } returns selection
+    }
+    private val auth = mockk<WalletAuthProvider> {
+        every { getWalletAddress() } returns "root"
+        coEvery { awaitWalletAddress(tx.walletId) } returns "root"
+    }
     private val models = mutableListOf<AmlDetailsViewModel>()
     private val network = mockk<NetworkMonitor> { every { state } returns connection }
     private val report = AmlReport(1, "report", 0.0, AmlStatus.SUCCESS, emptyList(), 1L)
@@ -76,17 +91,17 @@ class TXDetailsViewModelTest {
     fun setUp() {
         Dispatchers.setMain(dispatcher)
         coEvery { profiles.getUserId() } returns 1L
-        coEvery { pending.exists(tx.hash) } returns false
+        coEvery { pending.blockingPaymentId(tx.hash) } returns null
         coEvery { pending.markAsSuccessful(tx.hash) } returns Unit
-        coEvery { pending.markAsError(tx.hash) } returns Unit
+        coEvery { pending.markAsError(1L) } returns Unit
         coEvery { pending.insert(any()) } returns 1L
         coEvery { central.get() } returns mockk<CentralAddressLocal> { every { address } returns "central" }
-        coEvery { reports.quoteAmlPayment("central") } returns Result.success(quote)
-        coEvery { reports.getAmlReport(tx.hash, tx.address, 1L, tx.token) } returns
+        coEvery { reports.quoteAmlPayment("central", any()) } returns Result.success(quote)
+        coEvery { reports.getAmlReport(tx.hash, tx.address, 1L, tx.token, any()) } returns
             Result.failure(AmlError.ReportNotFound(tx.hash))
 
-        coEvery { pending.exists(other.hash) } returns false
-        coEvery { reports.getAmlReport(other.hash, other.address, 1L, other.token) } returns
+        coEvery { pending.blockingPaymentId(other.hash) } returns null
+        coEvery { reports.getAmlReport(other.hash, other.address, 1L, other.token, any()) } returns
             Result.failure(AmlError.ReportNotFound(other.hash))
 
         lock.unlock()
@@ -98,12 +113,12 @@ class TXDetailsViewModelTest {
             reports = reports,
             submitPayment = ProcessAmlPaymentUseCase(reports),
             network = network,
-            auth = mockk { every { getWalletAddress() } returns "root" },
+            auth = auth,
             ioDispatcher = dispatcher,
         )
 
         model = newModel(payments)
-        card = model.open(tx)
+        card = checkNotNull(model.open(tx))
     }
 
     private fun newModel(payment: PayAmlReport) = AmlDetailsViewModel(
@@ -111,10 +126,9 @@ class TXDetailsViewModelTest {
         payment = payment,
         reports = reports,
         downloadReport = DownloadAmlPdfUseCase(reports),
-        profiles = profiles,
         pendingPayments = pending,
         network = network,
-        lock = lock,
+        access = WalletAmlAccess(wallets, lock, auth, profiles),
         io = dispatcher,
     ).also(models::add)
 
@@ -144,7 +158,7 @@ class TXDetailsViewModelTest {
     @Test
     fun priceChangeRequiresNewConfirmationEvenAfterTwoTaps() = runTest(dispatcher) {
         val updated = quote.copy(bandwidthFeeSun = 920_000, totalSun = 1_920_000)
-        coEvery { reports.quoteAmlPayment("central") } returnsMany listOf(Result.success(quote), Result.success(updated))
+        coEvery { reports.quoteAmlPayment("central", any()) } returnsMany listOf(Result.success(quote), Result.success(updated))
         model.loadReport(card)?.join()
         model.loadFee(card)
         advanceUntilIdle()
@@ -176,7 +190,7 @@ class TXDetailsViewModelTest {
                 SignedTransactionData("payment", ByteString.copyFromUtf8("signed-test"), 0)
             every { estimateBandwidthTrx("central", "collector", any(), amount) } returns BandwidthEstimate(267)
         }
-        coEvery { reports.quoteAmlPayment("central") } returnsMany listOf(Result.success(quote), Result.success(updated))
+        coEvery { reports.quoteAmlPayment("central", any()) } returnsMany listOf(Result.success(quote), Result.success(updated))
         coEvery {
             reports.createAmlPayment(
                 1L, tx.hash, tx.address, quote.paymentAddress, 267, any(), tx.token, quote.serviceFeeSun, any(),
@@ -201,7 +215,7 @@ class TXDetailsViewModelTest {
         model.loadFee(card)
         advanceUntilIdle()
 
-        coEvery { pending.exists(tx.hash) } returns true
+        coEvery { pending.blockingPaymentId(tx.hash) } returns 1L
         model.pay(card, quote)
         advanceUntilIdle()
         assertEquals(AmlUiState.Pending(), model.state.value.report)
@@ -213,7 +227,7 @@ class TXDetailsViewModelTest {
     fun autoAndManualUseOneQuotedPaymentAndDoNotResubmitAfterLostResponse() = runTest(dispatcher) {
         val amount = quote.totalSun.toBigInteger()
         var saved = false
-        coEvery { pending.exists(tx.hash) } answers { saved }
+        coEvery { pending.blockingPaymentId(tx.hash) } answers { 1L.takeIf { saved } }
         coEvery { pending.insert(any()) } answers {
             saved = true
             1L
@@ -239,19 +253,49 @@ class TXDetailsViewModelTest {
             Result.failure(NetworkError.TimeoutError(IOException()))
         }
 
-        val auto = async { payments.pay(tx.address, tx.hash, tx.token) }
-        val manual = async { payments.pay(tx.address, tx.hash, tx.token, confirmedQuote = quote) }
+        coEvery { pending.insert(any(), automatic = true) } answers {
+            saved = true
+            1L
+        }
+        val authorization = AmlRequestAuthorization(1L, "root") { true }
+        val auto = async { payments.pay(tx.address, tx.hash, tx.token, automatic = true, authorization = authorization) }
+        val manual = async { payments.pay(tx.address, tx.hash, tx.token, confirmedQuote = quote, authorization = authorization) }
         assertEquals(AmlPaymentOutcome.Pending, auto.await())
         assertEquals(AmlPaymentOutcome.Pending, manual.await())
-        coVerify(exactly = 1) { reports.quoteAmlPayment("central") }
+        coVerify(exactly = 1) { reports.quoteAmlPayment("central", any()) }
+        val reopened = newModel(payments)
+        val current = checkNotNull(reopened.open(tx))
+        reopened.loadReport(current)?.join()
+        assertInstanceOf(AmlUiState.Pending::class.java, reopened.state.value.report)
+
+        reopened.pay(current, quote)
+        coEvery { reports.getAmlReport(tx.hash, tx.address, 1L, tx.token, any()) } returns Result.success(report)
+        reopened.loadReport(current)?.join()
+
+        assertEquals(AmlUiState.Success(report), reopened.state.value.report)
         coVerify(exactly = 1) { reports.createAmlPayment(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
-        coVerify(exactly = 0) { pending.markAsError(tx.hash) }
+        coVerify(exactly = 0) { pending.markAsError(1L) }
+    }
+
+    @Test
+    fun reportErrorWithoutPaymentIdentityCannotReleaseAnUncertainPayment() = runTest(dispatcher) {
+        coEvery { pending.blockingPaymentId(tx.hash) } returns 1L
+        coEvery { reports.getAmlReport(tx.hash, tx.address, 1L, tx.token, any()) } returns
+            Result.success(report.copy(id = 0, amlId = "", status = AmlStatus.ERROR))
+
+        model.loadReport(card)?.join()
+        model.pay(card, quote)
+        advanceUntilIdle()
+
+        assertEquals(AmlUiState.Pending(delayed = true), model.state.value.report)
+        coVerify(exactly = 0) { pending.markAsError(any()) }
+        coVerify(exactly = 0) { reports.createAmlPayment(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
     }
 
     @Test
     fun reportArrivesWithoutPushAndClearsLocalPayment() = runTest(dispatcher) {
-        coEvery { pending.exists(tx.hash) } returns true
-        coEvery { reports.getAmlReport(tx.hash, tx.address, 1L, tx.token) } returnsMany listOf(
+        coEvery { pending.blockingPaymentId(tx.hash) } returns 1L
+        coEvery { reports.getAmlReport(tx.hash, tx.address, 1L, tx.token, any()) } returnsMany listOf(
             Result.success(report.copy(amlId = "", status = AmlStatus.PENDING)),
             Result.success(report),
         )
@@ -266,8 +310,8 @@ class TXDetailsViewModelTest {
 
     @Test
     fun failedRenewalKeepsPdfAvailableAndNeverCreatesPayment() = runTest(dispatcher) {
-        coEvery { reports.getAmlReport(tx.hash, tx.address, 1L, tx.token) } returns Result.success(report)
-        coEvery { reports.renewAmlReport(tx.hash, tx.address, 1L, tx.token) } returns
+        coEvery { reports.getAmlReport(tx.hash, tx.address, 1L, tx.token, any()) } returns Result.success(report)
+        coEvery { reports.renewAmlReport(tx.hash, tx.address, 1L, tx.token, any()) } returns
             Result.failure(AmlError.ProviderUnavailable())
 
         model.loadReport(card)?.join()
@@ -280,7 +324,7 @@ class TXDetailsViewModelTest {
 
     @Test
     fun providerOutageCannotBeMistakenForMissingReport() = runTest(dispatcher) {
-        coEvery { reports.getAmlReport(any(), any(), any(), any()) } returns Result.failure(AmlError.ProviderUnavailable())
+        coEvery { reports.getAmlReport(any(), any(), any(), any(), any()) } returns Result.failure(AmlError.ProviderUnavailable())
         model.loadReport(card)?.join()
         model.loadFee(card)
         advanceUntilIdle()
@@ -300,37 +344,37 @@ class TXDetailsViewModelTest {
 
         assertInstanceOf(AmlUiState.Error::class.java, model.state.value.report)
         assertInstanceOf(PdfDownloadUiEvent.Error::class.java, model.state.value.pdf)
-        coVerify(exactly = 0) { reports.downloadAmlPdf(any(), any()) }
+        coVerify(exactly = 0) { reports.downloadAmlPdf(any(), any(), any()) }
     }
 
     @Test
     fun repeatedDownloadUsesOneRequest() = runTest(dispatcher) {
         val bytes = byteArrayOf(1, 2, 3)
-        coEvery { reports.downloadAmlPdf(1L, tx.hash) } returns Result.success(bytes)
+        coEvery { reports.downloadAmlPdf(1L, tx.hash, any()) } returns Result.success(bytes)
 
         repeat(2) { model.downloadPdf(card) }
         advanceUntilIdle()
         assertEquals(PdfDownloadUiEvent.Success(bytes), model.state.value.pdf)
-        coVerify(exactly = 1) { reports.downloadAmlPdf(1L, tx.hash) }
+        coVerify(exactly = 1) { reports.downloadAmlPdf(1L, tx.hash, any()) }
     }
 
     @Test
     fun reopenedCardRestoresPaymentBeforeNetworkAndKeepsItDuringProviderOutage() = runTest(dispatcher) {
         model.close(card)
         val reopened = newModel(payments)
-        val reopenedCard = reopened.open(tx)
-        coEvery { pending.exists(tx.hash) } returns true
+        val reopenedCard = checkNotNull(reopened.open(tx))
+        coEvery { pending.blockingPaymentId(tx.hash) } returns 1L
 
         reopened.loadReport(reopenedCard, allowNetwork = false)?.join()
         assertEquals(AmlUiState.Pending(), reopened.state.value.report)
-        coVerify(exactly = 0) { reports.getAmlReport(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { reports.getAmlReport(any(), any(), any(), any(), any()) }
 
-        coEvery { reports.getAmlReport(tx.hash, tx.address, 1L, tx.token) } returns
+        coEvery { reports.getAmlReport(tx.hash, tx.address, 1L, tx.token, any()) } returns
             Result.failure(AmlError.ProviderUnavailable())
         reopened.loadReport(reopenedCard)?.join()
         assertEquals(AmlUiState.Pending(delayed = true), reopened.state.value.report)
 
-        coEvery { reports.getAmlReport(tx.hash, tx.address, 1L, tx.token) } returns Result.success(report)
+        coEvery { reports.getAmlReport(tx.hash, tx.address, 1L, tx.token, any()) } returns Result.success(report)
         reopened.loadReport(reopenedCard)?.join()
 
         assertEquals(AmlUiState.Success(report), reopened.state.value.report)
@@ -345,7 +389,7 @@ class TXDetailsViewModelTest {
         runCurrent()
         assertEquals(AmlFeeState.Ready(quote), model.state.value.fee)
 
-        val nextCard = model.open(other)
+        val nextCard = checkNotNull(model.open(other))
         model.loadReport(nextCard)?.join()
         model.loadFee(nextCard)
         runCurrent()
@@ -391,7 +435,7 @@ class TXDetailsViewModelTest {
         model.pay(card, quote)
         checkStarted.await()
 
-        val nextCard = model.open(other)
+        val nextCard = checkNotNull(model.open(other))
         startSubmission.complete(Unit)
         advanceUntilIdle()
 
@@ -405,20 +449,20 @@ class TXDetailsViewModelTest {
     fun lateReportAndPdfCannotAppearOnTheOpenCard() = runTest(dispatcher) {
         val reportResult = CompletableDeferred<Result<AmlReport>>()
         val pdfResult = CompletableDeferred<Result<ByteArray>>()
-        coEvery { reports.getAmlReport(tx.hash, tx.address, 1L, tx.token) } coAnswers {
+        coEvery { reports.getAmlReport(tx.hash, tx.address, 1L, tx.token, any()) } coAnswers {
             withContext(NonCancellable) { reportResult.await() }
         }
-        coEvery { reports.downloadAmlPdf(1L, tx.hash) } coAnswers {
+        coEvery { reports.downloadAmlPdf(1L, tx.hash, any()) } coAnswers {
             withContext(NonCancellable) { pdfResult.await() }
         }
         val otherReport = report.copy(amlId = "other-report")
-        coEvery { reports.getAmlReport(other.hash, other.address, 1L, other.token) } returns Result.success(otherReport)
+        coEvery { reports.getAmlReport(other.hash, other.address, 1L, other.token, any()) } returns Result.success(otherReport)
         coEvery { pending.markAsSuccessful(other.hash) } returns Unit
 
         model.loadReport(card)
         model.downloadPdf(card)
         runCurrent()
-        val nextCard = model.open(other)
+        val nextCard = checkNotNull(model.open(other))
         model.loadReport(nextCard)?.join()
 
         reportResult.complete(Result.success(report))
@@ -436,7 +480,7 @@ class TXDetailsViewModelTest {
         val firstQuote = CompletableDeferred<Result<AmlPaymentQuote>>()
         val newQuote = quote.copy(bandwidthFeeSun = 920_000, totalSun = 1_920_000)
         var quotes = 0
-        coEvery { reports.quoteAmlPayment("central") } coAnswers {
+        coEvery { reports.quoteAmlPayment("central", any()) } coAnswers {
             if (++quotes == 1) withContext(NonCancellable) { firstQuote.await() } else Result.success(newQuote)
         }
 
@@ -444,7 +488,7 @@ class TXDetailsViewModelTest {
         model.loadFee(card)
         runCurrent()
 
-        val nextCard = model.open(other)
+        val nextCard = checkNotNull(model.open(other))
         model.loadReport(nextCard)?.join()
         model.loadFee(nextCard)
         runCurrent()
@@ -458,31 +502,105 @@ class TXDetailsViewModelTest {
     fun resultOfSubmittedPaymentIsReconciledOnlyWhenOpeningItsTransfer() = runTest(dispatcher) {
         val result = CompletableDeferred<AmlPaymentOutcome>()
         val payment = mockk<PayAmlReport>()
-        coEvery { payment.quote() } returns quote
-        coEvery { payment.pay(tx.address, tx.hash, tx.token, quote, null, any()) } coAnswers {
-            coEvery { pending.exists(tx.hash) } returns true
+        coEvery { payment.quote(any()) } returns quote
+        coEvery { payment.pay(tx.address, tx.hash, tx.token, quote, false, any(), any()) } coAnswers {
+            coEvery { pending.blockingPaymentId(tx.hash) } returns 1L
             result.await()
         }
         val details = newModel(payment)
-        val original = details.open(tx)
+        val original = checkNotNull(details.open(tx))
         details.loadReport(original)?.join()
         details.loadFee(original)
         runCurrent()
         details.pay(original, quote)
         runCurrent()
 
-        val different = details.open(other)
+        val different = checkNotNull(details.open(other))
         details.loadReport(different)?.join()
         result.complete(AmlPaymentOutcome.Accepted)
         advanceUntilIdle()
         assertEquals(AmlUiState.Missing, details.state.value.report)
         assertEquals(AmlPaymentUiEvent.Idle, details.state.value.payment)
 
-        val reopened = details.open(tx)
+        val reopened = checkNotNull(details.open(tx))
         details.loadReport(reopened)?.join()
 
-        assertEquals(AmlUiState.Pending(), details.state.value.report)
-        coVerify(exactly = 1) { payment.pay(any(), any(), any(), any(), any(), any()) }
+        assertEquals(AmlUiState.Pending(delayed = true), details.state.value.report)
+        coVerify(exactly = 1) { payment.pay(any(), any(), any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun changingWalletAndReturningCannotSubmitTheOldConfirmation() = runTest(dispatcher) {
+        model.loadReport(card)?.join()
+        model.loadFee(card)
+        advanceUntilIdle()
+        assertEquals(AmlFeeState.Ready(quote), model.state.value.fee)
+
+        val authorizationReady = CompletableDeferred<Unit>()
+        val resume = CompletableDeferred<Unit>()
+        coEvery { profiles.getUserId() } coAnswers {
+            authorizationReady.complete(Unit)
+            resume.await()
+            1L
+        }
+        model.pay(card, quote)
+        authorizationReady.await()
+
+        selection.value = ActiveWalletManager.Selection(other.walletId + 1)
+        assertNull(model.open(tx))
+        selection.value = ActiveWalletManager.Selection(tx.walletId)
+        resume.complete(Unit)
+        advanceUntilIdle()
+
+        assertFalse(model.isCurrent(card))
+        assertNull(model.state.value.card)
+        coVerify(exactly = 0) { pending.insert(any(), any()) }
+        coVerify(exactly = 0) { reports.createAmlPayment(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun lockingRevokesInFlightReportAndPdfEvenAfterImmediateUnlock() = runTest(dispatcher) {
+        val reportResult = CompletableDeferred<Result<AmlReport>>()
+        val pdfResult = CompletableDeferred<Result<ByteArray>>()
+        val authorized = mutableListOf<AmlRequestAuthorization>()
+        coEvery { reports.getAmlReport(tx.hash, tx.address, 1L, tx.token, any()) } coAnswers {
+            authorized.add(arg(4))
+            withContext(NonCancellable) { reportResult.await() }
+        }
+        coEvery { reports.downloadAmlPdf(1L, tx.hash, any()) } coAnswers {
+            authorized.add(arg(2))
+            withContext(NonCancellable) { pdfResult.await() }
+        }
+
+        model.loadReport(card)
+        model.downloadPdf(card)
+        runCurrent()
+        assertEquals(2, authorized.size)
+        assertTrue(authorized.all { it.userId == 1L && it.walletAddress == "root" && it.isCurrent() })
+
+        lock.lock()
+        lock.unlock()
+        assertFalse(model.isCurrent(card))
+        assertTrue(authorized.none { it.isCurrent() })
+        model.pay(card, quote)
+        model.downloadPdf(card)
+
+        reportResult.complete(Result.success(report))
+        pdfResult.complete(Result.success(byteArrayOf(1, 2, 3)))
+        advanceUntilIdle()
+
+        assertNull(model.state.value.card)
+        assertEquals(PdfDownloadUiEvent.Idle, model.state.value.pdf)
+        coVerify(exactly = 0) { pending.markAsSuccessful(tx.hash) }
+        coVerify(exactly = 0) { reports.createAmlPayment(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+
+        val reopened = checkNotNull(model.open(tx))
+        coEvery { reports.getAmlReport(tx.hash, tx.address, 1L, tx.token, any()) } coAnswers {
+            assertTrue(arg<AmlRequestAuthorization>(4).isCurrent())
+            Result.success(report)
+        }
+        model.loadReport(reopened)?.join()
+        assertEquals(AmlUiState.Success(report), model.state.value.report)
     }
 
     @Test

@@ -14,7 +14,7 @@ import java.math.BigInteger
 
 // Создание Базы Данных
 @Database(
-    version = 8,
+    version = 9,
     entities = [
         AddressEntity::class,
         TokenEntity::class,

@@ -6,10 +6,10 @@ import com.profpay.core.common.converter.toTokenAmount
 import com.profpay.core.common.di.IoDispatcher
 import com.profpay.core.network.exception.NetworkError
 import com.profpay.core.network.monitor.NetworkMonitor
-import com.profpay.core.security.lock.AppLockManager
 import com.profpay.core.tron.network.TronUnavailableException
 import com.profpay.domain.aml.exception.AmlError
 import com.profpay.domain.aml.model.AmlPaymentQuote
+import com.profpay.domain.aml.model.AmlRequestAuthorization
 import com.profpay.domain.aml.model.AmlStatus
 import com.profpay.domain.aml.repository.AmlRepository
 import com.profpay.domain.aml.repository.PendingAmlTransactionLocalRepository
@@ -17,7 +17,7 @@ import com.profpay.domain.aml.usecase.AmlPaymentOutcome
 import com.profpay.domain.aml.usecase.DownloadAmlPdfUseCase
 import com.profpay.domain.aml.usecase.GetAmlReportUseCase
 import com.profpay.domain.aml.usecase.PayAmlReport
-import com.profpay.domain.user.repository.local.ProfileLocalRepository
+import com.profpay.wallet.security.WalletAmlAccess
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
@@ -30,20 +30,20 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @HiltViewModel
-class AmlDetailsViewModel @Inject constructor(
+class AmlDetailsViewModel @Inject internal constructor(
     private val getReport: GetAmlReportUseCase,
     private val payment: PayAmlReport,
     private val reports: AmlRepository,
     private val downloadReport: DownloadAmlPdfUseCase,
-    private val profiles: ProfileLocalRepository,
     private val pendingPayments: PendingAmlTransactionLocalRepository,
     private val network: NetworkMonitor,
-    private val lock: AppLockManager,
+    private val access: WalletAmlAccess,
     @param:IoDispatcher private val io: CoroutineDispatcher,
 ) : ViewModel() {
     private val activeCard = MutableStateFlow<AmlCard?>(null)
     private val current = MutableStateFlow(AmlDetailsState())
     internal val state = current.asStateFlow()
+    internal val sessions = access.sessions
 
     private val submitting = mutableSetOf<String>()
     private var reportJob: Job? = null
@@ -51,16 +51,30 @@ class AmlDetailsViewModel @Inject constructor(
     private var feeJob: Job? = null
     private var pdfJob: Job? = null
 
-    internal fun open(transaction: AmlTransaction): AmlCard {
+    init {
+        viewModelScope.launch {
+            sessions.collect {
+                val shown = current.value.card ?: return@collect
+                if (!shown.access.isCurrent()) close(shown)
+            }
+        }
+    }
+
+    internal fun open(transaction: AmlTransaction): AmlCard? {
+        val request = access.begin(transaction.walletId) ?: return null
+
         cancelReads()
-        val previous = state.value.takeIf { it.card?.transaction == transaction }?.report
+        val previous = state.value.takeIf { shown ->
+            val card = shown.card
+            card != null && card.transaction == transaction && card.access.isCurrent()
+        }?.report
         val report = when (previous) {
             is AmlUiState.Success -> previous.copy(refreshing = false)
             is AmlUiState.Pending -> previous
             else -> AmlUiState.Loading
         }
 
-        val card = AmlCard(transaction)
+        val card = AmlCard(transaction, request)
         val paymentState = if (transaction.hash in submitting) AmlPaymentUiEvent.Loading else AmlPaymentUiEvent.Idle
         activeCard.value = card
         current.value = AmlDetailsState(card = card, report = report, payment = paymentState)
@@ -70,13 +84,23 @@ class AmlDetailsViewModel @Inject constructor(
 
     internal fun close(card: AmlCard) {
         if (activeCard.compareAndSet(card, null)) cancelReads()
+
+        current.update { ui ->
+            if (ui.card !== card) ui
+            else if (!card.access.isCurrent()) AmlDetailsState()
+            else ui.copy(pdf = PdfDownloadUiEvent.Idle)
+        }
     }
 
     override fun onCleared() {
         activeCard.value = null
+        current.value = AmlDetailsState()
     }
 
-    internal fun isCurrent(card: AmlCard): Boolean = activeCard.value === card
+    internal fun isCurrent(card: AmlCard): Boolean = activeCard.value === card && card.access.isCurrent()
+
+    private suspend fun authorize(card: AmlCard): AmlRequestAuthorization =
+        card.access.authorize { activeCard.value === card }
 
     private fun cancelReads() {
         reportJob?.cancel()
@@ -95,7 +119,7 @@ class AmlDetailsViewModel @Inject constructor(
         update(card) { it.copy(fee = AmlFeeState.Loading) }
         feeJob = viewModelScope.launch {
             val quote = try {
-                withContext(io) { payment.quote() }
+                withContext(io) { payment.quote(authorize(card)) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -127,8 +151,8 @@ class AmlDetailsViewModel @Inject constructor(
         reportUsesNetwork = allowNetwork
         reportJob = viewModelScope.launch {
             try {
-                val localPending = withContext(io) { pendingPayments.exists(card.transaction.hash) }
-                if (localPending && previous !is AmlUiState.Success && previous !is AmlUiState.Pending) {
+                val paymentId = withContext(io) { pendingPayments.blockingPaymentId(card.transaction.hash) }
+                if (paymentId != null && previous !is AmlUiState.Success && previous !is AmlUiState.Pending) {
                     update(card) { it.copy(report = AmlUiState.Pending()) }
                 }
                 if (!allowNetwork) return@launch
@@ -149,25 +173,32 @@ class AmlDetailsViewModel @Inject constructor(
 
     private suspend fun fetchReport(card: AmlCard): AmlUiState = withContext(io) {
         val tx = card.transaction
-        val result = getReport(profiles.getUserId(), tx.address, tx.hash, tx.token)
+        val authorization = authorize(card)
+        val result = getReport(authorization.userId, tx.address, tx.hash, tx.token, authorization)
+        if (!authorization.isCurrent()) throw CancellationException("AML card is no longer active")
+
         result.fold(
             onSuccess = { report ->
                 val next = report.toUiState()
-                if (isCurrent(card)) {
-                    if (next is AmlUiState.Success) pendingPayments.markAsSuccessful(tx.hash)
-                    if (report.status == AmlStatus.ERROR) pendingPayments.markAsError(tx.hash)
-                }
+                if (next is AmlUiState.Success) pendingPayments.markAsSuccessful(tx.hash)
 
-                next
+                // Статус отчёта не содержит идентификатор попытки и может относиться к прошлой оплате.
+                if (report.status == AmlStatus.ERROR && pendingPayments.blockingPaymentId(tx.hash) != null) {
+                    AmlUiState.Pending(delayed = true)
+                } else {
+                    next
+                }
             },
             onFailure = { error ->
                 when (error) {
                     is CancellationException -> throw error
-                    is AmlError.ReportNotFound -> if (pendingPayments.exists(tx.hash)) {
-                        AmlUiState.Pending()
-                    } else {
-                        AmlUiState.Missing
-                    }
+                    is AmlError.ReportNotFound ->
+                        if (pendingPayments.blockingPaymentId(tx.hash) != null) {
+                            AmlUiState.Pending(delayed = true)
+                        } else {
+                            AmlUiState.Missing
+                        }
+
                     is AmlError.ProviderUnavailable -> AmlUiState.Error("Сервис AML временно недоступен")
                     else -> AmlUiState.Error("Не удалось загрузить отчёт. Попробуйте ещё раз.")
                 }
@@ -189,7 +220,6 @@ class AmlDetailsViewModel @Inject constructor(
     }
 
     internal fun pay(card: AmlCard, quote: AmlPaymentQuote) {
-        val session = lock.unlockedSession.value ?: return
         val ui = state.value
 
         if (!isCurrent(card) || network.state.value.issue != null || reportJob?.isActive == true) return
@@ -200,9 +230,8 @@ class AmlDetailsViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 val tx = card.transaction
-                val result = payment.pay(tx.address, tx.hash, tx.token, confirmedQuote = quote) {
-                    isCurrent(card) && lock.unlockedSession.value === session
-                }
+                val authorization = withContext(io) { authorize(card) }
+                val result = payment.pay(tx.address, tx.hash, tx.token, confirmedQuote = quote, authorization = authorization)
                 showPayment(card, result)
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -275,7 +304,10 @@ class AmlDetailsViewModel @Inject constructor(
             try {
                 val tx = card.transaction
                 val report = withContext(io) {
-                    reports.renewAmlReport(tx.hash, tx.address, profiles.getUserId(), tx.token).getOrThrow().toUiState()
+                    val authorization = authorize(card)
+                    reports.renewAmlReport(tx.hash, tx.address, authorization.userId, tx.token, authorization)
+                        .getOrThrow()
+                        .toUiState()
                 }
                 val next = if (report is AmlUiState.Success) report else previous.copy(refreshFailed = true)
                 update(card) { it.copy(report = next) }
@@ -303,7 +335,7 @@ class AmlDetailsViewModel @Inject constructor(
         pdfJob = viewModelScope.launch {
             val event = try {
                 withContext(io) {
-                    val bytes = downloadReport(profiles.getUserId(), card.transaction.hash).getOrThrow()
+                    val bytes = downloadReport(authorize(card), card.transaction.hash).getOrThrow()
                     PdfDownloadUiEvent.Success(bytes)
                 }
             } catch (cancelled: CancellationException) {

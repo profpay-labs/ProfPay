@@ -64,9 +64,9 @@ class IncomingTransferTest {
         }
 
         migrations.runMigrationsAndValidate(
-            name, 8, true, TRANSFER_ATTEMPT_MIGRATION, WALLET_SYNC_MIGRATION,
+            name, 9, true, TRANSFER_ATTEMPT_MIGRATION, WALLET_SYNC_MIGRATION,
             TRANSFER_RESERVATION_MIGRATION, AUTOMATIC_AML_MIGRATION, WALLET_HISTORY_INDEX_MIGRATION,
-            WALLET_SYNC_STATUS_MIGRATION,
+            WALLET_SYNC_STATUS_MIGRATION, NOTIFICATION_TARGET_MIGRATION,
         ).close()
         val attempt = TransferAttempt("request", "owner", "from", "to", "TRX", "5", "tx", 1000)
         val first = Room.databaseBuilder(context, AppDatabase::class.java, name).build()
@@ -101,9 +101,9 @@ class IncomingTransferTest {
                 txId, expiresAt, accepted, outcome) VALUES ('key','wallet','a','b','TRX','1','tx',200,1,NULL)""")
         }
         migrations.runMigrationsAndValidate(
-            name, 8, true, WALLET_SYNC_MIGRATION, TRANSFER_RESERVATION_MIGRATION,
+            name, 9, true, WALLET_SYNC_MIGRATION, TRANSFER_RESERVATION_MIGRATION,
             AUTOMATIC_AML_MIGRATION, WALLET_HISTORY_INDEX_MIGRATION,
-            WALLET_SYNC_STATUS_MIGRATION,
+            WALLET_SYNC_STATUS_MIGRATION, NOTIFICATION_TARGET_MIGRATION,
         ).close()
 
         val task = BalanceRefresh("wallet", "address", "USDT")
@@ -147,7 +147,7 @@ class IncomingTransferTest {
                 old.execSQL("INSERT INTO wallet_sync VALUES ('wallet', 123, 1)")
                 old.execSQL("INSERT INTO history_cursors(address, position) VALUES ('wallet', 71)")
             }
-            migrations.runMigrationsAndValidate(name, 8, true, WALLET_SYNC_STATUS_MIGRATION).close()
+            migrations.runMigrationsAndValidate(name, 9, true, WALLET_SYNC_STATUS_MIGRATION, NOTIFICATION_TARGET_MIGRATION).close()
 
             val upgraded = Room.databaseBuilder(context, AppDatabase::class.java, name).build()
             try {

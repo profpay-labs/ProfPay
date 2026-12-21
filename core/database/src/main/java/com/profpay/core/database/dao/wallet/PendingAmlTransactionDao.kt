@@ -19,6 +19,7 @@ interface PendingAmlTransactionDao {
     suspend fun reservePayment(payment: PendingAmlTransactionEntity, automatic: Boolean): Long {
         val claimed = markAutomaticSubmissionStarted(payment.txid)
         if (automatic && claimed == 0) return -1L
+        if (blockingPaymentId(payment.txid) != null) return -1L
 
         return insert(payment)
     }
@@ -26,18 +27,16 @@ interface PendingAmlTransactionDao {
     @Query("UPDATE pending_aml_transactions SET is_successful = 1 WHERE tx_id = :txId")
     suspend fun markAsSuccessful(txId: String)
 
-    @Query("UPDATE pending_aml_transactions SET is_error = 1 WHERE tx_id = :txId")
-    suspend fun markAsError(txId: String)
+    @Query("UPDATE pending_aml_transactions SET is_error = 1 WHERE id = :paymentId AND is_successful = 0")
+    suspend fun markAsError(paymentId: Long)
 
-    // Если push потерялся, локальная отметка не должна навсегда блокировать обновление отчёта.
+    // Пауза между отправкой и ответом сервера не доказывает, что оплаты не было.
     @Query(
         """
-        SELECT EXISTS(
-            SELECT 1 FROM pending_aml_transactions
-            WHERE tx_id = :txId AND is_successful = 0 AND is_error = 0
-              AND timestamp + ttl_mills > :now
-        )
+        SELECT id FROM pending_aml_transactions
+        WHERE tx_id = :txId AND (is_error = 0 OR is_successful = 1)
+        ORDER BY id DESC LIMIT 1
         """,
     )
-    suspend fun isPendingAmlTransactionExists(txId: String, now: Long = System.currentTimeMillis()): Boolean
+    suspend fun blockingPaymentId(txId: String): Long?
 }

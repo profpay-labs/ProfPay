@@ -2,6 +2,7 @@ package com.profpay.wallet.presentation.ui.screens.wallet
 
 import android.graphics.Bitmap
 import android.graphics.pdf.PdfDocument
+import android.provider.MediaStore
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.CompositionLocalProvider
@@ -58,6 +59,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import java.io.ByteArrayOutputStream
+import java.util.UUID
 import java.io.File
 import java.math.BigInteger
 import java.time.LocalDateTime
@@ -355,6 +357,30 @@ class TransactionDetailsTest {
             assertArrayEquals(bytes, resolver.openInputStream(uri)?.use { it.readBytes() })
         } finally {
             resolver.delete(uri, null, null)
+        }
+    }
+
+    @Test
+    fun pdfIsDiscardedWhenTheSessionEndsDuringSaving() = runBlocking {
+        val context = compose.activity
+        val id = UUID.randomUUID().toString()
+        var checks = 0
+
+        val uri = savePdfToDownloads(context, byteArrayOf(1, 2, 3), id) {
+            ++checks == 1
+        }
+
+        assertNull(uri)
+        assertEquals(2, checks)
+        val name = MediaStore.Downloads.DISPLAY_NAME
+        context.contentResolver.query(
+            MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+            arrayOf(name),
+            "$name = ?",
+            arrayOf("aml_$id.pdf"),
+            null,
+        ).use { cursor ->
+            assertEquals(0, checkNotNull(cursor).count)
         }
     }
 

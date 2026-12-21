@@ -58,10 +58,7 @@ class PushEventHandler @Inject constructor(
                 notifyOnce(context, event.notice())
             }
 
-            is PushEvent.AmlPaymentError -> {
-                pendingAmlTransactionLocalRepository.markAsError(event.transactionId)
-                notifyOnce(context, event.notice())
-            }
+            is PushEvent.AmlPaymentError -> notifyOnce(context, event.notice())
 
             is PushEvent.TransferError -> {
                 // Ошибка из push не должна стирать историю или отменять сверку с TRON.
@@ -99,10 +96,11 @@ class PushEventHandler @Inject constructor(
                 if (event.targetAddress != event.to) return
 
                 val central = event.type == RestTransactionType.CENTRAL
-                if (central) {
+                val walletId = if (central) {
                     if (event.token != TransactionToken.TRX || centralAddresses.get()?.address != event.to) return
-                } else if (addressLocalRepository.getByAddress(event.to) == null) {
-                    return
+                    0L
+                } else {
+                    addressLocalRepository.getByAddress(event.to)?.walletId ?: return
                 }
 
                 val claim = TransferClaim(
@@ -117,7 +115,7 @@ class PushEventHandler @Inject constructor(
 
                 val verified = verifier.verifiedKey(claim) ?: return
 
-                notifyOnce(context, event.incomeNotice(verified))
+                notifyOnce(context, event.incomeNotice(verified, walletId))
 
                 // Нейтральный push обновляет историю, но не разрешает платные действия.
                 val allowPayments = !privateMode && !EmergencyPrivacy.active(context)
@@ -132,7 +130,7 @@ class PushEventHandler @Inject constructor(
 
     private suspend fun notifyOnce(context: Context, notice: WalletNotice) {
         val sync = db.getWalletSyncDao()
-        if (sync.claim(ShownNotification(notice.key)) == -1L) return
+        if (sync.claim(ShownNotification(notice.key, notice.transfer)) == -1L) return
 
         try {
             val posted = showNotification(context, notice.title, notice.text, notice.kind, notice.key)

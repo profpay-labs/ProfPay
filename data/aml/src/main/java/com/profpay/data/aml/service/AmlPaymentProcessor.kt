@@ -10,8 +10,8 @@ import com.profpay.core.network.exception.NetworkError
 import com.profpay.core.network.monitor.NetworkMonitor
 import com.profpay.core.tron.Tron
 import com.profpay.domain.aml.exception.AmlError
-import com.profpay.domain.aml.model.AmlPaymentAuthorization
 import com.profpay.domain.aml.model.AmlPaymentQuote
+import com.profpay.domain.aml.model.AmlRequestAuthorization
 import com.profpay.domain.aml.model.PaymentStatus
 import com.profpay.domain.aml.model.local.PendingAmlTransactionLocal
 import com.profpay.domain.aml.repository.AmlRepository
@@ -43,9 +43,11 @@ class AmlPaymentProcessor @Inject constructor(
 ) : PayAmlReport {
     private val payments = Mutex()
 
-    override suspend fun quote(): AmlPaymentQuote? = withContext(ioDispatcher) {
+    override suspend fun quote(authorization: AmlRequestAuthorization): AmlPaymentQuote? = withContext(ioDispatcher) {
+        if (!authorization.isCurrent()) return@withContext null
+
         val payer = centralAddressLocalRepository.get() ?: return@withContext null
-        reports.quoteAmlPayment(payer.address).getOrThrow()
+        reports.quoteAmlPayment(payer.address, authorization).getOrThrow()
     }
 
     override suspend fun pay(
@@ -53,22 +55,28 @@ class AmlPaymentProcessor @Inject constructor(
         txId: String,
         tokenName: String?,
         confirmedQuote: AmlPaymentQuote?,
-        automaticUserId: Long?,
+        automatic: Boolean,
+        authorization: AmlRequestAuthorization,
         canSubmit: () -> Boolean,
     ): AmlPaymentOutcome = withContext(ioDispatcher) {
         payments.withLock {
-            if (pending.exists(txId)) return@withLock AmlPaymentOutcome.Pending
-            if (!canSubmit() || network.state.value.issue != null) return@withLock AmlPaymentOutcome.Unavailable
-
-            val wallet = auth.getWalletAddress() ?: return@withLock AmlPaymentOutcome.Unavailable
-            val authorization = AmlPaymentAuthorization(wallet) {
-                canSubmit() && auth.getWalletAddress() == wallet && network.state.value.issue == null
+            if (!canSubmit() || !authorization.isCurrent() || network.state.value.issue != null) {
+                return@withLock AmlPaymentOutcome.Unavailable
             }
-            val userId = profiles.getUserId()
-            if (automaticUserId != null && automaticUserId != userId) return@withLock AmlPaymentOutcome.Unavailable
+            if (pending.blockingPaymentId(txId) != null) return@withLock AmlPaymentOutcome.Pending
+
+            val wallet = authorization.walletAddress
+            val userId = authorization.userId
+            if (profiles.getUserId() != userId) return@withLock AmlPaymentOutcome.Unavailable
+
+            val submission = AmlRequestAuthorization(userId, wallet) {
+                canSubmit() && authorization.isCurrent() &&
+                    auth.getWalletAddress() == wallet && network.state.value.issue == null
+            }
+            if (!submission.isCurrent()) return@withLock AmlPaymentOutcome.Unavailable
 
             val payer = centralAddressLocalRepository.get() ?: return@withLock AmlPaymentOutcome.Unavailable
-            val quote = confirmedQuote ?: reports.quoteAmlPayment(payer.address).getOrThrow()
+            val quote = confirmedQuote ?: reports.quoteAmlPayment(payer.address, submission).getOrThrow()
             val amount = quote.totalSun.toBigInteger()
 
             if (quote.payerAddress != payer.address) return@withLock AmlPaymentOutcome.PayerChanged
@@ -90,11 +98,14 @@ class AmlPaymentProcessor @Inject constructor(
 
             if (profiles.getUserId() != userId) return@withLock AmlPaymentOutcome.Unavailable
             if (centralAddressLocalRepository.get()?.address != payer.address) return@withLock AmlPaymentOutcome.PayerChanged
-            if (!authorization.isCurrent()) return@withLock AmlPaymentOutcome.Unavailable
+            if (!submission.isCurrent()) return@withLock AmlPaymentOutcome.Unavailable
 
-            // Сохраняем отметку ожидания и переводим автоматическое задание на сверку статуса.
-            if (pending.insert(PendingAmlTransactionLocal(txId = txId), automatic = automaticUserId != null) == -1L) {
-                return@withLock AmlPaymentOutcome.Pending
+            // Отметка должна пережить отмену запроса или закрытие приложения после отправки.
+            val paymentId = pending.insert(PendingAmlTransactionLocal(txId = txId), automatic = automatic)
+            if (paymentId == -1L) return@withLock AmlPaymentOutcome.Pending
+            if (!submission.isCurrent()) {
+                pending.markAsError(paymentId)
+                return@withLock AmlPaymentOutcome.Unavailable
             }
 
             val result = submitPayment(
@@ -107,14 +118,14 @@ class AmlPaymentProcessor @Inject constructor(
                     txnBytes = payment,
                     tokenName = tokenName,
                     quotedServiceFeeSun = quote.serviceFeeSun,
-                    authorization = authorization,
+                    authorization = submission,
                 ),
             )
 
             result.fold(
                 onSuccess = { response ->
                     if (response.status == PaymentStatus.FAILED) {
-                        pending.markAsError(txId)
+                        pending.markAsError(paymentId)
                         AmlPaymentOutcome.Rejected()
                     } else {
                         AmlPaymentOutcome.Accepted
@@ -124,7 +135,7 @@ class AmlPaymentProcessor @Inject constructor(
                     when {
                         error is CancellationException -> throw error
                         error.isDefinitiveRejection() -> {
-                            pending.markAsError(txId)
+                            pending.markAsError(paymentId)
                             AmlPaymentOutcome.Rejected(error)
                         }
                         else -> AmlPaymentOutcome.Pending
@@ -139,6 +150,7 @@ class AmlPaymentProcessor @Inject constructor(
         AmlError.QuoteChanged, AmlError.BandwidthUnavailable,
         is AmlError.InvalidPaymentRequest, is AmlError.InvalidTransaction -> true
         is NetworkError.HttpError -> code == 400 || code == 401 || code == 403
+        is WalletRequestAuthorizationRejected -> true
         is NetworkError.UnknownError -> cause is WalletRequestAuthorizationRejected
         is ApiException -> httpCode == 400 || httpCode == 401 || httpCode == 403
         else -> false

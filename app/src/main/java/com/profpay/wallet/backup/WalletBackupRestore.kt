@@ -3,7 +3,6 @@ package com.profpay.wallet.backup
 import android.net.Uri
 import com.profpay.core.common.di.IoDispatcher
 import com.profpay.core.security.lock.AppLockManager
-import com.profpay.core.security.lock.AppLockManager.UnlockedSession
 import com.profpay.domain.user.model.BackupInfo
 import com.profpay.domain.user.repository.BackupAccessDenied
 import com.profpay.domain.user.repository.ProfileAccessRequired
@@ -12,6 +11,7 @@ import com.profpay.domain.user.repository.ProfileMergeRequired
 import com.profpay.domain.user.repository.RestoreAdmission
 import com.profpay.domain.wallet.ActiveWalletManager
 import com.profpay.wallet.security.WalletDocumentAccess
+import com.profpay.wallet.security.WalletSession
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -21,11 +21,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-
-internal data class BackupImportAccess(
-    val wallet: ActiveWalletManager.Selection,
-    val session: UnlockedSession,
-)
 
 internal class BackupImportInterrupted : Exception()
 internal class DifferentBackupFile : Exception()
@@ -57,15 +52,15 @@ internal class WalletBackupRestore @Inject constructor(
     }
 
     private sealed interface Draft {
-        val access: BackupImportAccess
+        val access: WalletSession
 
         class Encrypted(
-            override val access: BackupImportAccess,
+            override val access: WalletSession,
             val bytes: ByteArray,
             val expected: BackupInfo?,
         ) : Draft
 
-        class Review(override val access: BackupImportAccess, val archive: WalletArchive) : Draft {
+        class Review(override val access: WalletSession, val archive: WalletArchive) : Draft {
             var merge: Merge? = null
         }
     }
@@ -77,7 +72,7 @@ internal class WalletBackupRestore @Inject constructor(
     val hasOpenedArchive: Boolean get() = draft is Draft.Review
 
     private val accessChanges = combine(wallets.activeWalletSelection, lock.unlockedSession) { wallet, session ->
-        session?.let { BackupImportAccess(wallet, it) }
+        session?.let { WalletSession(wallet, it) }
     }
 
     fun prepareDocument(drive: Boolean, expected: BackupInfo?): Document {
@@ -87,7 +82,7 @@ internal class WalletBackupRestore @Inject constructor(
     }
 
     suspend fun readDocument(document: Document, uri: Uri, session: WalletDocumentAccess.Session): Boolean {
-        val access = BackupImportAccess(session.selection, session.unlock)
+        val access = WalletSession(session.selection, session.unlock)
         val bytes = whileAuthorized(access) {
             if (document.drive && !documents.isDrive(uri)) throw WrongDrive()
             documents.read(uri)
@@ -201,7 +196,7 @@ internal class WalletBackupRestore @Inject constructor(
         if (source is Draft.Review) source.archive.close()
     }
 
-    private suspend fun <T> whileAuthorized(access: BackupImportAccess, action: suspend () -> T): T = coroutineScope {
+    private suspend fun <T> whileAuthorized(access: WalletSession, action: suspend () -> T): T = coroutineScope {
         val invalidation = launch(start = CoroutineStart.UNDISPATCHED) {
             accessChanges.first { !store.isCurrent(access) }
             throw BackupImportInterrupted()

@@ -1,17 +1,19 @@
 package com.profpay.domain.aml.usecase
 
 import com.profpay.domain.aml.model.AmlPaymentQuote
+import com.profpay.domain.aml.model.AmlRequestAuthorization
 import java.math.BigInteger
 
 interface PayAmlReport {
-    suspend fun quote(): AmlPaymentQuote?
+    suspend fun quote(authorization: AmlRequestAuthorization): AmlPaymentQuote?
 
     suspend fun pay(
         address: String,
         txId: String,
         tokenName: String?,
         confirmedQuote: AmlPaymentQuote? = null,
-        automaticUserId: Long? = null,
+        automatic: Boolean = false,
+        authorization: AmlRequestAuthorization,
         canSubmit: () -> Boolean = { true },
     ): AmlPaymentOutcome
 }

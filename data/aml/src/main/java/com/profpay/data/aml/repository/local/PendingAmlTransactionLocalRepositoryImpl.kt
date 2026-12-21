@@ -19,11 +19,9 @@ class PendingAmlTransactionLocalRepositoryImpl @Inject constructor(
         pendingAmlTransactionDao.markAsSuccessful(txId)
     }
 
-    override suspend fun markAsError(txId: String) {
-        pendingAmlTransactionDao.markAsError(txId)
+    override suspend fun markAsError(paymentId: Long) {
+        pendingAmlTransactionDao.markAsError(paymentId)
     }
 
-    override suspend fun exists(txId: String): Boolean {
-        return pendingAmlTransactionDao.isPendingAmlTransactionExists(txId)
-    }
+    override suspend fun blockingPaymentId(txId: String): Long? = pendingAmlTransactionDao.blockingPaymentId(txId)
 }

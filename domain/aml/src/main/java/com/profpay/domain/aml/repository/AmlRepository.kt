@@ -1,6 +1,6 @@
 package com.profpay.domain.aml.repository
 
-import com.profpay.domain.aml.model.AmlPaymentAuthorization
+import com.profpay.domain.aml.model.AmlRequestAuthorization
 import com.profpay.domain.aml.model.AmlPaymentQuote
 import com.profpay.domain.aml.model.AmlPaymentResult
 import com.profpay.domain.aml.model.AmlReport
@@ -10,7 +10,10 @@ import com.profpay.domain.aml.model.AmlReport
  */
 interface AmlRepository {
 
-    suspend fun quoteAmlPayment(payerAddress: String): Result<AmlPaymentQuote>
+    suspend fun quoteAmlPayment(
+        payerAddress: String,
+        authorization: AmlRequestAuthorization,
+    ): Result<AmlPaymentQuote>
 
     /**
      * Получить AML отчёт по транзакции
@@ -26,6 +29,7 @@ interface AmlRepository {
         address: String,
         userId: Long,
         tokenName: String = "USDT",
+        authorization: AmlRequestAuthorization,
     ): Result<AmlReport>
 
     /**
@@ -39,6 +43,7 @@ interface AmlRepository {
         address: String,
         userId: Long,
         tokenName: String = "USDT",
+        authorization: AmlRequestAuthorization,
     ): Result<AmlReport>
 
     /**
@@ -60,7 +65,7 @@ interface AmlRepository {
         txnBytes: String,
         tokenName: String? = null,
         quotedServiceFeeSun: Long? = null,
-        authorization: AmlPaymentAuthorization? = null,
+        authorization: AmlRequestAuthorization,
     ): Result<AmlPaymentResult>
 
     /**
@@ -73,5 +78,6 @@ interface AmlRepository {
     suspend fun downloadAmlPdf(
         userId: Long,
         txHash: String,
+        authorization: AmlRequestAuthorization,
     ): Result<ByteArray>
 }

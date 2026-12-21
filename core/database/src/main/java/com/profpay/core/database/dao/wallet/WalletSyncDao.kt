@@ -88,6 +88,9 @@ interface WalletSyncDao {
     @Query("SELECT EXISTS(SELECT 1 FROM shown_notifications WHERE eventId = :key)")
     suspend fun wasShown(key: String): Boolean
 
+    @Query("SELECT * FROM shown_notifications WHERE eventId = :key")
+    suspend fun shownNotification(key: String): ShownNotification?
+
     @Query("DELETE FROM shown_notifications WHERE eventId = :key")
     suspend fun release(key: String)
 }

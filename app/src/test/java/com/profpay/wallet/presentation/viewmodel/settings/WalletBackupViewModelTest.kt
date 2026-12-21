@@ -12,7 +12,7 @@ import com.profpay.domain.user.repository.ProfileMergeRequired
 import com.profpay.domain.user.repository.RestoreAdmission
 import com.profpay.domain.wallet.ActiveWalletManager
 import com.profpay.wallet.backup.BackupDocuments
-import com.profpay.wallet.backup.BackupImportAccess
+import com.profpay.wallet.security.WalletSession
 import com.profpay.wallet.backup.BackupImportInterrupted
 import com.profpay.wallet.backup.ImportWalletBackup
 import com.profpay.wallet.backup.WalletArchive
@@ -200,8 +200,8 @@ class WalletBackupViewModelTest {
         coVerify(exactly = 1) { store.selectRestoredWallet(7L, selection.value) }
     }
 
-    private fun isCurrent(access: BackupImportAccess): Boolean =
-        selection.value === access.wallet && lock.unlockedSession.value === access.session
+    private fun isCurrent(access: WalletSession): Boolean =
+        selection.value === access.wallet && lock.unlockedSession.value === access.unlock
 
     private fun stubBackup() {
         val entry = WalletEntry("Test wallet", address, ByteArray(16) { 1 }, (1..6).toList(), emptyList())

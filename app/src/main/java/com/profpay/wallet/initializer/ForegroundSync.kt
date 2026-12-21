@@ -1,5 +1,6 @@
 package com.profpay.wallet.initializer
 
+import android.util.Log
 import com.profpay.core.common.WalletSpace
 import com.profpay.core.common.di.IoDispatcher
 import com.profpay.core.network.monitor.NetworkMonitor
@@ -7,16 +8,22 @@ import com.profpay.core.security.lock.AppLockManager
 import com.profpay.domain.transfer.repository.WalletHistorySync
 import com.profpay.domain.wallet.ActiveWalletManager
 import com.profpay.wallet.backup.WalletBackups
+import com.profpay.wallet.security.WalletSession
 import com.profpay.wallet.workers.AutomaticAmlScheduler
 import dagger.Lazy
+import javax.inject.Inject
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import javax.inject.Inject
 
 internal class ForegroundSync @Inject constructor(
     private val network: NetworkMonitor,
@@ -39,31 +46,63 @@ internal class ForegroundSync @Inject constructor(
             if (!online) return@collectLatest
 
             coroutineScope {
-                launch { initializer.registerDevice() }
-                market.refresh()
+                launch { runTask("Регистрация устройства") { initializer.registerDevice() } }
+                runTask("Котировки") { market.refresh() }
             }
         }
     }
 
     private suspend fun syncUnlockedWallet(space: WalletSpace) {
         combine(
-            wallets.activeWalletIdFlow,
-            lock.isLocked,
-            network.isConnected,
-        ) { id, locked, online ->
-            id.takeIf { online && !locked && it > 0 }
-        }.distinctUntilChanged().collectLatest { walletId ->
-            if (walletId == null) return@collectLatest
+            wallets.activeWalletSelection,
+            lock.unlockedSession,
+            network.state,
+        ) { wallet, unlock, connection ->
+            if (connection.internet && unlock != null && wallet.walletId > 0) WalletSession(wallet, unlock) else null
+        }.distinctUntilChanged().collectLatest { session ->
+            if (session == null || !isCurrent(session)) return@collectLatest
 
-            if (space == WalletSpace.Primary) automaticAml.request()
-
+            // collectLatest дожидается завершения обеих подписок перед запуском следующей сессии.
             coroutineScope {
                 if (space == WalletSpace.Primary) {
-                    launch { backups.get().observe() }
+                    launch {
+                        observeWithRetry(session, "Автокопии Drive") { backups.get().observe(session) }
+                    }
+                    launch {
+                        if (isCurrent(session)) runTask("Автопроверка AML") { automaticAml.request() }
+                    }
                 }
 
-                withContext(ioDispatcher) { history.observe(walletId) }
+                withContext(ioDispatcher) {
+                    observeWithRetry(session, "История кошелька") { history.observe(session.wallet.walletId) }
+                }
             }
+        }
+    }
+
+    private fun isCurrent(session: WalletSession): Boolean =
+        wallets.activeWalletSelection.value === session.wallet &&
+            lock.unlockedSession.value === session.unlock &&
+            network.state.value.internet
+
+    private suspend fun observeWithRetry(session: WalletSession, task: String, observe: suspend () -> Unit) {
+        while (isCurrent(session)) {
+            if (runTask(task, observe)) return
+
+            delay(30.seconds)
+        }
+    }
+
+    private suspend fun runTask(task: String, action: suspend () -> Unit): Boolean {
+        return try {
+            action()
+            true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            currentCoroutineContext().ensureActive()
+            Log.w("ForegroundSync", "$task: работа прервана (${failure.javaClass.simpleName})")
+            false
         }
     }
 }

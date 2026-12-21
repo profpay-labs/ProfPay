@@ -1,6 +1,7 @@
 package com.profpay.core.database.entities.wallet
 
 import androidx.room.ColumnInfo
+import androidx.room.Embedded
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -26,4 +27,15 @@ data class WalletSync(
 )
 
 @Entity(tableName = "shown_notifications")
-data class ShownNotification(@PrimaryKey val eventId: String)
+data class ShownNotification(
+    @PrimaryKey val eventId: String,
+    @Embedded(prefix = "transfer_") val transfer: NotificationTransferHint? = null,
+)
+
+data class NotificationTransferHint(
+    @ColumnInfo(name = "wallet_id") val walletId: Long? = null,
+    @ColumnInfo(name = "sender") val sender: String? = null,
+    @ColumnInfo(name = "recipient") val recipient: String? = null,
+    @ColumnInfo(name = "token") val token: String? = null,
+    @ColumnInfo(name = "amount") val amount: String? = null,
+)

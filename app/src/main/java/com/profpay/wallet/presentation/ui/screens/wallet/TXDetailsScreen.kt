@@ -184,15 +184,24 @@ private fun TransactionAml(
     viewModel: AmlDetailsViewModel,
     messages: WalletMessages,
 ) {
-    var opened by remember(viewModel, transaction) { mutableStateOf<AmlCard?>(null) }
-    DisposableEffect(viewModel, transaction) {
-        val card = viewModel.open(transaction)
+    val session by viewModel.sessions.collectAsStateWithLifecycle(initialValue = null)
+    var opened by remember(viewModel, transaction, session) { mutableStateOf<AmlCard?>(null) }
+    DisposableEffect(viewModel, transaction, session) {
+        val card = session?.let { viewModel.open(transaction) }
         opened = card
 
-        onDispose { viewModel.close(card) }
+        onDispose { if (card != null) viewModel.close(card) }
     }
 
-    val card = opened ?: return
+    val card = opened
+    if (card == null) {
+        val selected = session?.selection
+        if (selected != null && selected.walletId != transaction.walletId) {
+            Text("Для AML выберите кошелёк этой операции.")
+        }
+        return
+    }
+
     key(card) {
         BoundTransactionAml(card, walletName, viewModel, messages)
     }
@@ -267,7 +276,7 @@ private fun BoundTransactionAml(
                     messages.signal("Отчёт AML", "Не удалось сохранить PDF")
                 } else {
                     messages.success("PDF сохранён") {
-                        openPdfFile(context, uri, messages)
+                        if (viewModel.isCurrent(card)) openPdfFile(context, uri, messages)
                     }
                 }
             }

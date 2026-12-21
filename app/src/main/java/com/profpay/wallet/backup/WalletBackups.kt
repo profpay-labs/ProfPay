@@ -2,6 +2,7 @@ package com.profpay.wallet.backup
 
 import android.content.Context
 import android.net.Uri
+import android.util.Log
 import com.profpay.core.common.WalletSpace
 import com.profpay.core.crypto.WalletFile
 import com.profpay.core.database.AppDatabase
@@ -13,6 +14,7 @@ import com.profpay.domain.user.model.BackupRegistration
 import com.profpay.domain.user.repository.ProfileProtectionRepository
 import com.profpay.domain.user.repository.local.ProfileLocalRepository
 import com.profpay.wallet.initializer.RestoreLocalProfile
+import com.profpay.wallet.security.WalletSession
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.util.Base64
 import javax.inject.Inject
@@ -217,11 +219,11 @@ internal class WalletBackups @Inject constructor(
         }
     }
 
-    private suspend fun writeDriveCopies(owner: Long, write: PendingDriveWrite) {
+    private suspend fun writeDriveCopies(owner: Long, write: PendingDriveWrite, access: WalletSession?) {
         val bytes = Base64.getDecoder().decode(write.encryptedFile)
 
         for (destination in write.destinations) {
-            requireOwner(owner)
+            requireOwner(owner, access)
 
             val uri = destination.toUri()
             try {
@@ -235,7 +237,7 @@ internal class WalletBackups @Inject constructor(
                     throw DriveBackupDestinationUnavailable()
                 }
 
-                requireOwner(owner)
+                requireOwner(owner, access)
                 documents.write(uri, bytes, previous = documents.fingerprint(current))
             } catch (error: SecurityException) {
                 throw DriveBackupDestinationUnavailable(error)
@@ -243,7 +245,8 @@ internal class WalletBackups @Inject constructor(
         }
     }
 
-    private suspend fun finishRegistration(): BackupHistory? {
+    private suspend fun finishRegistration(access: WalletSession? = null): BackupHistory? {
+        store.requireAccess(access)
         val owner = profile.getUserId()
         val key = registrationKey(owner)
         val pending = readRegistration(key) ?: return null
@@ -252,19 +255,21 @@ internal class WalletBackups @Inject constructor(
         val current = if (pending.destinations.isNotEmpty() && enabled) schedule() else null
 
         val history = try {
-            pending.driveWrite?.let { writeDriveCopies(owner, it) }
-            register(owner, pending.command, pending.drive)
+            pending.driveWrite?.let { writeDriveCopies(owner, it, access) }
+            register(owner, pending.command, pending.drive, access)
         } catch (error: DriveBackupDestinationUnavailable) {
+            requireOwner(owner, access)
             discardRegistration(pending, current)
             throw error
         } catch (error: ApiException) {
             if (error.errorCode == "BACKUP_CONFLICT") {
+                requireOwner(owner, access)
                 discardRegistration(pending, current)
             }
 
             throw error
         }
-        requireOwner(owner)
+        requireOwner(owner, access)
 
         val update = prefs.edit().remove(key)
         val complete = initial?.versions?.all { version ->
@@ -275,7 +280,7 @@ internal class WalletBackups @Inject constructor(
             update.putString("schedule", sealMetadata(Json.encodeToString(checkNotNull(initial)))).remove("paused")
         }
 
-        requireOwner(owner)
+        requireOwner(owner, access)
         check(update.commit())
 
         val replaced = if (complete) current?.versions.orEmpty().map { it.uri } else emptyList()
@@ -294,13 +299,19 @@ internal class WalletBackups @Inject constructor(
         destinations.distinct().filterNot { it in retained }.forEach { documents.release(it.toUri()) }
     }
 
-    private suspend fun requireOwner(owner: Long) {
-        store.requireAccess()
+    private suspend fun requireOwner(owner: Long, access: WalletSession? = null) {
+        store.requireAccess(access)
         check(profile.getUserId() == owner)
+        if (access != null) store.requireAccess(access)
     }
 
-    private suspend fun register(owner: Long, request: BackupRegistrationRecord, drive: Boolean): BackupHistory {
-        requireOwner(owner)
+    private suspend fun register(
+        owner: Long,
+        request: BackupRegistrationRecord,
+        drive: Boolean,
+        access: WalletSession?,
+    ): BackupHistory {
+        requireOwner(owner, access)
         check(request.action == "REGISTER")
         val registration = BackupRegistration(
             id = request.id,
@@ -317,7 +328,7 @@ internal class WalletBackups @Inject constructor(
             if (error !is NetworkError.TimeoutError && error !is NetworkError.ConnectionError) throw error
 
             delay(1_000.milliseconds)
-            requireOwner(owner)
+            requireOwner(owner, access)
             devices.registerBackup(registration)
         }
         check(history.backups.any { it.id == registration.id && !it.revoked })
@@ -366,29 +377,29 @@ internal class WalletBackups @Inject constructor(
         return Json.decodeFromString<DriveSchedule>(plain.decodeToString())
     }
 
-    // Подписка существует только на разблокированном основном экране с сетью.
-    suspend fun observe() = withContext(Dispatchers.IO) {
-        if (WalletSpace.current != WalletSpace.Primary) return@withContext
+    suspend fun observe(access: WalletSession) = withContext(Dispatchers.IO) {
+        store.requireAccess(access)
 
         db.invalidationTracker.createFlow("wallet_profile", "addresses", "central_address").conflate().collect {
             if (!prefs.contains("schedule") && !hasPendingRegistration()) return@collect
 
             try {
                 writes.withLock {
-                    finishRegistration()
-                    if (enabled) refresh(schedule())
+                    finishRegistration(access)
+                    if (enabled) refresh(schedule(), access)
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
-                prefs.edit().putBoolean("paused", true).apply()
+            } catch (failure: Exception) {
+                store.requireAccess(access)
+                Log.w("WalletBackups", "Автокопирование отложено (${failure.javaClass.simpleName})")
+                prefs.edit { putBoolean("paused", true) }
             }
         }
     }
 
-    private suspend fun refresh(saved: DriveSchedule) {
-        store.requireAccess()
-        check(profile.getUserId() == saved.owner)
+    private suspend fun refresh(saved: DriveSchedule, access: WalletSession) {
+        requireOwner(saved.owner, access)
 
         val plan = if (saved.pending == null) {
             saved
@@ -397,12 +408,13 @@ internal class WalletBackups @Inject constructor(
             check(documents.isDrive(uri))
             val digest = documents.fingerprint(documents.read(uri))
 
-            finishUpdate(saved, digest)
+            finishUpdate(saved, digest, access)
         }
 
-        val inventory = store.inventory()
+        val inventory = store.inventory(access)
         val selected = inventory.wallets.filter { it.address in plan.roots }
         check(selected.size == plan.roots.size && (plan.reserve == null || plan.reserve == inventory.reserve))
+        requireOwner(plan.owner, access)
         if (revision(selected, plan.reserve) == plan.revision) {
             if (paused) prefs.edit { remove("paused") }
             return
@@ -424,31 +436,34 @@ internal class WalletBackups @Inject constructor(
         }
 
         val file = key.use {
-            store.snapshot(plan.roots, plan.reserve).use { archive -> seal(archive, it, null) }
+            store.snapshot(plan.roots, plan.reserve, access).use { archive -> seal(archive, it, null) }
         }
 
         // После обрыва между записью и регистрацией можно безопасно повторить тот же запрос.
         val update = PendingDriveVersion(file.registration, file.revision, documents.fingerprint(file.bytes))
         val pending = plan.copy(pending = update)
-        store.requireAccess()
+        requireOwner(plan.owner, access)
         saveSchedule(pending)
 
+        store.requireAccess(access)
         documents.write(target, file.bytes, oldest.digest)
-        finishUpdate(pending, update.digest)
+        finishUpdate(pending, update.digest, access)
     }
 
-    private suspend fun finishUpdate(plan: DriveSchedule, digest: String): DriveSchedule {
+    private suspend fun finishUpdate(plan: DriveSchedule, digest: String, access: WalletSession): DriveSchedule {
+        requireOwner(plan.owner, access)
         val next = plan.resolve(digest)
         val update = checkNotNull(plan.pending)
         val previousId = plan.versions.first().backupId
         if (digest == update.digest) {
-            register(plan.owner, update.registration, drive = true)
+            register(plan.owner, update.registration, drive = true, access = access)
             if (next.versions.none { it.backupId == previousId }) {
+                requireOwner(plan.owner, access)
                 devices.revokeBackup(previousId)
             }
         }
 
-        store.requireAccess()
+        requireOwner(plan.owner, access)
         saveSchedule(next)
 
         return next

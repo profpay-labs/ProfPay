@@ -19,6 +19,7 @@ import com.profpay.core.database.AppDatabase
 import com.profpay.core.database.HISTORY_MIGRATION
 import com.profpay.core.database.TRANSFER_ATTEMPT_MIGRATION
 import com.profpay.core.database.TRANSFER_RESERVATION_MIGRATION
+import com.profpay.core.database.NOTIFICATION_TARGET_MIGRATION
 import com.profpay.core.database.WALLET_HISTORY_INDEX_MIGRATION
 import com.profpay.core.database.WALLET_SYNC_STATUS_MIGRATION
 import com.profpay.core.database.WALLET_SYNC_MIGRATION
@@ -60,7 +61,7 @@ import com.profpay.domain.wallet.model.local.WalletAddressLocal
 import com.profpay.domain.wallet.repository.WalletRepository
 import com.profpay.wallet.PrefKeys
 import com.profpay.wallet.backup.BackupDocuments
-import com.profpay.wallet.backup.BackupImportAccess
+import com.profpay.wallet.security.WalletSession
 import com.profpay.wallet.backup.BackupImportInterrupted
 import com.profpay.wallet.backup.ImportWalletBackup
 import com.profpay.wallet.backup.ReserveConflict
@@ -266,7 +267,7 @@ class EnrollmentStorageTest {
 
         val sqlite = db.openHelper.writableDatabase
         sqlite.execSQL("CREATE TRIGGER stop_import BEFORE INSERT ON wallet_profile BEGIN SELECT RAISE(ABORT, 'test stop'); END")
-        val initialAccess = BackupImportAccess(active.activeWalletSelection.value, checkNotNull(lock.unlockedSession.value))
+        val initialAccess = WalletSession(active.activeWalletSelection.value, checkNotNull(lock.unlockedSession.value))
 
         try {
             WalletArchive.open(fileBytes, password).use { archive ->
@@ -285,7 +286,7 @@ class EnrollmentStorageTest {
             assertEquals(1, db.getWalletProfileDao().getWalletsCount())
             assertEquals(null, addresses.getAddressEntityByAddress(imported))
 
-            val newAccess = BackupImportAccess(active.activeWalletSelection.value, checkNotNull(lock.unlockedSession.value))
+            val newAccess = WalletSession(active.activeWalletSelection.value, checkNotNull(lock.unlockedSession.value))
             WalletArchive.open(fileBytes, password).use { archive ->
                 importer().restore(archive, setOf(imported), false, null, newAccess)
             }
@@ -490,7 +491,7 @@ class EnrollmentStorageTest {
         val first = storage.insertNewCryptoAddresses(wallet(), profile)
         val other = storage.insertNewCryptoAddresses(wallet(), profile)
         active.setActiveWallet(other)
-        val access = BackupImportAccess(active.activeWalletSelection.value, checkNotNull(lock.unlockedSession.value))
+        val access = WalletSession(active.activeWalletSelection.value, checkNotNull(lock.unlockedSession.value))
         val rows = addresses.getWalletAddresses(first)
         val otherRows = addresses.getWalletAddresses(other)
         val root = rows.single { it.isGeneralAddress }
@@ -639,7 +640,7 @@ class EnrollmentStorageTest {
 
     @Test
     fun everySupportedUpgradePreservesWalletAndHistory() {
-        for (version in 1..7) {
+        for (version in 1..8) {
             val name = "upgrade-$version-${UUID.randomUUID()}"
             val old = tron.generateSingleAddress()
             aliases.add("profpay.reserve.v1:" + old.address)
@@ -660,9 +661,9 @@ class EnrollmentStorageTest {
             }
 
             migration.runMigrationsAndValidate(
-                name, 8, true, HISTORY_MIGRATION, TRANSFER_ATTEMPT_MIGRATION,
+                name, 9, true, HISTORY_MIGRATION, TRANSFER_ATTEMPT_MIGRATION,
                 WALLET_SYNC_MIGRATION, TRANSFER_RESERVATION_MIGRATION, AUTOMATIC_AML_MIGRATION,
-                WALLET_HISTORY_INDEX_MIGRATION, WALLET_SYNC_STATUS_MIGRATION,
+                WALLET_HISTORY_INDEX_MIGRATION, WALLET_SYNC_STATUS_MIGRATION, NOTIFICATION_TARGET_MIGRATION,
             ).close()
 
             val upgraded = Room.databaseBuilder(context, AppDatabase::class.java, name).build()
