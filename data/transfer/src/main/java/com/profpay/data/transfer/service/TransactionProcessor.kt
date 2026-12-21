@@ -26,6 +26,7 @@ import com.profpay.domain.transfer.model.TransferToken
 import com.profpay.domain.transfer.model.TransferUiResult
 import com.profpay.domain.transfer.repository.TransferRepository
 import com.profpay.domain.transfer.usecase.ValidateTransferUseCase
+import com.profpay.domain.transfer.usecase.WalletTransfers
 import com.profpay.domain.user.repository.local.ProfileLocalRepository
 import com.profpay.domain.wallet.model.TokenType
 import com.profpay.domain.wallet.model.local.TokenBalanceLocal
@@ -44,6 +45,7 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * Процессор транзакций — отвечает за создание, подписание и отправку транзакций.
@@ -54,7 +56,7 @@ import javax.inject.Singleton
  * - Сохранение заявки в локальную БД до отправки на сервер
  */
 @Singleton
-class TransactionProcessor @Inject internal constructor(
+internal class TransactionProcessor @Inject constructor(
     private val addressLocalRepository: AddressLocalRepository,
     private val centralAddressLocalRepository: CentralAddressLocalRepository,
     private val profileLocalRepository: ProfileLocalRepository,
@@ -66,7 +68,7 @@ class TransactionProcessor @Inject internal constructor(
     @param:IoDispatcher private val dispatcher: CoroutineDispatcher,
     private val configRepository: ConfigRepository,
     private val network: NetworkMonitor,
-) {
+) : WalletTransfers {
 
     private val inFlight = ConcurrentHashMap<String, String>()
 
@@ -74,7 +76,7 @@ class TransactionProcessor @Inject internal constructor(
      * Отправить транзакцию.
      * Повторный запрос с той же суммой и адресами проверяет ранее сохранённую заявку.
      */
-    suspend fun sendTransaction(
+    override suspend fun sendTransaction(
         sender: String,
         receiver: String,
         amount: BigInteger,
@@ -82,8 +84,8 @@ class TransactionProcessor @Inject internal constructor(
         tokenEntity: TokenBalanceLocal?,
         commissionResult: EstimateCommissionResult,
         expectedReceived: BigInteger,
-        sourceTransactionId: Long? = null,
-        expectedPayer: String? = null,
+        sourceTransactionId: Long?,
+        expectedPayer: String?,
     ): TransferUiResult = withContext(dispatcher) {
         if (network.state.value.issue != null) return@withContext offlineFailure()
 
@@ -98,7 +100,7 @@ class TransactionProcessor @Inject internal constructor(
             val owner = addressLocalRepository.getGeneralAddressByWalletId(senderEntity.walletId)
             recovery.previous(owner, sender, receiver, tokenEntity.tokenName, amount)?.let { return@withContext it }
 
-            val prepared = withTimeoutOrNull(PREPARATION_TIMEOUT_MS) {
+            val prepared = withTimeoutOrNull(PREPARATION_TIMEOUT_MS.milliseconds) {
                 val userId = profileLocalRepository.getUserId()
                 prepareTransfer(
                     requestId, userId, senderEntity, receiver, amount, commission, tokenEntity,
@@ -129,7 +131,7 @@ class TransactionProcessor @Inject internal constructor(
         TransferError.NetworkError(IOException("Нет связи для отправки перевода")),
     )
 
-    suspend fun acknowledgeConfirmation(requestId: String) = recovery.acknowledge(requestId)
+    override suspend fun acknowledgeConfirmation(requestId: String) = recovery.acknowledge(requestId)
 
     private suspend fun prepareTransfer(
         requestId: String,
@@ -217,7 +219,7 @@ class TransactionProcessor @Inject internal constructor(
             if (tron.accounts.hasEnoughBandwidth(address, estimate)) 0L else estimate
         }
 
-    suspend fun commissionPayer(sender: WalletAddressLocal, tokenName: String): String {
+    override suspend fun commissionPayer(sender: WalletAddressLocal, tokenName: String): String {
         if (tokenName == TokenType.TRX.tokenName || sender.isGeneralAddress) return sender.address
 
         return centralAddressLocalRepository.get()?.address ?: throw TransferError.FeeAddressUnavailable
@@ -237,7 +239,7 @@ class TransactionProcessor @Inject internal constructor(
         return CommissionAddressInfo(centralAddress.address, ByteUtils.parseHex(centralAddress.privateKey))
     }
 
-    suspend fun estimateCommission(
+    override suspend fun estimateCommission(
         sender: WalletAddressLocal,
         receiver: String,
         tokenName: String,
@@ -287,7 +289,7 @@ class TransactionProcessor @Inject internal constructor(
         }
     }
 
-    suspend fun activationFee(receiver: String): BigInteger {
+    override suspend fun activationFee(receiver: String): BigInteger {
         if (tron.addressUtilities.isAddressActivated(receiver)) return BigInteger.ZERO
 
         return runInterruptible(dispatcher) { tron.addressUtilities.getCreateNewAccountFeeInSystemContract() }

@@ -4,9 +4,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.profpay.core.common.di.IoDispatcher
 import com.profpay.core.tron.network.TronUnavailableException
-import com.profpay.data.transfer.service.TransactionProcessor
 import com.profpay.domain.transfer.model.EstimateCommissionResult
 import com.profpay.domain.transfer.model.TransferUiResult
+import com.profpay.domain.transfer.usecase.WalletTransfers
 import com.profpay.domain.wallet.model.local.AddressWithTokensLocal
 import com.profpay.domain.wallet.model.local.TokenBalanceLocal
 import com.profpay.domain.wallet.repository.local.AddressLocalRepository
@@ -28,7 +28,7 @@ import javax.inject.Inject
 @HiltViewModel
 class GeneralTransactionViewModel @Inject constructor(
     private val addressLocalRepository: AddressLocalRepository,
-    private val transactionProcessor: TransactionProcessor,
+    private val transfers: WalletTransfers,
     @param:IoDispatcher private val ioDispatcher: CoroutineDispatcher,
 ) : ViewModel() {
 
@@ -43,8 +43,10 @@ class GeneralTransactionViewModel @Inject constructor(
 
     fun consumeTransferEvent() {
         val consumed = _uiEventTransfer.value
+        if (consumed == TransferUiEvent.Loading || consumed == TransferUiEvent.Idle) return
+
         consumed.acknowledgementId?.let { requestId ->
-            viewModelScope.launch { transactionProcessor.acknowledgeConfirmation(requestId) }
+            viewModelScope.launch { transfers.acknowledgeConfirmation(requestId) }
         }
         _uiEventTransfer.value = TransferUiEvent.Idle
     }
@@ -59,9 +61,9 @@ class GeneralTransactionViewModel @Inject constructor(
 
         try {
             val generalAddress = addressLocalRepository.getGeneralAddressByWalletId(addressWithTokens.address.walletId)
-            val payer = transactionProcessor.commissionPayer(addressWithTokens.address, tokenName)
-            val result = transactionProcessor.estimateCommission(addressWithTokens.address, generalAddress, tokenName, amount)
-            val activation = if (tokenName == "TRX") transactionProcessor.activationFee(generalAddress) else BigInteger.ZERO
+            val payer = transfers.commissionPayer(addressWithTokens.address, tokenName)
+            val result = transfers.estimateCommission(addressWithTokens.address, generalAddress, tokenName, amount)
+            val activation = if (tokenName == "TRX") transfers.activationFee(generalAddress) else BigInteger.ZERO
             ensureActive()
 
             recipient = Recipient(generalAddress, payer)
@@ -88,7 +90,7 @@ class GeneralTransactionViewModel @Inject constructor(
         val confirmed = recipient ?: return@launch
         if (!_uiEventTransfer.compareAndSet(TransferUiEvent.Idle, TransferUiEvent.Loading)) return@launch
 
-        when (val result = transactionProcessor.sendTransaction(
+        when (val result = transfers.sendTransaction(
             sender = addressWithTokens.address.address,
             receiver = confirmed.address,
             amount = amount,

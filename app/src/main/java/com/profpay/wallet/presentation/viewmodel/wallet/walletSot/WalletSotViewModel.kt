@@ -8,8 +8,8 @@ import androidx.lifecycle.viewModelScope
 import com.profpay.core.common.di.IoDispatcher
 import com.profpay.core.security.CryptoManager
 import com.profpay.core.tron.Tron
-import com.profpay.data.transfer.service.SotActivation
 import com.profpay.domain.transfer.repository.WalletHistorySync
+import com.profpay.domain.transfer.usecase.ActivateSots
 import com.profpay.domain.user.repository.local.ProfileLocalRepository
 import com.profpay.domain.wallet.ActiveWalletManager
 import com.profpay.domain.wallet.model.GeneralAddressUpdateParams
@@ -37,7 +37,7 @@ class WalletSotViewModel @Inject constructor(
     private val history: WalletHistorySync,
     private val profileLocalRepository: ProfileLocalRepository,
     private val tron: Tron,
-    private val activation: SotActivation,
+    private val activation: ActivateSots,
     private val cryptoManager: CryptoManager,
     private val activeWalletManager: ActiveWalletManager,
     private val walletRepository: WalletRepository,

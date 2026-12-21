@@ -5,9 +5,13 @@ import com.profpay.data.transfer.api.TransferApi
 import com.profpay.data.transfer.repository.TransferRepositoryImpl
 import com.profpay.data.transfer.service.BalanceCheckerImpl
 import com.profpay.data.transfer.service.HistorySync
+import com.profpay.data.transfer.service.SotActivation
+import com.profpay.data.transfer.service.TransactionProcessor
 import com.profpay.domain.transfer.repository.BalanceChecker
 import com.profpay.domain.transfer.repository.TransferRepository
 import com.profpay.domain.transfer.repository.WalletHistorySync
+import com.profpay.domain.transfer.usecase.ActivateSots
+import com.profpay.domain.transfer.usecase.WalletTransfers
 import dagger.Binds
 import dagger.Module
 import dagger.Provides
@@ -39,4 +43,10 @@ internal abstract class TransferRepositoryModule {
 
     @Binds
     abstract fun bindWalletHistorySync(impl: HistorySync): WalletHistorySync
+
+    @Binds
+    abstract fun bindWalletTransfers(impl: TransactionProcessor): WalletTransfers
+
+    @Binds
+    abstract fun bindActivateSots(impl: SotActivation): ActivateSots
 }

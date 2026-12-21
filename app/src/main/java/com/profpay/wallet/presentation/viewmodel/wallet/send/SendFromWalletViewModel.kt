@@ -7,10 +7,10 @@ import com.profpay.core.common.converter.toTokenAmount
 import com.profpay.core.common.di.IoDispatcher
 import com.profpay.core.tron.Tron
 import com.profpay.core.tron.network.TronUnavailableException
-import com.profpay.data.transfer.service.TransactionProcessor
 import com.profpay.domain.market.model.BinanceSymbol
 import com.profpay.domain.market.repository.ExchangeRatesLocalRepository
 import com.profpay.domain.transfer.model.TransferUiResult
+import com.profpay.domain.transfer.usecase.WalletTransfers
 import com.profpay.domain.wallet.model.local.AddressWithTokensLocal
 import com.profpay.domain.wallet.repository.local.AddressLocalRepository
 import com.profpay.wallet.presentation.ui.feature.wallet.send.bottomsheet.ModelTransferFromBS
@@ -35,6 +35,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.math.BigDecimal
 import java.math.BigInteger
 import javax.inject.Inject
+import kotlin.time.Duration.Companion.milliseconds
 
 data class TransferUiState(
     val addressWithTokens: AddressWithTokensLocal? = null,
@@ -50,7 +51,7 @@ data class TransferUiState(
 @HiltViewModel
 class SendFromWalletViewModel @Inject constructor(
     private val addressLocalRepository: AddressLocalRepository,
-    private val transactionProcessor: TransactionProcessor,
+    private val transfers: WalletTransfers,
     private val exchangeRatesLocalRepository: ExchangeRatesLocalRepository,
     private val tron: Tron,
     @param:IoDispatcher private val ioDispatcher: CoroutineDispatcher,
@@ -88,7 +89,7 @@ class SendFromWalletViewModel @Inject constructor(
         _review.value = null
         _uiState.update { it.copy(readyTransfer = null) }
         consumed.acknowledgementId?.let { requestId ->
-            viewModelScope.launch { transactionProcessor.acknowledgeConfirmation(requestId) }
+            viewModelScope.launch { transfers.acknowledgeConfirmation(requestId) }
         }
         _transferEvent.value = TransferUiEvent.Idle
     }
@@ -100,7 +101,7 @@ class SendFromWalletViewModel @Inject constructor(
         loadTrxToUsdtRate()
         reviewJob = viewModelScope.launch {
             try {
-                val status = withTimeoutOrNull(COMMISSION_TIMEOUT_MS) {
+                val status = withTimeoutOrNull(COMMISSION_TIMEOUT_MS.milliseconds) {
                     checkRecipient(transfer)
                 }
                 ensureActive()
@@ -135,7 +136,7 @@ class SendFromWalletViewModel @Inject constructor(
             }
 
             val payer = transfer.addressWithTokens?.address?.let {
-                transactionProcessor.commissionPayer(it, transfer.tokenName.tokenName)
+                transfers.commissionPayer(it, transfer.tokenName.tokenName)
             }
 
             RecipientStatus(contract.await(), activated, activationFee, payer)
@@ -246,9 +247,9 @@ class SendFromWalletViewModel @Inject constructor(
 
         commissionJob = viewModelScope.launch {
             try {
-                val estimate = withTimeoutOrNull(COMMISSION_TIMEOUT_MS) {
+                val estimate = withTimeoutOrNull(COMMISSION_TIMEOUT_MS.milliseconds) {
                     withContext(ioDispatcher) {
-                        transactionProcessor.estimateCommission(sender.address, addressTo, tokenName.tokenName, amountInSun)
+                        transfers.estimateCommission(sender.address, addressTo, tokenName.tokenName, amountInSun)
                     }
                 }
                 val commission = estimate?.commission?.toBigIntegerOrNull()?.toTokenAmount()
@@ -299,7 +300,7 @@ class SendFromWalletViewModel @Inject constructor(
                 it.tokenName == modelTransferFromBS.tokenName.tokenName
             }
 
-            when (val result = transactionProcessor.sendTransaction(
+            when (val result = transfers.sendTransaction(
                 sender = modelTransferFromBS.addressSender,
                 receiver = modelTransferFromBS.addressReceiver,
                 amount = modelTransferFromBS.amount.toSunAmount(),

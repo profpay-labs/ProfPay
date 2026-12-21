@@ -28,11 +28,9 @@ import androidx.navigation.compose.rememberNavController
 import com.profpay.core.common.WalletSpace
 import com.profpay.core.network.monitor.NetworkMonitor
 import com.profpay.core.security.lock.AppLockManager
-import com.profpay.domain.transfer.repository.WalletHistorySync
 import com.profpay.domain.wallet.ActiveWalletManager
-import com.profpay.wallet.backup.WalletBackups
 import com.profpay.wallet.initializer.AppInitializer
-import com.profpay.wallet.initializer.MarketSync
+import com.profpay.wallet.initializer.ForegroundSync
 import com.profpay.wallet.notification.NotificationOpenViewModel
 import com.profpay.wallet.presentation.ui.components.custom.PrismError
 import com.profpay.wallet.presentation.ui.navigation.AppNavHost
@@ -47,13 +45,8 @@ import com.profpay.wallet.security.EmergencyProtection
 import com.profpay.wallet.security.ProfileHandoff
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 /**
@@ -76,13 +69,9 @@ open class MainActivity : FragmentActivity() {
     @Inject
     lateinit var appLockManager: AppLockManager
 
-    @Inject lateinit var history: WalletHistorySync
-
-    @Inject internal lateinit var backups: dagger.Lazy<WalletBackups>
+    @Inject internal lateinit var foregroundSync: ForegroundSync
 
     @Inject lateinit var wallets: ActiveWalletManager
-
-    @Inject lateinit var market: MarketSync
 
     @Inject lateinit var handoff: ProfileHandoff
 
@@ -203,33 +192,7 @@ open class MainActivity : FragmentActivity() {
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                launch {
-                    networkMonitor.isConnected.collectLatest { online ->
-                        if (online) {
-                            coroutineScope {
-                                launch { appInitializer.registerDevice() }
-                                market.refresh()
-                            }
-                        }
-                    }
-                }
-
-                combine(
-                    wallets.activeWalletIdFlow,
-                    appLockManager.isLocked,
-                    networkMonitor.isConnected,
-                ) { id, locked, online ->
-                    id.takeIf { online && !locked && it > 0 }
-                }.distinctUntilChanged().collectLatest { id ->
-                    if (id == null) return@collectLatest
-
-                    coroutineScope {
-                        if (WalletSpace.current == WalletSpace.Primary) {
-                            launch { backups.get().observe() }
-                        }
-                        withContext(Dispatchers.IO) { history.observe(id) }
-                    }
-                }
+                foregroundSync.observe(WalletSpace.current)
             }
         }
     }

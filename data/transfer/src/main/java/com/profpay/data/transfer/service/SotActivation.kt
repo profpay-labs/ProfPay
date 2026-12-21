@@ -15,6 +15,7 @@ import com.profpay.data.transfer.api.Activation
 import com.profpay.data.transfer.api.ActivationRequest
 import com.profpay.data.transfer.api.ReserveAccess
 import com.profpay.data.transfer.api.ReserveApi
+import com.profpay.domain.transfer.usecase.ActivateSots
 import com.profpay.domain.user.repository.local.ProfileLocalRepository
 import com.profpay.domain.wallet.repository.local.AddressLocalRepository
 import com.profpay.domain.wallet.repository.local.CentralAddressLocalRepository
@@ -38,12 +39,12 @@ class SotActivation @Inject constructor(
     private val profiles: ProfileLocalRepository,
     factory: RetrofitFactory,
     @param:IoDispatcher private val dispatcher: CoroutineDispatcher,
-) {
+) : ActivateSots {
     private val api = factory.createAuthenticatedApi(ReserveApi::class.java)
     private val mutex = Mutex()
     private var nextSweepAt = 0L
 
-    suspend fun activate(targets: List<String>? = null) = withContext(dispatcher) {
+    override suspend fun activate(targets: List<String>?) = withContext(dispatcher) {
         val central = centralAddress.get() ?: return@withContext
         if (!auth.hasWallet()) return@withContext
 
@@ -132,7 +133,7 @@ class SotActivation @Inject constructor(
     }
 
     private companion object {
-        val MINIMUM_SYSTEM_BALANCE = BigInteger.valueOf(1_500_000)
-        val AMOUNT = BigInteger.valueOf(1_000)
+        val MINIMUM_SYSTEM_BALANCE: BigInteger = BigInteger.valueOf(1_500_000)
+        val AMOUNT: BigInteger = BigInteger.valueOf(1_000)
     }
 }
