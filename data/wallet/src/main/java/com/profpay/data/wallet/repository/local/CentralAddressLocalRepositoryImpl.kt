@@ -2,16 +2,19 @@ package com.profpay.data.wallet.repository.local
 
 import android.util.Log
 import com.profpay.core.database.dao.wallet.CentralAddressDao
+import com.profpay.core.database.dao.wallet.CentralAddressMetadata
 import com.profpay.core.database.entities.wallet.CentralAddressEntity
 import com.profpay.data.wallet.mapper.CentralAddressMapper.toEntity
 import com.profpay.data.wallet.mapper.CentralAddressMapper.toLocal
 import com.profpay.domain.security.PrivateKeyProvider
 import com.profpay.domain.wallet.model.local.CentralAddressLocal
+import com.profpay.domain.wallet.model.local.CentralAddressSummary
 import com.profpay.domain.wallet.repository.local.AddressLocalRepository
 import com.profpay.domain.wallet.repository.local.CentralAddressLocalRepository
 import java.math.BigInteger
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOn
@@ -38,6 +41,11 @@ class CentralAddressLocalRepositoryImpl @Inject constructor(
         }
     }
 
+    override suspend fun create(): Unit = writes.withLock {
+        check(!dao.isCentralAddressExists())
+        insertIfEmpty(keys.generate())
+    }
+
     override suspend fun insert(centralAddress: CentralAddressLocal): Long = writes.withLock {
         insertIfEmpty(centralAddress)
     }
@@ -54,8 +62,19 @@ class CentralAddressLocalRepositoryImpl @Inject constructor(
 
     override suspend fun get(): CentralAddressLocal? = withContext(Dispatchers.IO) { dao.getCentralAddress()?.open() }
 
-    override fun observe(): Flow<CentralAddressLocal?> =
-        dao.getCentralAddressFlow().map { it?.open() }.flowOn(Dispatchers.IO)
+    override fun observeSummary(): Flow<CentralAddressSummary?> =
+        dao.observeMetadata(ReserveKeyStorage.PREFIX).map { row ->
+            row?.let { CentralAddressSummary(it.address, it.balance, it.keyAvailable()) }
+        }.flowOn(Dispatchers.IO)
+
+    private fun CentralAddressMetadata.keyAvailable(): Boolean = try {
+        keys.keyAvailable(address, encrypted, storedKeyLength)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        Log.w("SystemTRX", "Не удалось проверить наличие ключа (${error.javaClass.simpleName})")
+        false
+    }
 
     private fun CentralAddressEntity.open(): CentralAddressLocal? = try {
         toLocal(keys.decrypt(address, privateKey))
@@ -77,15 +96,16 @@ class CentralAddressLocalRepositoryImpl @Inject constructor(
         }
     }
 
-    override suspend fun restoreBackup(walletId: Long, backup: ByteArray): Unit = writes.withLock {
-        val root = addresses.getGeneralAddressEntityByWalletId(walletId)
-        val secret = privateKeys.resolve(root)
+    override suspend fun verifyBackup(walletId: Long, backup: ByteArray) = writes.withLock {
+        val current = checkNotNull(get())
+        val recovered = openBackup(walletId, backup)
 
-        val recovered = try {
-            keys.open(root.address, secret, backup)
-        } finally {
-            secret.fill(0)
-        }
+        check(current.address == recovered.address)
+        check(current.privateKey.equals(recovered.privateKey, ignoreCase = true))
+    }
+
+    override suspend fun restoreBackup(walletId: Long, backup: ByteArray): Unit = writes.withLock {
+        val recovered = openBackup(walletId, backup)
 
         val existing = dao.getCentralAddress()
         if (existing == null) {
@@ -101,6 +121,17 @@ class CentralAddressLocalRepositoryImpl @Inject constructor(
             } else {
                 check(readable.privateKey.equals(recovered.privateKey, ignoreCase = true))
             }
+        }
+    }
+
+    private suspend fun openBackup(walletId: Long, backup: ByteArray): CentralAddressLocal {
+        val root = addresses.getGeneralAddressEntityByWalletId(walletId)
+        val secret = privateKeys.resolve(root)
+
+        return try {
+            keys.open(root.address, secret, backup)
+        } finally {
+            secret.fill(0)
         }
     }
 

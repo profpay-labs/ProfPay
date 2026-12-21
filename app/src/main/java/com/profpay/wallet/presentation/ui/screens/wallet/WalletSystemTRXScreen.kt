@@ -21,6 +21,8 @@ import com.profpay.wallet.presentation.ui.feature.wallet.walletSystemTRX.BackupM
 import com.profpay.wallet.presentation.ui.feature.wallet.walletSystemTRX.SystemTrxBackup
 import com.profpay.wallet.presentation.ui.feature.wallet.walletSystemTRX.SystemTrxContent
 import com.profpay.wallet.presentation.viewmodel.wallet.ReissueCentralAddressViewModel
+import com.profpay.wallet.presentation.viewmodel.wallet.ReserveBackupWalletChanged
+import com.profpay.wallet.presentation.viewmodel.wallet.ReserveDocument
 import com.profpay.wallet.presentation.viewmodel.wallet.WalletSystemTRXScreenViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -53,6 +55,8 @@ fun WalletSystemTRXScreen(
                 messages.success(success)
             } catch (cancelled: CancellationException) {
                 throw cancelled
+            } catch (_: ReserveBackupWalletChanged) {
+                messages.signal("Кошелёк изменился", "Выберите нужный кошелёк и откройте выбор файла заново.")
             } catch (_: Exception) {
                 messages.signal(
                     "Не удалось завершить действие",
@@ -64,9 +68,11 @@ fun WalletSystemTRXScreen(
         }
     }
 
-    fun pickDocument(launch: () -> Unit) {
+    fun pickDocument(kind: ReserveDocument, launch: () -> Unit) {
         try {
-            viewModel.launchDocumentPicker(launch)
+            if (!viewModel.launchDocumentPicker(kind, launch)) {
+                messages.signal("Кошелёк не выбран", "Выберите кошелёк для резервной копии Системного TRX.")
+            }
         } catch (_: ActivityNotFoundException) {
             messages.signal("Файлы недоступны", "Не удалось открыть системный выбор файла.")
         } catch (_: SecurityException) {
@@ -75,29 +81,30 @@ fun WalletSystemTRXScreen(
     }
 
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
-        viewModel.documentReturned()
+        val walletId = viewModel.documentReturned(ReserveDocument.Save)
 
         if (uri != null) {
             perform("Копия сохранена и проверена") {
-                viewModel.saveBackup(context.contentResolver, uri)
+                viewModel.saveBackup(context.contentResolver, uri, walletId)
             }
         }
     }
 
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        viewModel.documentReturned()
+        val walletId = viewModel.documentReturned(ReserveDocument.Restore)
 
         if (uri != null) {
-            perform(if (account == null) "Системный TRX восстановлен" else "Копия проверена") {
-                viewModel.restoreBackup(context.contentResolver, uri)
+            val success = if (account?.keyAvailable == true) "Копия проверена" else "Системный TRX восстановлен"
+            perform(success) {
+                viewModel.restoreBackup(context.contentResolver, uri, walletId)
             }
         }
     }
 
     val backupMode = when {
         reserve == null -> null
-        account != null -> BackupMode.Available
-        reserve?.unavailable == true -> BackupMode.KeyUnavailable
+        account?.keyAvailable == true -> BackupMode.Available
+        account != null -> BackupMode.KeyUnavailable
         else -> BackupMode.Missing
     }
 
@@ -110,14 +117,15 @@ fun WalletSystemTRXScreen(
                 SystemTrxBackup(
                     mode = mode,
                     enabled = !busy,
-                    onSave = { pickDocument { save.launch("ProfPay-TRX.pptrx") } },
-                    onOpen = { pickDocument { open.launch(arrayOf("*/*")) } },
+                    onSave = { pickDocument(ReserveDocument.Save) { save.launch("ProfPay-TRX.pptrx") } },
+                    onOpen = { pickDocument(ReserveDocument.Restore) { open.launch(arrayOf("*/*")) } },
                     onCreate = { perform("Адрес создан") { viewModel.createReserve() } },
                 )
             }
         },
         onBack = goToBack,
         onHistory = goToCentralAddressTxHistory,
+        canReissue = account?.keyAvailable == true,
         onReissue = { connection.whenOnline { reissueViewModel.reissueCentralAddress() } },
         onCopy = { address ->
             scope.launch {

@@ -3,13 +3,13 @@ package com.profpay.wallet.presentation.viewmodel.wallet
 import android.content.ContentResolver
 import android.net.Uri
 import android.os.SystemClock
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.profpay.core.common.di.IoDispatcher
 import com.profpay.core.security.lock.AppLockManager
-import com.profpay.core.tron.Tron
 import com.profpay.domain.wallet.ActiveWalletManager
-import com.profpay.domain.wallet.model.local.CentralAddressLocal
+import com.profpay.domain.wallet.model.local.CentralAddressSummary
 import com.profpay.domain.wallet.repository.local.CentralAddressLocalRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CoroutineDispatcher
@@ -21,89 +21,112 @@ import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 @HiltViewModel
-class WalletSystemTRXScreenViewModel
-    @Inject
-    constructor(
-        private val centralAddressLocalRepository: CentralAddressLocalRepository,
-        private val tron: Tron,
-        private val active: ActiveWalletManager,
-        private val lock: AppLockManager,
-        @param:IoDispatcher private val ioDispatcher: CoroutineDispatcher,
-    ) : ViewModel() {
-        internal val reserve = centralAddressLocalRepository
-            .observe()
-            .map { account -> ReserveState(account, account == null && centralAddressLocalRepository.exists()) }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+class WalletSystemTRXScreenViewModel @Inject constructor(
+    private val repository: CentralAddressLocalRepository,
+    private val active: ActiveWalletManager,
+    private val lock: AppLockManager,
+    private val savedState: SavedStateHandle,
+    @param:IoDispatcher private val ioDispatcher: CoroutineDispatcher,
+) : ViewModel() {
+    internal val reserve = repository.observeSummary()
+        .map(::ReserveState)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
-        fun launchDocumentPicker(launch: () -> Unit) {
-            lock.documentLaunched(SystemClock.elapsedRealtime())
+    internal fun launchDocumentPicker(kind: ReserveDocument, launch: () -> Unit): Boolean {
+        val walletId = active.activeWalletId
+        if (walletId <= 0) return false
 
-            try {
-                launch()
-            } catch (error: RuntimeException) {
-                lock.cancelDocumentReturn()
-                throw error
-            }
+        savedState[kind.stateKey] = walletId
+        lock.documentLaunched(SystemClock.elapsedRealtime())
+
+        try {
+            launch()
+        } catch (error: RuntimeException) {
+            savedState.remove<Long>(kind.stateKey)
+            lock.cancelDocumentReturn()
+            throw error
         }
 
-        fun documentReturned() = lock.documentReturned()
-
-        private suspend fun awaitUnlock() {
-            if (lock.requiresUnlock()) lock.isLocked.first { !it }
-        }
-
-        suspend fun createReserve() = withContext(ioDispatcher) {
-            check(!lock.requiresUnlock())
-            val generated = tron.addressUtilities.generateSingleAddress()
-
-            centralAddressLocalRepository.insert(
-                CentralAddressLocal(
-                    address = generated.address,
-                    publicKey = generated.publicKey,
-                    privateKey = generated.privateKey,
-                ),
-            )
-        }
-
-        suspend fun saveBackup(resolver: ContentResolver, uri: Uri) = withContext(ioDispatcher) {
-            awaitUnlock()
-
-            val id = active.activeWalletId
-            val data = centralAddressLocalRepository.exportBackup(id)
-            checkNotNull(resolver.openOutputStream(uri, "wt")).use { it.write(data) }
-
-            val saved = readBackup(resolver, uri)
-            check(saved.contentEquals(data))
-            centralAddressLocalRepository.restoreBackup(id, saved)
-        }
-
-        suspend fun restoreBackup(resolver: ContentResolver, uri: Uri) = withContext(ioDispatcher) {
-            awaitUnlock()
-            val data = readBackup(resolver, uri)
-            check(!lock.requiresUnlock())
-
-            centralAddressLocalRepository.restoreBackup(active.activeWalletId, data)
-        }
-
-        private fun readBackup(resolver: ContentResolver, uri: Uri): ByteArray =
-            checkNotNull(resolver.openInputStream(uri)).use { input ->
-                val buffer = ByteArray(257)
-                var size = 0
-
-                while (size < buffer.size) {
-                    val count = input.read(buffer, size, buffer.size - size)
-                    if (count < 0) break
-                    check(count > 0)
-
-                    size += count
-                }
-                require(size in 1..256)
-
-                buffer.copyOf(size)
-            }
+        return true
     }
 
-internal class ReserveState(
-    val account: CentralAddressLocal?,
-    val unavailable: Boolean,
-)
+    internal fun documentReturned(kind: ReserveDocument): Long? {
+        lock.documentReturned()
+        return savedState.remove<Long>(kind.stateKey)
+    }
+
+    suspend fun createReserve() = withContext(ioDispatcher) {
+        check(!lock.requiresUnlock())
+        repository.create()
+    }
+
+    internal suspend fun saveBackup(
+        resolver: ContentResolver,
+        uri: Uri,
+        selectedWalletId: Long?,
+    ) = withContext(ioDispatcher) {
+        val walletId = awaitSelectedWallet(selectedWalletId)
+        val data = repository.exportBackup(walletId)
+
+        requireUnlockedWallet(walletId)
+        checkNotNull(resolver.openOutputStream(uri, "wt")).use { it.write(data) }
+
+        val saved = readBackup(resolver, uri)
+        check(saved.contentEquals(data))
+
+        requireUnlockedWallet(walletId)
+        repository.verifyBackup(walletId, saved)
+    }
+
+    internal suspend fun restoreBackup(
+        resolver: ContentResolver,
+        uri: Uri,
+        selectedWalletId: Long?,
+    ) = withContext(ioDispatcher) {
+        val walletId = awaitSelectedWallet(selectedWalletId)
+        val data = readBackup(resolver, uri)
+
+        requireUnlockedWallet(walletId)
+        repository.restoreBackup(walletId, data)
+    }
+
+    private suspend fun awaitSelectedWallet(selectedWalletId: Long?): Long {
+        val walletId = selectedWalletId ?: throw ReserveBackupWalletChanged()
+        if (walletId != active.activeWalletId) throw ReserveBackupWalletChanged()
+        if (lock.requiresUnlock()) lock.isLocked.first { !it }
+
+        requireUnlockedWallet(walletId)
+        return walletId
+    }
+
+    private suspend fun requireUnlockedWallet(walletId: Long) {
+        check(!lock.requiresUnlock())
+        if (walletId != active.activeWalletId) throw ReserveBackupWalletChanged()
+    }
+
+    private fun readBackup(resolver: ContentResolver, uri: Uri): ByteArray =
+        checkNotNull(resolver.openInputStream(uri)).use { input ->
+            val buffer = ByteArray(257)
+            var size = 0
+
+            while (size < buffer.size) {
+                val count = input.read(buffer, size, buffer.size - size)
+                if (count < 0) break
+                check(count > 0)
+
+                size += count
+            }
+            require(size in 1..256)
+
+            buffer.copyOf(size)
+        }
+}
+
+internal data class ReserveState(val account: CentralAddressSummary?)
+
+internal enum class ReserveDocument(val stateKey: String) {
+    Save("reserveBackupSaveWallet"),
+    Restore("reserveBackupRestoreWallet"),
+}
+
+internal class ReserveBackupWalletChanged : IllegalStateException()

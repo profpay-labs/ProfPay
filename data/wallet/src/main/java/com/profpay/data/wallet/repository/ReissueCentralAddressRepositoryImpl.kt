@@ -17,9 +17,11 @@ class ReissueCentralAddressRepositoryImpl @Inject constructor(
 ) : ReissueCentralAddressRepository {
 
     override suspend fun changeCentralAddress(): Result<Unit> {
-        val address = tron.addressUtilities.generateSingleAddress()
-
         return try {
+            checkNotNull(centralAddressLocalRepository.get()) { "Восстановите ключ Системного TRX." }
+            val address = tron.addressUtilities.generateSingleAddress()
+
+
             walletRepository.setCentralAddress(
                 CentralAddressParams(
                     address.address,

@@ -20,6 +20,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -27,6 +28,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -35,6 +37,7 @@ import androidx.compose.ui.window.SecureFlagPolicy
 import com.profpay.domain.wallet.model.local.WalletProfileSummary
 import com.profpay.wallet.R
 import com.profpay.wallet.presentation.ui.feature.wallet.walletAddress.AddressSheet
+import com.profpay.wallet.wallet.RevealWalletSeed
 
 private enum class WalletPage { Actions, Manage, Rename, Seed, Delete }
 
@@ -45,25 +48,33 @@ internal fun WalletControlSheet(
     onSelect: () -> Unit,
     onRename: (String) -> Unit,
     onDelete: () -> Unit,
-    loadSeed: suspend () -> String,
+    seedAccess: RevealWalletSeed.Access?,
+    allowsSeed: (RevealWalletSeed.Access) -> Boolean,
+    loadSeed: suspend (RevealWalletSeed.Access) -> String?,
 ) {
     var page by remember(wallet.id) { mutableStateOf(WalletPage.Actions) }
-    val secure = page == WalletPage.Seed
-    val title = when (page) {
+    var requestedAccess by remember(wallet.id) { mutableStateOf<RevealWalletSeed.Access?>(null) }
+    val reveal = requestedAccess?.takeIf { it == seedAccess && allowsSeed(it) }
+    val visiblePage = if (reveal != null) WalletPage.Seed else page
+    val title = when (visiblePage) {
         WalletPage.Actions, WalletPage.Manage -> wallet.name
         WalletPage.Rename -> "Название кошелька"
         WalletPage.Seed -> "Сид-фраза"
         WalletPage.Delete -> "Удалить кошелёк?"
     }
 
+    LaunchedEffect(seedAccess) {
+        if (requestedAccess != seedAccess) requestedAccess = null
+    }
+
     // Защищённое окно создаётся до загрузки слов и уничтожается при выходе.
-    key(wallet.id, secure) {
+    key(wallet.id, reveal) {
         AddressSheet(
             title = title,
             onDismiss = onDismiss,
-            securePolicy = if (secure) SecureFlagPolicy.SecureOn else SecureFlagPolicy.Inherit,
+            securePolicy = if (reveal != null) SecureFlagPolicy.SecureOn else SecureFlagPolicy.Inherit,
         ) {
-            when (page) {
+            when (visiblePage) {
                 WalletPage.Actions -> WalletOptions {
                     WalletAction("Перейти", R.drawable.pp_forward, onClick = onSelect)
                     OptionDivider()
@@ -73,7 +84,13 @@ internal fun WalletControlSheet(
                 WalletPage.Manage -> WalletOptions {
                     WalletAction("Переименовать", R.drawable.pp_edit) { page = WalletPage.Rename }
                     OptionDivider()
-                    WalletAction("Посмотреть сид-фразу", R.drawable.pp_key) { page = WalletPage.Seed }
+                    WalletAction(
+                        title = "Посмотреть сид-фразу",
+                        icon = R.drawable.pp_key,
+                        enabled = seedAccess != null,
+                    ) {
+                        if (seedAccess != null && allowsSeed(seedAccess)) requestedAccess = seedAccess
+                    }
                     OptionDivider()
                     WalletAction("Удалить кошелёк", R.drawable.pp_delete, destructive = true) {
                         page = WalletPage.Delete
@@ -81,7 +98,13 @@ internal fun WalletControlSheet(
                 }
 
                 WalletPage.Rename -> RenameWallet(wallet.name, onRename)
-                WalletPage.Seed -> WalletSeed(loadSeed, onHide = { page = WalletPage.Manage })
+                WalletPage.Seed -> if (reveal != null) {
+                    WalletSeed(
+                        loadSeed = { loadSeed(reveal) },
+                        allowsSeed = { allowsSeed(reveal) },
+                        onHide = { requestedAccess = null },
+                    )
+                }
                 WalletPage.Delete -> ConfirmWalletDeletion(wallet, onDelete) { page = WalletPage.Manage }
             }
         }
@@ -131,13 +154,15 @@ private fun WalletAction(
     title: String,
     @DrawableRes icon: Int,
     destructive: Boolean = false,
+    enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val tint = if (destructive) colors.error else colors.primary
 
     Row(
-        modifier = Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick)
+        modifier = Modifier.fillMaxWidth().alpha(if (enabled) 1f else 0.5f)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .heightIn(min = 68.dp).padding(horizontal = 14.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp),
         verticalAlignment = Alignment.CenterVertically,

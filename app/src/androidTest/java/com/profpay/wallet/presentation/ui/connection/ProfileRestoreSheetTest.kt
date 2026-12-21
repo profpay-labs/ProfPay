@@ -22,12 +22,12 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.profpay.core.network.monitor.ConnectionState
 import com.profpay.domain.transfer.model.WalletHistoryStatus
 import com.profpay.domain.wallet.model.local.TokenLocal
+import com.profpay.wallet.initializer.ProfileRestoreState
 import com.profpay.wallet.presentation.ui.components.custom.CustomTopAppBar
 import com.profpay.wallet.presentation.ui.feature.wallet.walletInfo.HorizontalPagerWalletInfoFeature
 import com.profpay.wallet.presentation.ui.feature.wallet.walletInfo.WalletInfoCardInfoFeature
 import com.profpay.wallet.presentation.ui.theme.WalletNavigationBottomBarTheme
 import com.profpay.wallet.presentation.ui.theme.walletBackdrop
-import com.profpay.wallet.presentation.viewmodel.ProfileRestoreState
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test

@@ -10,6 +10,11 @@ import kotlinx.coroutines.flow.StateFlow
  */
 interface ActiveWalletManager {
 
+    // У каждого выбора свой объект, даже при возврате к тому же кошельку.
+    class Selection(val walletId: Long)
+
+    val activeWalletSelection: StateFlow<Selection>
+
     /**
      * Flow текущего walletId для реактивных подписок.
      */

@@ -64,7 +64,7 @@ class CentralAddressTxHistoryViewModel @Inject constructor(
     @IoDispatcher ioDispatcher: CoroutineDispatcher,
 ) : ViewModel() {
     @OptIn(ExperimentalCoroutinesApi::class)
-    internal val history = centralAddressLocalRepository.observe()
+    internal val history = centralAddressLocalRepository.observeSummary()
         .map { it?.address.orEmpty() to it?.trxBalance }
         .distinctUntilChanged()
         .flatMapLatest { (address, balance) ->

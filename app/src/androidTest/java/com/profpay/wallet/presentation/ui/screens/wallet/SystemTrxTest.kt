@@ -25,6 +25,7 @@ import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
@@ -109,18 +110,17 @@ class SystemTrxTest {
     @Test
     fun replacingAddressNeedsExplicitConfirmationForTheSameAddress() {
         show()
-        val reissue = compose.onNodeWithText("Перевыпустить адрес")
-        reissue.performScrollTo().performClick()
+        tapAboveNavigation("Перевыпустить адрес")
         compose.onNodeWithText("вы потеряете", substring = true).assertIsDisplayed()
         capture("reissue", sheet = true)
         compose.onNodeWithText("Отмена").performClick()
 
-        reissue.performClick()
+        tapAboveNavigation("Перевыпустить адрес")
         compose.runOnIdle { address = "TDemoAxdpXTPkJYmaRRVKPeaYUV91cGnKt" }
         compose.onNodeWithText("Продолжить").assertDoesNotExist()
         compose.runOnIdle { assertTrue(events.isEmpty()) }
 
-        reissue.performClick()
+        tapAboveNavigation("Перевыпустить адрес")
         compose.onNodeWithText("Продолжить").performClick()
         compose.onNodeWithText("Продолжить").assertDoesNotExist()
         compose.runOnIdle { assertEquals(listOf("reissue"), events) }
@@ -200,19 +200,18 @@ class SystemTrxTest {
     }
 
     @Test
-    fun missingKeyKeepsRestoreAvailableAndNeverOffersReplacement() {
-        address = ""
+    fun missingKeyKeepsHistoryAndRestoreAvailableAndNeverOffersReplacement() {
         backupMode = BackupMode.KeyUnavailable
         show(Modifier.size(320.dp, 600.dp), fontScale = 1.3f)
 
-        compose.onNodeWithText("Ключ недоступен").assertIsDisplayed()
+        tapAboveNavigation("История операций")
+        compose.onNodeWithText("Перевыпустить адрес").assertDoesNotExist()
+        compose.onNodeWithText("Ключ недоступен").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Сохранить копию").assertDoesNotExist()
         compose.onNodeWithText("Создать новый адрес").assertDoesNotExist()
-        val restore = compose.onNodeWithText("Восстановить из файла").assertIsDisplayed()
         capture("backup-unavailable")
-
-        restore.performClick()
-        compose.runOnIdle { assertEquals(listOf("open"), events) }
+        tapAboveNavigation("Восстановить из файла")
+        compose.runOnIdle { assertEquals(listOf("history", "open"), events) }
     }
 
     @Test
@@ -270,6 +269,7 @@ class SystemTrxTest {
                             },
                             onBack = { events += "back" },
                             onHistory = { events += "history" },
+                            canReissue = backupMode != BackupMode.KeyUnavailable,
                             onReissue = { events += "reissue" },
                             onCopy = { events += "copy:$it" },
                             onShare = { events += "share:$it" },
@@ -278,6 +278,21 @@ class SystemTrxTest {
                 }
             }
         }
+    }
+
+    private fun tapAboveNavigation(label: String) {
+        val row = compose.onNodeWithText(label).performScrollTo()
+        val navigation = compose.onNodeWithContentDescription("Кошелёк").fetchSemanticsNode().boundsInRoot
+
+        // Плавающая панель перекрывает нижнюю часть области, которую видит performScrollTo.
+        if (row.fetchSemanticsNode().boundsInRoot.bottom >= navigation.top) {
+            compose.onRoot().performTouchInput {
+                swipeUp(startY = height * 0.65f, endY = height * 0.44f)
+            }
+        }
+
+        assertTrue(row.fetchSemanticsNode().boundsInRoot.bottom < navigation.top)
+        row.assertIsDisplayed().performTouchInput { click() }
     }
 
     private fun openCode() {

@@ -46,9 +46,10 @@ internal fun SystemTrxContent(
     modifier: Modifier = Modifier,
     messages: WalletMessages? = null,
     backupActions: (@Composable () -> Unit)? = null,
+    canReissue: Boolean = true,
 ) {
     // При смене адреса закрываем старый QR-код и подтверждение перевыпуска.
-    var sheet by remember(address) { mutableStateOf<SystemTrxSheet?>(null) }
+    var sheet by remember(address, canReissue) { mutableStateOf<SystemTrxSheet?>(null) }
     val ready = address.isNotBlank() && balanceSun != null
     val dismiss = { sheet = null }
 
@@ -90,7 +91,8 @@ internal fun SystemTrxContent(
                 SystemTrxPurposes()
 
                 if (ready) {
-                    SystemTrxManagement(onHistory, onReissue = { sheet = SystemTrxSheet.Reissue })
+                    val reissue = if (canReissue) ({ sheet = SystemTrxSheet.Reissue }) else null
+                    SystemTrxManagement(onHistory, onReissue = reissue)
                     backupActions?.invoke()
                 }
             }

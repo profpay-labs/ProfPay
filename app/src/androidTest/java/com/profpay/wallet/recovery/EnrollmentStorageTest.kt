@@ -21,6 +21,8 @@ import com.profpay.core.database.TRANSFER_RESERVATION_MIGRATION
 import com.profpay.core.database.WALLET_SYNC_MIGRATION
 import com.profpay.core.database.entities.wallet.CentralAddressEntity
 import com.profpay.core.database.entities.wallet.TransactionEntity
+import com.profpay.core.database.entities.wallet.TransactionStatusCode
+import com.profpay.core.database.entities.wallet.TransactionType
 import com.profpay.core.network.monitor.NetworkMonitor
 import com.profpay.core.security.CryptoManager
 import com.profpay.core.security.InstallationSecret
@@ -64,6 +66,7 @@ import com.profpay.wallet.initializer.AppInitializer
 import com.profpay.wallet.initializer.ProfileMergeAttempts
 import com.profpay.wallet.initializer.RestoreLocalProfile
 import com.profpay.wallet.security.EmergencyProtection
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
@@ -131,9 +134,9 @@ class EnrollmentStorageTest {
         override suspend fun resolveHex(walletAddress: WalletAddressLocal) = ByteUtils.toHex(resolve(walletAddress))
     }
 
-    private fun reserve(database: AppDatabase) = CentralAddressLocalRepositoryImpl(
+    private fun reserve(database: AppDatabase, keyManager: CryptoManager = crypto) = CentralAddressLocalRepositoryImpl(
         database.getCentralAddressDao(),
-        ReserveKeyStorage(crypto, tron),
+        ReserveKeyStorage(keyManager, tron),
         AddressLocalRepositoryImpl(addresses),
         keys,
     )
@@ -528,17 +531,55 @@ class EnrollmentStorageTest {
         assertEquals(BigInteger.TEN, source.get()?.trxBalance)
 
         val backup = source.exportBackup(first)
+        assertTrue(backup.copyOfRange(0, 12).decodeToString() == "ProfPayTRX1|")
+        source.verifyBackup(first, backup)
         val corrupted = backup.copyOf()
         corrupted[corrupted.lastIndex] = (corrupted.last().toInt() xor 1).toByte()
         assertTrue(runCatching { source.restoreBackup(second, backup) }.isFailure)
         assertTrue(runCatching { source.restoreBackup(first, corrupted) }.isFailure)
 
+        val transfers = db.getTransactionsDao()
+        val tx = TransactionEntity(
+            txId = UUID.randomUUID().toString(),
+            receiverAddressId = null,
+            receiverAddress = old.address,
+            senderAddressId = null,
+            senderAddress = "fixture",
+            walletId = 0,
+            tokenName = "TRX",
+            amount = BigInteger.TEN,
+            timestamp = 1L,
+            status = "SUCCESS",
+            type = TransactionType.CENTRAL_ADDRESS.index,
+            statusCode = TransactionStatusCode.SUCCESS.index,
+        )
+        transfers.insertRow(tx)
+
+        var decryptions = 0
+        val observed = reserve(db, object : CryptoManager by crypto {
+            override fun decrypt(alias: String, iv: ByteArray, cipherText: ByteArray): ByteArray {
+                decryptions++
+                return crypto.decrypt(alias, iv, cipherText)
+            }
+        })
+        assertTrue(observed.observeSummary().first()?.keyAvailable == true)
+
         crypto.deleteKey("profpay.reserve.v1:" + old.address)
+        val unavailable = checkNotNull(observed.observeSummary().first())
+        assertFalse(unavailable.keyAvailable)
+        assertEquals(old.address, unavailable.address)
+        assertEquals(BigInteger.TEN, unavailable.trxBalance)
+        assertEquals(0, decryptions)
+        assertEquals(tx, transfers.getTransactionByTxId(tx.txId).copy(transactionId = null))
         assertTrue(source.get() == null)
         assertTrue(source.exists())
+        assertTrue(runCatching { source.verifyBackup(first, backup) }.isFailure)
+        assertFalse(crypto.hasKey("profpay.reserve.v1:" + old.address))
 
         source.restoreBackup(first, backup)
 
+        assertTrue(observed.observeSummary().first()?.keyAvailable == true)
+        assertEquals(tx, transfers.getTransactionByTxId(tx.txId).copy(transactionId = null))
         assertTrue(source.get()?.privateKey == old.privateKey)
         assertEquals(BigInteger.TEN, source.get()?.trxBalance)
         assertEquals(saved.centralId, dao.getCentralAddress()?.centralId)
@@ -631,13 +672,36 @@ class EnrollmentStorageTest {
     }
 
     @Test
-    fun missingProfileIsRebuiltAfterLostResponseWithSameInstallationId() = runBlocking {
+    fun profileRecoveryKeepsInstallationAfterLostResponseAndRelock() = runBlocking {
         val id = storage.insertNewCryptoAddresses(wallet())
+        val rows = addresses.getWalletAddresses(id)
+        val root = rows.single { it.isGeneralAddress }
         val name = UUID.randomUUID().toString()
         val prefs = context.getSharedPreferences(name, Context.MODE_PRIVATE)
         val reserve = reserve(db)
         val pin = Mockito.mock(PinManager::class.java)
         Mockito.`when`(pin.hasPin()).thenReturn(false)
+        val lock = AppLockManager(pin).apply { unlock() }
+
+        val system = tron.generateSingleAddress()
+        aliases.add("profpay.reserve.v1:" + system.address)
+        reserve.insert(CentralAddressLocal(address = system.address, publicKey = system.publicKey, privateKey = system.privateKey))
+
+        val tx = TransactionEntity(
+            txId = UUID.randomUUID().toString(),
+            receiverAddressId = root.addressId,
+            receiverAddress = root.address,
+            senderAddressId = null,
+            senderAddress = system.address,
+            walletId = id,
+            tokenName = "TRX",
+            amount = BigInteger.TEN,
+            timestamp = 1L,
+            status = "SUCCESS",
+            type = 0,
+            statusCode = 1,
+        )
+        db.getTransactionsDao().insertRow(tx)
 
         check(prefs.edit().putString(PrefKeys.DEVICE_TOKEN, profile.deviceToken).commit())
         val attempts = mutableListOf<String>()
@@ -660,6 +724,10 @@ class EnrollmentStorageTest {
                 assertEquals(128, sign(root, "challenge".encodeToByteArray()).length)
 
                 if (attempts.size == 1) throw IOException()
+                if (attempts.size == 2) {
+                    lock.lock()
+                    lock.unlock()
+                }
 
                 return this@EnrollmentStorageTest.profile.copy(appId = profile.appId)
             }
@@ -670,22 +738,30 @@ class EnrollmentStorageTest {
 
             return RestoreLocalProfile(
                 init, state, storage, profiles, AddressLocalRepositoryImpl(addresses), reserve,
-                keys, service, tron, AppLockManager(pin), prefs, Dispatchers.IO,
+                keys, service, tron, lock, prefs, Dispatchers.IO,
                 installationSecret(),
                 ProfileMergeAttempts(prefs),
             )
         }
 
         try {
-            val failure = runCatching { recovery().invoke() }.exceptionOrNull()
+            val originalSession = checkNotNull(lock.unlockedSession.value)
+            val failure = runCatching { recovery().synchronize(originalSession) }.exceptionOrNull()
             assertTrue(failure?.javaClass?.simpleName, failure is IOException)
             assertFalse(profiles.exists())
 
-            recovery().invoke()
+            val relocked = runCatching { recovery().synchronize(originalSession) }.exceptionOrNull()
+            assertTrue(relocked is CancellationException)
+            assertFalse(profiles.exists())
 
-            assertEquals(2, attempts.size)
-            assertEquals(attempts.first(), attempts.last())
+            recovery().synchronize(checkNotNull(lock.unlockedSession.value))
+
+            assertEquals(3, attempts.size)
+            assertEquals(1, attempts.distinct().size)
             assertEquals(AppState.Registered(10, attempts.first(), 1), state.getAppState())
+            assertEquals(rows, addresses.getWalletAddresses(id))
+            assertEquals(system.address, reserve.get()?.address)
+            assertEquals(BigInteger.TEN, db.getTransactionsDao().events(tx.txId, id).single().amount)
         } finally {
             context.deleteSharedPreferences(name)
         }

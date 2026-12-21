@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -37,8 +36,12 @@ import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.test.platform.app.InstrumentationRegistry
 import com.profpay.core.network.monitor.ConnectionState
+import com.profpay.core.security.lock.AppLockManager
+import com.profpay.domain.security.repository.PinManager
+import com.profpay.domain.wallet.ActiveWalletManager
 import com.profpay.domain.wallet.model.local.WalletProfileSummary
 import com.profpay.wallet.presentation.ui.components.custom.LocalBottomPadding
 import com.profpay.wallet.presentation.ui.connection.ConnectionHost
@@ -49,10 +52,12 @@ import com.profpay.wallet.presentation.ui.screens.createOrRecoveryWallet.Recover
 import com.profpay.wallet.presentation.ui.screens.createOrRecoveryWallet.TitleCreateOrRecoveryWalletFeature
 import com.profpay.wallet.presentation.ui.theme.WalletNavigationBottomBarTheme
 import com.profpay.wallet.presentation.viewmodel.createorrecovery.WalletCreationState
+import com.profpay.wallet.wallet.RevealWalletSeed
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import org.mockito.Mockito
 import java.io.File
 
 class WalletSystemTest {
@@ -66,7 +71,8 @@ class WalletSystemTest {
     )
     private var dark by mutableStateOf(false)
     private var connection by mutableStateOf(ConnectionState())
-    private var active by mutableLongStateOf(1L)
+    private var selection by mutableStateOf(ActiveWalletManager.Selection(1L))
+    private val lock = AppLockManager(Mockito.mock(PinManager::class.java)).apply { unlock() }
     private val events = mutableListOf<String>()
 
     @Test
@@ -172,16 +178,16 @@ class WalletSystemTest {
         capture("offline-expanded", sheet = true)
         compose.onNodeWithText("Проверить связь").performClick()
 
-        manage("Wallet 2")
+        manage("Wallet 1")
         compose.onNodeWithText("Посмотреть сид-фразу").performClick()
-        compose.onNodeWithText("Скрыть сид-фразу").assertExists()
-        compose.runOnIdle { assertEquals(listOf("reveal:2"), events) }
+        compose.onNodeWithText("Скопировать").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(listOf("reveal:1"), events) }
     }
 
     @Test
     fun secretIsRequestedOnDemandAndDiscardedWhenHidden() {
         show()
-        manage("Wallet 2")
+        manage("Wallet 1")
         compose.runOnIdle { assertTrue(events.isEmpty()) }
         compose.onNodeWithText("Посмотреть сид-фразу").performClick()
         compose.onNodeWithText("Скопировать").assertIsDisplayed().performClick()
@@ -196,7 +202,45 @@ class WalletSystemTest {
 
         compose.onNodeWithText("Скопировать").assertDoesNotExist()
         compose.onNodeWithContentDescription("Закрыть").performClick()
-        compose.runOnIdle { assertEquals(listOf("reveal:2"), events) }
+        compose.runOnIdle { assertEquals(listOf("reveal:1"), events) }
+    }
+
+    @Test
+    fun switchingWalletClosesTheSeedAndTheOldWalletCannotOpenIt() {
+        show()
+        manage("Wallet 1")
+        compose.onNodeWithText("Посмотреть сид-фразу").performClick()
+        compose.onNodeWithText("Скопировать").assertIsDisplayed()
+
+        compose.runOnIdle { selection = ActiveWalletManager.Selection(2L) }
+
+        compose.onNodeWithText("Скопировать").assertDoesNotExist()
+        compose.onNodeWithText("Посмотреть сид-фразу").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("Закрыть").performClick()
+
+        manage("Wallet 2")
+        compose.onNodeWithText("Посмотреть сид-фразу").performClick()
+        compose.onNodeWithText("Скопировать").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(listOf("reveal:1", "reveal:2"), events) }
+    }
+
+    @Test
+    fun lockingClosesTheSeedAndUnlockingRequiresAnotherExplicitRequest() {
+        show()
+        manage("Wallet 1")
+        compose.onNodeWithText("Посмотреть сид-фразу").performClick()
+        compose.onNodeWithText("Скопировать").assertIsDisplayed()
+
+        compose.runOnIdle { lock.lock() }
+        compose.onNodeWithText("Скопировать").assertDoesNotExist()
+        compose.onNodeWithText("Посмотреть сид-фразу").assertIsNotEnabled()
+
+        compose.runOnIdle { lock.unlock() }
+        compose.onNodeWithText("Скопировать").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(listOf("reveal:1"), events) }
+        compose.onNodeWithText("Посмотреть сид-фразу").performClick()
+        compose.onNodeWithText("Скопировать").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(listOf("reveal:1", "reveal:1"), events) }
     }
 
     @Test
@@ -326,19 +370,21 @@ class WalletSystemTest {
         },
     ) {
         compose.setContent {
+            val session by lock.unlockedSession.collectAsStateWithLifecycle()
+
             WalletNavigationBottomBarTheme(compose.activity, dark) {
                 ConnectionHost(connection, {}) {
                     Scaffold(modifier.testTag("wallet"), bottomBar = { WalletBottomBar(BottomBarTab.Profile) {} }) { padding ->
                         CompositionLocalProvider(LocalBottomPadding provides padding.calculateBottomPadding().value) {
                             WalletSystemContent(
                                 wallets = wallets,
-                                currentId = active,
+                                currentId = selection.walletId,
                                 onBack = { events += "back" },
                                 onCreate = { events += "create" },
                                 onRecover = { events += "recover" },
                                 onSelected = { events += "opened" },
                                 select = { id ->
-                                    active = id
+                                    selection = ActiveWalletManager.Selection(id)
                                     events += "select:$id"
                                 },
                                 rename = { id, name ->
@@ -349,7 +395,9 @@ class WalletSystemTest {
                                     events += "delete:$id"
                                     wallets = wallets.filterNot { it.id == id }
                                 },
-                                loadSeed = loadSeed,
+                                seedAccess = session?.let { RevealWalletSeed.Access(selection, it) },
+                                allowsSeed = { it.selection === selection && it.session === lock.unlockedSession.value },
+                                loadSeed = { loadSeed(it.walletId) },
                             )
                         }
                     }

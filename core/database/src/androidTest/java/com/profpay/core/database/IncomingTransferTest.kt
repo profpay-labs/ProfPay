@@ -216,7 +216,7 @@ class IncomingTransferTest {
         reserves.insertNewCentralAddress(second)
 
         assertEquals(first.address, reserves.getCentralAddress()?.address)
-        assertEquals(first.address, reserves.getCentralAddressFlow().first()?.address)
+        assertEquals(first.address, reserves.observeMetadata("profpay.reserve.v1:").first()?.address)
         assertEquals(first.address, sync.central())
         assertEquals(first.address, sync.observeCentral().first())
 

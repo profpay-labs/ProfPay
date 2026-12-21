@@ -18,6 +18,7 @@ import com.profpay.wallet.presentation.ui.feature.wallet.walletSystem.AddWalletS
 import com.profpay.wallet.presentation.ui.feature.wallet.walletSystem.WalletCards
 import com.profpay.wallet.presentation.ui.feature.wallet.walletSystem.WalletControlSheet
 import com.profpay.wallet.presentation.viewmodel.wallet.WalletSystemViewModel
+import com.profpay.wallet.wallet.RevealWalletSeed
 import kotlinx.coroutines.launch
 import java.io.IOException
 
@@ -31,6 +32,7 @@ fun WalletSystemScreen(
 ) {
     val wallets by viewModel.walletList.collectAsStateWithLifecycle()
     val currentId by viewModel.currentWalletId.collectAsStateWithLifecycle()
+    val seedAccess by viewModel.seedReveal.access.collectAsStateWithLifecycle(initialValue = null)
 
     WalletSystemContent(
         wallets = wallets,
@@ -42,7 +44,9 @@ fun WalletSystemScreen(
         select = viewModel::selectWallet,
         rename = viewModel::renameWallet,
         delete = viewModel::deleteWallet,
-        loadSeed = viewModel::getSeedPhrase,
+        seedAccess = seedAccess,
+        allowsSeed = viewModel.seedReveal::allows,
+        loadSeed = viewModel.seedReveal::invoke,
     )
 }
 
@@ -57,7 +61,9 @@ internal fun WalletSystemContent(
     select: suspend (Long) -> Unit,
     rename: suspend (Long, String) -> Unit,
     delete: suspend (Long) -> Unit,
-    loadSeed: suspend (Long) -> String,
+    seedAccess: RevealWalletSeed.Access?,
+    allowsSeed: (RevealWalletSeed.Access) -> Boolean,
+    loadSeed: suspend (RevealWalletSeed.Access) -> String?,
 ) {
     val messages = rememberWalletMessages()
     val scope = rememberCoroutineScope()
@@ -118,6 +124,8 @@ internal fun WalletSystemContent(
         onSelect = { open(wallet.id) },
         onRename = { name -> perform { rename(wallet.id, name) } },
         onDelete = { perform { delete(wallet.id) } },
-        loadSeed = { loadSeed(wallet.id) },
+        seedAccess = seedAccess?.takeIf { it.walletId == wallet.id && wallet.id == currentId },
+        allowsSeed = allowsSeed,
+        loadSeed = loadSeed,
     )
 }

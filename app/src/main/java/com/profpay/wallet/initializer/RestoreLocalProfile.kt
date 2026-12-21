@@ -7,6 +7,7 @@ import com.profpay.core.crypto.EcdsaSigner
 import com.profpay.core.crypto.util.ByteUtils
 import com.profpay.core.security.InstallationSecret
 import com.profpay.core.security.lock.AppLockManager
+import com.profpay.core.security.lock.AppLockManager.UnlockedSession
 import com.profpay.core.tron.api.TronAddressApi
 import com.profpay.domain.security.PrivateKeyProvider
 import com.profpay.domain.user.model.AppState
@@ -28,7 +29,10 @@ import com.profpay.domain.wallet.repository.local.CentralAddressLocalRepository
 import com.profpay.wallet.PrefKeys
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -54,11 +58,14 @@ class RestoreLocalProfile @Inject constructor(
     private var checkedAppId: String? = null
     private var checkedReserve: String? = null
 
-    suspend operator fun invoke() = synchronize()
-
-    suspend fun synchronize(recoveryCode: String? = null, force: Boolean = false) = withContext(io) {
+    suspend fun synchronize(
+        session: UnlockedSession? = lockManager.unlockedSession.value,
+        recoveryCode: String? = null,
+        force: Boolean = false,
+    ) = withContext(io) {
         mutex.withLock {
-            if (lockManager.requiresUnlock()) return@withLock
+            if (session == null) return@withLock
+            ensureSession(session)
 
             val roots = addresses.getAllGeneralAddresses().sortedBy { it.walletId }
             if (roots.isEmpty()) return@withLock
@@ -67,10 +74,22 @@ class RestoreLocalProfile @Inject constructor(
             val reserve = centralAddresses.get()?.address
             if (!force && checkedAppId == appId && checkedReserve == reserve && profiles.exists()) return@withLock
 
-            for (root in roots) storage.repairIncompleteWallet(root.walletId)
+            for (root in roots) {
+                ensureSession(session)
+                storage.repairIncompleteWallet(root.walletId)
+            }
 
             val registered = state.getAppState() as? AppState.Registered
-            val verified = verify(appId, roots, pending = null, expectedOwner = registered?.userId, recoveryCode = recoveryCode)
+            val verified = verify(
+                appId,
+                roots,
+                pending = null,
+                expectedOwner = registered?.userId,
+                recoveryCode = recoveryCode,
+                session = session,
+            )
+
+            ensureSession(session)
             profiles.create(verified)
             checkedAppId = verified.appId
             checkedReserve = reserve
@@ -131,12 +150,17 @@ class RestoreLocalProfile @Inject constructor(
         expectedOwner: Long?,
         recoveryCode: String? = null,
         mergeToken: String? = null,
+        session: UnlockedSession? = null,
     ): UserProfile {
         val token = initializer.deviceToken() ?: throw DeviceUnavailable()
         val local = mutableMapOf<String, WalletAddressLocal>()
 
+        suspend fun ensureKeyAccess() {
+            if (session != null) ensureSession(session) else check(!lockManager.requiresUnlock())
+        }
+
         suspend fun proof(row: WalletAddressLocal): AddressForRestore {
-            check(!lockManager.requiresUnlock())
+            ensureKeyAccess()
 
             val address = prepareAddress(row.address, privateKeys.resolve(row), "wallet")
             check(local.putIfAbsent(address.address, row) == null)
@@ -172,6 +196,8 @@ class RestoreLocalProfile @Inject constructor(
             wallets.add(WalletForRestore(AddressForRestore(root.address, root.publicKey), sots))
         }
 
+        if (session != null) ensureSession(session)
+
         val central = centralAddresses.get()
         val reserve = central?.let { prepareAddress(it.address, ByteUtils.parseHex(it.privateKey), "central") }
         val profile = LocalProfileForRestore(
@@ -187,8 +213,10 @@ class RestoreLocalProfile @Inject constructor(
             mergeToken = mergeToken,
         )
 
+        if (session != null) ensureSession(session)
+
         return remote.restore(mergeAttempts.attach(profile)) { address, message ->
-            check(!lockManager.requiresUnlock())
+            ensureKeyAccess()
 
             val key = when {
                 central != null && address == reserve?.address -> central.privateKey
@@ -200,6 +228,13 @@ class RestoreLocalProfile @Inject constructor(
             }
 
             EcdsaSigner.sign(message, key).toHex()
+        }
+    }
+
+    private suspend fun ensureSession(session: UnlockedSession) {
+        currentCoroutineContext().ensureActive()
+        if (lockManager.unlockedSession.value !== session) {
+            throw CancellationException("Profile recovery session ended")
         }
     }
 

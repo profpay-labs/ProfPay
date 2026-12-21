@@ -23,6 +23,23 @@ class ReserveKeyStorage @Inject constructor(
 
     fun isEncrypted(value: String): Boolean = value.startsWith(PREFIX)
 
+    internal fun keyAvailable(address: String, encrypted: Boolean, storedLength: Int): Boolean =
+        if (encrypted) {
+            storedLength == PREFIX.length + ENCODED_SIZE && crypto.hasKey(PREFIX + address)
+        } else {
+            storedLength == KEY_HEX_SIZE
+        }
+
+    internal fun generate(): CentralAddressLocal {
+        val generated = tron.generateSingleAddress()
+
+        return CentralAddressLocal(
+            address = generated.address,
+            publicKey = generated.publicKey,
+            privateKey = generated.privateKey,
+        )
+    }
+
     fun encrypt(address: String, privateKey: String): String {
         val raw = ByteUtils.parseHex(privateKey)
 
@@ -119,10 +136,12 @@ class ReserveKeyStorage @Inject constructor(
         }
     }
 
-    private companion object {
+    internal companion object {
         const val PREFIX = "profpay.reserve.v1:"
-        const val FORMAT = "ProfPayTRX1"
-        const val IV_SIZE = 12
-        const val ENCRYPTED_SIZE = IV_SIZE + 32 + 16
+        private const val FORMAT = "ProfPayTRX1"
+        private const val IV_SIZE = 12
+        private const val ENCRYPTED_SIZE = IV_SIZE + 32 + 16
+        private const val ENCODED_SIZE = (ENCRYPTED_SIZE + 2) / 3 * 4
+        private const val KEY_HEX_SIZE = 64
     }
 }

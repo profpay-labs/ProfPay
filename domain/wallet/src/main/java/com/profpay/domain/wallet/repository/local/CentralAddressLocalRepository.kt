@@ -1,6 +1,7 @@
 package com.profpay.domain.wallet.repository.local
 
 import com.profpay.domain.wallet.model.local.CentralAddressLocal
+import com.profpay.domain.wallet.model.local.CentralAddressSummary
 import java.math.BigInteger
 import kotlinx.coroutines.flow.Flow
 
@@ -13,7 +14,11 @@ interface CentralAddressLocalRepository {
 
     suspend fun exportBackup(walletId: Long): ByteArray
 
+    suspend fun verifyBackup(walletId: Long, backup: ByteArray)
+
     suspend fun restoreBackup(walletId: Long, backup: ByteArray)
+
+    suspend fun create()
 
     /**
      * Вставить новый центральный адрес.
@@ -27,9 +32,9 @@ interface CentralAddressLocalRepository {
     suspend fun get(): CentralAddressLocal?
 
     /**
-     * Наблюдать за центральным адресом.
+     * Данные для экрана и истории без приватного ключа.
      */
-    fun observe(): Flow<CentralAddressLocal?>
+    fun observeSummary(): Flow<CentralAddressSummary?>
 
     /**
      * Обновить баланс TRX.

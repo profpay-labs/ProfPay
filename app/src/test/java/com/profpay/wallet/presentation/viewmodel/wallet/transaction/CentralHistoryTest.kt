@@ -4,7 +4,7 @@ import androidx.lifecycle.viewModelScope
 import com.profpay.domain.wallet.model.TransactionStatusCode
 import com.profpay.domain.wallet.model.TransactionSummary
 import com.profpay.domain.wallet.model.TransactionType
-import com.profpay.domain.wallet.model.local.CentralAddressLocal
+import com.profpay.domain.wallet.model.local.CentralAddressSummary
 import com.profpay.domain.wallet.repository.local.CentralAddressLocalRepository
 import com.profpay.domain.wallet.repository.local.TransactionLocalRepository
 import com.profpay.wallet.presentation.ui.feature.wallet.transaction.historyAmount
@@ -76,12 +76,12 @@ class CentralHistoryTest {
         var model: CentralAddressTxHistoryViewModel? = null
 
         try {
-            val address = CentralAddressLocal(address = "central", publicKey = "", privateKey = "", trxBalance = BigInteger.ONE)
-            val account = MutableStateFlow<CentralAddressLocal?>(address)
+            val address = CentralAddressSummary(address = "central", trxBalance = BigInteger.ONE, keyAvailable = false)
+            val account = MutableStateFlow<CentralAddressSummary?>(address)
             val incoming = MutableStateFlow(listOf(tx))
             val addresses = mockk<CentralAddressLocalRepository>()
             val transfers = mockk<TransactionLocalRepository>()
-            every { addresses.observe() } returns account
+            every { addresses.observeSummary() } returns account
             every { transfers.observeByAddressAndToken(0, any(), "TRX", true, true) } returns flowOf(emptyList())
             every { transfers.observeByAddressAndToken(0, "central", "TRX", false, true) } returns incoming
             every { transfers.observeByAddressAndToken(0, "new", "TRX", false, true) } returns flowOf(emptyList())

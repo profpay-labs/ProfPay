@@ -38,6 +38,21 @@ interface CentralAddressDao {
         privateKey: String,
     )
 
-    @Query("SELECT * FROM central_address ORDER BY central_id LIMIT 1")
-    fun getCentralAddressFlow(): Flow<CentralAddressEntity?>
+    @Query(
+        """
+        SELECT address, balance,
+               substr(private_key, 1, length(:encryptedPrefix)) = :encryptedPrefix AS encrypted,
+               length(private_key) AS storedKeyLength
+        FROM central_address
+        ORDER BY central_id LIMIT 1
+        """,
+    )
+    fun observeMetadata(encryptedPrefix: String): Flow<CentralAddressMetadata?>
 }
+
+data class CentralAddressMetadata(
+    val address: String,
+    val balance: BigInteger,
+    val encrypted: Boolean,
+    val storedKeyLength: Int,
+)

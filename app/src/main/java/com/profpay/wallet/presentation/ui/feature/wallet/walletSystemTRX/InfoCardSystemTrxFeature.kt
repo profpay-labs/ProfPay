@@ -66,16 +66,18 @@ internal fun SystemTrxPurposes(modifier: Modifier = Modifier) {
 }
 
 @Composable
-internal fun SystemTrxManagement(onHistory: () -> Unit, onReissue: () -> Unit, modifier: Modifier = Modifier) {
+internal fun SystemTrxManagement(onHistory: () -> Unit, onReissue: (() -> Unit)?, modifier: Modifier = Modifier) {
     ReserveGroup(modifier) {
         ReserveRow("История операций", R.drawable.pp_history, onClick = onHistory)
-        ReserveDivider()
-        ReserveRow(
-            title = "Перевыпустить адрес",
-            icon = R.drawable.pp_refresh,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            onClick = onReissue,
-        )
+        if (onReissue != null) {
+            ReserveDivider()
+            ReserveRow(
+                title = "Перевыпустить адрес",
+                icon = R.drawable.pp_refresh,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                onClick = onReissue,
+            )
+        }
     }
 }
 

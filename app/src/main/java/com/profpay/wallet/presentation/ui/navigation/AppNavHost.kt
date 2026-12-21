@@ -28,6 +28,7 @@ import com.profpay.core.network.monitor.NetworkMonitor
 import com.profpay.domain.user.model.AppState
 import com.profpay.wallet.PrefKeys
 import com.profpay.wallet.notification.NotificationOpenViewModel
+import com.profpay.wallet.initializer.ProfileRestoreState
 import com.profpay.wallet.presentation.ui.components.custom.PrismError
 import com.profpay.wallet.presentation.ui.connection.ConnectionHost
 import com.profpay.wallet.presentation.ui.feature.settings.ProfileRecoveryFileDialog
@@ -39,7 +40,6 @@ import com.profpay.wallet.presentation.ui.screens.lockScreen.LockScreen
 import com.profpay.wallet.presentation.ui.shared.sharedPref
 import com.profpay.wallet.presentation.viewmodel.AppStateUiState
 import com.profpay.wallet.presentation.viewmodel.AppStateViewModel
-import com.profpay.wallet.presentation.viewmodel.ProfileRestoreState
 import com.profpay.wallet.presentation.viewmodel.pinlock.LockState
 import com.profpay.wallet.presentation.viewmodel.pinlock.PinLockViewModel
 

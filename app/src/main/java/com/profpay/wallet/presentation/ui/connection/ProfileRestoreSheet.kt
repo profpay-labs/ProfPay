@@ -58,10 +58,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.profpay.wallet.R
+import com.profpay.wallet.initializer.ProfileRestoreState
 import com.profpay.wallet.presentation.ui.components.custom.swipeGradient
 import com.profpay.wallet.presentation.ui.theme.isGraphite
 import com.profpay.wallet.presentation.ui.theme.listTitle
-import com.profpay.wallet.presentation.viewmodel.ProfileRestoreState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.time.Duration.Companion.milliseconds

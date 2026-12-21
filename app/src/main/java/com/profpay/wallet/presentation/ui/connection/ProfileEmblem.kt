@@ -29,8 +29,8 @@ import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import com.profpay.wallet.R
+import com.profpay.wallet.initializer.ProfileRestoreState
 import com.profpay.wallet.presentation.ui.theme.isGraphite
-import com.profpay.wallet.presentation.viewmodel.ProfileRestoreState
 
 @Composable
 internal fun ProfileEmblem(state: ProfileRestoreState, modifier: Modifier = Modifier) {

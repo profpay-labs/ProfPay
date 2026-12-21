@@ -1,8 +1,6 @@
 package com.profpay.wallet.presentation.viewmodel.wallet
 
 import androidx.lifecycle.viewModelScope
-import com.profpay.core.security.CryptoManager
-import com.profpay.core.tron.api.TronAddressApi
 import com.profpay.domain.user.model.local.UserProfile
 import com.profpay.domain.wallet.ActiveWalletManager
 import com.profpay.domain.wallet.model.RecoveredAddressData
@@ -10,7 +8,6 @@ import com.profpay.domain.wallet.model.RecoveryResult
 import com.profpay.domain.wallet.model.local.WalletCipherData
 import com.profpay.domain.wallet.model.local.WalletProfileSummary
 import com.profpay.domain.wallet.repository.WalletCreationRepository
-import com.profpay.domain.wallet.repository.local.AddressLocalRepository
 import com.profpay.domain.wallet.repository.local.WalletProfileLocalRepository
 import com.profpay.wallet.initializer.RestoreLocalProfile
 import com.profpay.wallet.presentation.viewmodel.createorrecovery.WalletAddedViewModel
@@ -19,7 +16,6 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
-import kotlin.test.assertFailsWith
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -33,7 +29,6 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.jupiter.api.AfterEach
-import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.BeforeEach
@@ -43,10 +38,7 @@ import org.junit.jupiter.api.Test
 class WalletSystemViewModelTest {
     private val dispatcher = StandardTestDispatcher()
     private val wallets = mockk<WalletProfileLocalRepository>()
-    private val addresses = mockk<AddressLocalRepository>()
     private val manager = mockk<ActiveWalletManager>()
-    private val tron = mockk<TronAddressApi>()
-    private val crypto = mockk<CryptoManager>()
     private val active = MutableStateFlow(1L)
     private lateinit var model: WalletSystemViewModel
 
@@ -59,7 +51,7 @@ class WalletSystemViewModelTest {
         every { manager.activeWalletIdFlow } returns active
         coEvery { manager.setActiveWallet(any()) } answers { active.value = firstArg() }
 
-        model = WalletSystemViewModel(wallets, addresses, manager, tron, dispatcher, crypto)
+        model = WalletSystemViewModel(wallets, manager, mockk())
     }
 
     @AfterEach
@@ -156,17 +148,5 @@ class WalletSystemViewModelTest {
         assertEquals(WalletCreationState.Saved(needsSelection = false), recovery.creation.value)
         assertEquals(9L, active.value)
         recovery.viewModelScope.cancel()
-    }
-
-    @Test
-    fun failedDecodingClearsTemporaryBytes() = runTest(dispatcher) {
-        val bytes = byteArrayOf(1, 2)
-        coEvery { addresses.getGeneralAddressByWalletId(2) } returns "address"
-        coEvery { wallets.getCipherData(2) } returns WalletCipherData(byteArrayOf(), byteArrayOf())
-        every { crypto.decrypt("address", any(), any()) } returns bytes
-        every { tron.getSeedPhraseByEntropy(any()) } throws IllegalArgumentException()
-
-        assertFailsWith<IllegalArgumentException> { model.getSeedPhrase(2) }
-        assertArrayEquals(byteArrayOf(0, 0), bytes)
     }
 }

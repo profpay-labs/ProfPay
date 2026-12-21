@@ -10,8 +10,13 @@ import javax.inject.Singleton
 class AppLockManager @Inject constructor(
     private val pinManager: PinManager,
 ) {
+    class UnlockedSession internal constructor()
+
     private val _isLocked = MutableStateFlow(true)
     val isLocked = _isLocked.asStateFlow()
+
+    private val _unlockedSession = MutableStateFlow<UnlockedSession?>(null)
+    val unlockedSession = _unlockedSession.asStateFlow()
 
     // Только в памяти процесса. Запуск и результат приходят в главном потоке Activity.
     private var pickerStartedAt: Long? = null
@@ -19,12 +24,13 @@ class AppLockManager @Inject constructor(
 
     fun lock() {
         cancelDocumentReturn()
-        _isLocked.value = true
+        closeSession()
     }
 
     fun unlock() {
         cancelDocumentReturn()
         _isLocked.value = false
+        if (_unlockedSession.value == null) _unlockedSession.value = UnlockedSession()
     }
 
     fun documentLaunched(elapsedMillis: Long) {
@@ -46,6 +52,11 @@ class AppLockManager @Inject constructor(
     fun onBackground() {
         // Пока открыт проводник, ключи для подписи тоже заблокированы.
         if (_isLocked.value || pickerReturned) cancelDocumentReturn()
+        closeSession()
+    }
+
+    private fun closeSession() {
+        _unlockedSession.value = null
         _isLocked.value = true
     }
 

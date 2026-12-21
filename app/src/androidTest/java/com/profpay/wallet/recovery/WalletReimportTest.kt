@@ -22,12 +22,14 @@ import com.profpay.core.database.entities.wallet.TransactionEntity
 import com.profpay.core.database.entities.wallet.WalletSync
 import com.profpay.core.network.monitor.NetworkMonitor
 import com.profpay.core.security.KeystoreCryptoManager
+import com.profpay.core.security.lock.AppLockManager
 import com.profpay.core.tron.impl.AddressUtilitiesImpl
 import com.profpay.core.tron.model.AddressGenerateResult
 import com.profpay.data.wallet.repository.WalletCreationRepositoryImpl
 import com.profpay.data.wallet.repository.WalletGenerationRepositoryImpl
 import com.profpay.data.wallet.repository.local.AddressLocalRepositoryImpl
 import com.profpay.data.wallet.repository.local.WalletProfileLocalRepositoryImpl
+import com.profpay.domain.security.repository.PinManager
 import com.profpay.domain.user.repository.UserRepository
 import com.profpay.domain.user.repository.local.ProfileLocalRepository
 import com.profpay.domain.wallet.ActiveWalletManager
@@ -40,11 +42,12 @@ import com.profpay.wallet.presentation.ui.screens.createOrRecoveryWallet.Recover
 import com.profpay.wallet.presentation.ui.theme.WalletNavigationBottomBarTheme
 import com.profpay.wallet.presentation.viewmodel.createorrecovery.RecoverWalletViewModel
 import com.profpay.wallet.presentation.viewmodel.createorrecovery.WalletAddedViewModel
-import com.profpay.wallet.presentation.viewmodel.wallet.WalletSystemViewModel
+import com.profpay.wallet.wallet.RevealWalletSeed
 import java.math.BigInteger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -85,18 +88,30 @@ class WalletReimportTest {
     @Test
     fun managementReadsTheSelectedPhraseLocallyWithoutContactingServices() = runBlocking {
         val (id, generated) = addWallet()
-        addWallet()
-        val manager = WalletSystemViewModel(
+        val (otherId, other) = addWallet()
+        val selection = MutableStateFlow(ActiveWalletManager.Selection(id))
+        val active = Mockito.mock(ActiveWalletManager::class.java)
+        Mockito.`when`(active.activeWalletSelection).thenReturn(selection)
+        val lock = AppLockManager(Mockito.mock(PinManager::class.java))
+        val reveal = RevealWalletSeed(
             WalletProfileLocalRepositoryImpl(wallets),
             AddressLocalRepositoryImpl(addresses),
-            Mockito.mock(ActiveWalletManager::class.java),
+            active,
+            lock,
+            crypto,
             api,
             Dispatchers.IO,
-            crypto,
         )
 
+        lock.unlock()
+        val firstAccess = requireNotNull(reveal.access.first())
+
         // Сравниваем без вывода слов в сообщение об ошибке.
-        assertTrue(manager.getSeedPhrase(id) == generated.mnemonicPhrase)
+        assertTrue(reveal(firstAccess) == generated.mnemonicPhrase)
+
+        selection.value = ActiveWalletManager.Selection(otherId)
+        assertNull(reveal(firstAccess))
+        assertTrue(reveal(requireNotNull(reveal.access.first())) == other.mnemonicPhrase)
     }
 
     @Test

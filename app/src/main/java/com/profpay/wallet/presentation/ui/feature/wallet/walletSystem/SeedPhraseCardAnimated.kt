@@ -28,28 +28,42 @@ import androidx.compose.ui.platform.toClipEntry
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
 import com.profpay.wallet.presentation.ui.shared.utils.sensitiveTextClip
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 
 @Composable
-internal fun WalletSeed(loadSeed: suspend () -> String, onHide: () -> Unit) {
+internal fun WalletSeed(loadSeed: suspend () -> String?, allowsSeed: () -> Boolean, onHide: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
     var phrase by remember { mutableStateOf<String?>(null) }
     var copyResult by remember { mutableStateOf<String?>(null) }
 
-    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { onHide() }
+    fun hide() {
+        phrase = null
+        copyResult = null
+        onHide()
+    }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { hide() }
 
     LaunchedEffect(Unit) {
-        phrase = try {
-            loadSeed().trim()
+        val loaded = try {
+            loadSeed()?.trim()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
             // Сообщения хранилища и криптопровайдера могут содержать закрытые данные.
             ""
+        }
+
+        ensureActive()
+        if (loaded == null || !allowsSeed()) {
+            hide()
+        } else {
+            phrase = loaded
         }
     }
 
@@ -71,8 +85,12 @@ internal fun WalletSeed(loadSeed: suspend () -> String, onHide: () -> Unit) {
                     modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
                     onClick = {
                         scope.launch {
-                            val clip = sensitiveTextClip(value)
+                            if (!allowsSeed()) {
+                                hide()
+                                return@launch
+                            }
 
+                            val clip = sensitiveTextClip(value)
                             copyResult = try {
                                 clipboard.setClipEntry(clip.toClipEntry())
                                 "Скопировано"
@@ -87,7 +105,7 @@ internal fun WalletSeed(loadSeed: suspend () -> String, onHide: () -> Unit) {
             }
         }
 
-        TextButton(onClick = onHide, modifier = Modifier.fillMaxWidth()) {
+        TextButton(onClick = ::hide, modifier = Modifier.fillMaxWidth()) {
             Text("Скрыть сид-фразу")
         }
     }

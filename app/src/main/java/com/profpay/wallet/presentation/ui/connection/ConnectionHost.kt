@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import com.profpay.core.network.monitor.ConnectionIssue
 import com.profpay.core.network.monitor.ConnectionState
 import com.profpay.wallet.R
+import com.profpay.wallet.initializer.ProfileRestoreState
 import com.profpay.wallet.presentation.ui.components.custom.ErrorSignal
 import com.profpay.wallet.presentation.ui.components.custom.LocalSuccessHost
 import com.profpay.wallet.presentation.ui.components.custom.SignalAction
@@ -44,8 +45,8 @@ import com.profpay.wallet.presentation.ui.components.custom.SuccessCapsuleHost
 import com.profpay.wallet.presentation.ui.components.custom.SuccessCapsules
 import com.profpay.wallet.presentation.ui.components.custom.showSuccess
 import com.profpay.wallet.presentation.ui.components.custom.signalTransition
-import com.profpay.wallet.presentation.viewmodel.ProfileRestoreState
 import kotlinx.coroutines.delay
+import kotlin.time.Duration.Companion.milliseconds
 
 internal class ConnectionUi(
     val issue: ConnectionIssue?,
@@ -129,7 +130,7 @@ internal fun ConnectionHost(
         } else {
             message = notice
             showMessage = true
-            delay(2200)
+            delay(2200.milliseconds)
             showMessage = false
         }
     }

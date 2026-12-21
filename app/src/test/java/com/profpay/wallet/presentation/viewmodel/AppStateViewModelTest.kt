@@ -1,5 +1,7 @@
 package com.profpay.wallet.presentation.viewmodel
 
+import android.content.ContentResolver
+import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.viewModelScope
 import com.profpay.core.network.monitor.ConnectionState
@@ -8,8 +10,13 @@ import com.profpay.core.security.lock.AppLockManager
 import com.profpay.domain.transfer.repository.WalletHistorySync
 import com.profpay.domain.user.model.AppState
 import com.profpay.domain.user.repository.AppStateRepository
+import com.profpay.domain.user.repository.ProfileAccessRequired
+import com.profpay.domain.user.repository.RestoreAdmission
 import com.profpay.domain.wallet.ActiveWalletManager
+import com.profpay.wallet.initializer.ProfileRecovery
+import com.profpay.wallet.initializer.ProfileRestoreState
 import com.profpay.wallet.initializer.RestoreLocalProfile
+import com.profpay.wallet.security.ProfileRecoveryFile
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -17,6 +24,7 @@ import io.mockk.mockk
 import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
 import io.mockk.verify
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
@@ -45,6 +53,7 @@ class AppStateViewModelTest {
     private val dispatcher = StandardTestDispatcher()
     private val repo = mockk<AppStateRepository>()
     private val recover = mockk<RestoreLocalProfile>()
+    private val file = mockk<ProfileRecoveryFile>()
     private val network = mockk<NetworkMonitor>(relaxUnitFun = true)
     private val wallets = mockk<ActiveWalletManager>()
     private val history = mockk<WalletHistorySync>()
@@ -73,7 +82,8 @@ class AppStateViewModelTest {
     }
 
     private fun start() {
-        model = AppStateViewModel(repo, recover, network, wallets, history, lock, mockk())
+        val recovery = ProfileRecovery(repo, recover, file, network, lock, wallets, history)
+        model = AppStateViewModel(repo, recovery, lock)
     }
 
     @AfterEach
@@ -88,7 +98,7 @@ class AppStateViewModelTest {
         connection.value = ConnectionState(internet = false)
 
         var cancelled = 0
-        coEvery { recover() } coAnswers {
+        coEvery { recover.synchronize(any(), null, false) } coAnswers {
             try {
                 awaitCancellation()
             } finally {
@@ -107,7 +117,7 @@ class AppStateViewModelTest {
 
         model.retryConnection()
         runCurrent()
-        coVerify(exactly = 0) { recover() }
+        coVerify(exactly = 0) { recover.synchronize(any(), null, false) }
 
         connection.value = connection.value.copy(internet = true)
         runCurrent()
@@ -116,7 +126,7 @@ class AppStateViewModelTest {
 
         model.retryConnection()
         runCurrent()
-        coVerify(exactly = 1) { recover() }
+        coVerify(exactly = 1) { recover.synchronize(any(), null, false) }
 
         connection.value = connection.value.copy(internet = false)
         runCurrent()
@@ -139,18 +149,18 @@ class AppStateViewModelTest {
         mockkStatic(Log::class)
         try {
             every { Log.w(any(), any<String>()) } returns 0
-            coEvery { recover() } throws IOException()
+            coEvery { recover.synchronize(any(), null, false) } throws IOException()
 
             start()
             advanceTimeBy(5999)
             assertEquals(ProfileRestoreState.Restoring, model.profileRestore.value)
 
             advanceUntilIdle()
-            coVerify(exactly = 3) { recover() }
+            coVerify(exactly = 3) { recover.synchronize(any(), null, false) }
             assertEquals(ProfileRestoreState.Failed, model.profileRestore.value)
             assertTrue(connection.value.profilePending)
 
-            coEvery { recover() } returns Unit
+            coEvery { recover.synchronize(any(), null, false) } returns Unit
             coEvery { repo.getAppState() } returns registered
 
             model.retryConnection()
@@ -158,7 +168,7 @@ class AppStateViewModelTest {
             assertEquals(ProfileRestoreState.Restoring, model.profileRestore.value)
             advanceUntilIdle()
 
-            coVerify(exactly = 4) { recover() }
+            coVerify(exactly = 4) { recover.synchronize(any(), null, false) }
             verify(exactly = 1) { history.requestBalanceRefresh(7L) }
             assertFalse(connection.value.profilePending)
             assertEquals(AppStateUiState.Loaded(registered), model.appState.value)
@@ -170,7 +180,7 @@ class AppStateViewModelTest {
 
     @Test
     fun missingIdentityAfterReturnIsNotSuccess() = runTest(dispatcher) {
-        coEvery { recover() } returns Unit
+        coEvery { recover.synchronize(any(), null, false) } returns Unit
 
         start()
         advanceUntilIdle()
@@ -183,14 +193,14 @@ class AppStateViewModelTest {
     @Test
     fun restoringReserveTriggersNewProofAndUpdatesBalancesWithoutRestart() = runTest(dispatcher) {
         coEvery { repo.getAppState() } returns registered
-        coEvery { recover() } returns Unit
+        coEvery { recover.synchronize(any(), null, false) } returns Unit
         start()
         advanceUntilIdle()
 
         reserve.value = "restored"
         advanceUntilIdle()
 
-        coVerify(exactly = 2) { recover() }
+        coVerify(exactly = 2) { recover.synchronize(any(), null, false) }
         verify(exactly = 1) { history.requestBalanceRefresh(7L) }
         assertNull(model.profileRestore.value)
     }
@@ -198,16 +208,119 @@ class AppStateViewModelTest {
     @Test
     fun routineVerificationStaysSilentForRegisteredWallets() = runTest(dispatcher) {
         coEvery { repo.getAppState() } returns registered
-        coEvery { recover() } returns Unit
+        coEvery { recover.synchronize(any(), null, false) } returns Unit
 
         start()
         advanceUntilIdle()
 
-        coVerify(exactly = 1) { recover() }
+        coVerify(exactly = 1) { recover.synchronize(any(), null, false) }
         assertNull(model.profileRestore.value)
         assertFalse(connection.value.profilePending)
 
         model.retryConnection()
         verify(exactly = 1) { history.requestBalanceRefresh(7L) }
+    }
+
+    @Test
+    fun fileAndRetryTapsCannotStartAnotherAttemptWhileFileRecoveryRuns() = runTest(dispatcher) {
+        val resolver = mockk<ContentResolver>()
+        val uri = mockk<Uri>()
+        val password = CharArray(15) { 'x' }
+        val duplicate = CharArray(15) { 'y' }
+        val opened = CompletableDeferred<String>()
+
+        coEvery { recover.synchronize(any(), null, false) } throws ProfileAccessRequired(RestoreAdmission.Waiting)
+        coEvery { file.open(resolver, uri, password) } coAnswers { opened.await() }
+        coEvery { recover.synchronize(any(), "test-code", true) } returns Unit
+
+        start()
+        runCurrent()
+        assertEquals(ProfileRestoreState.DeviceApproval, model.profileRestore.value)
+
+        model.recoverKnownProfile(resolver, uri, password)
+        runCurrent()
+        model.recoverKnownProfile(resolver, uri, duplicate)
+        model.retryConnection()
+        runCurrent()
+
+        assertEquals(ProfileRestoreState.Restoring, model.profileRestore.value)
+        assertTrue(duplicate.all { it == '\u0000' })
+        coVerify(exactly = 1) { file.open(any(), any(), any()) }
+        coVerify(exactly = 0) { recover.synchronize(any(), null, true) }
+
+        coEvery { repo.getAppState() } returns registered
+        opened.complete("test-code")
+        advanceUntilIdle()
+
+        assertTrue(password.all { it == '\u0000' })
+        assertEquals(AppStateUiState.Loaded(registered), model.appState.value)
+        assertEquals(ProfileRestoreState.Restored, model.profileRestore.value)
+        assertFalse(connection.value.profilePending)
+        verify(exactly = 1) { history.requestBalanceRefresh(7L) }
+        coVerify(exactly = 1) { recover.synchronize(any(), "test-code", true) }
+    }
+
+    @Test
+    fun quickRelockDiscardsTheOpenFileAndChecksApprovalAgainWithoutItsCode() = runTest(dispatcher) {
+        val resolver = mockk<ContentResolver>()
+        val uri = mockk<Uri>()
+        val password = CharArray(15) { 'x' }
+
+        coEvery { recover.synchronize(any(), null, any()) } throws ProfileAccessRequired(RestoreAdmission.Waiting)
+        coEvery { file.open(resolver, uri, password) } coAnswers { awaitCancellation() }
+
+        start()
+        runCurrent()
+        model.recoverKnownProfile(resolver, uri, password)
+        runCurrent()
+        assertEquals(ProfileRestoreState.Restoring, model.profileRestore.value)
+
+        lock.lock()
+        lock.unlock()
+        runCurrent()
+
+        assertTrue(password.all { it == '\u0000' })
+        assertEquals(ProfileRestoreState.DeviceApproval, model.profileRestore.value)
+        assertTrue(connection.value.profilePending)
+        coVerify(exactly = 1) { file.open(any(), any(), any()) }
+        coVerify(exactly = 1) { recover.synchronize(any(), null, false) }
+        coVerify(exactly = 1) { recover.synchronize(any(), null, true) }
+        coVerify(exactly = 2) { recover.synchronize(any(), any(), any()) }
+        verify(exactly = 0) { history.requestBalanceRefresh(any()) }
+    }
+
+    @Test
+    fun losingNetworkStopsFileRecoveryAndReconnectDoesNotResendItsCode() = runTest(dispatcher) {
+        val resolver = mockk<ContentResolver>()
+        val uri = mockk<Uri>()
+        val password = CharArray(15) { 'x' }
+        var cancelled = false
+
+        coEvery { recover.synchronize(any(), null, any()) } throws ProfileAccessRequired(RestoreAdmission.Waiting)
+        coEvery { file.open(resolver, uri, password) } returns "test-code"
+        coEvery { recover.synchronize(any(), "test-code", true) } coAnswers {
+            try {
+                awaitCancellation()
+            } finally {
+                cancelled = true
+            }
+        }
+
+        start()
+        runCurrent()
+        model.recoverKnownProfile(resolver, uri, password)
+        runCurrent()
+
+        connection.value = connection.value.copy(internet = false)
+        runCurrent()
+        assertEquals(ProfileRestoreState.Offline, model.profileRestore.value)
+        assertTrue(cancelled)
+        assertTrue(password.all { it == '\u0000' })
+
+        connection.value = connection.value.copy(internet = true)
+        runCurrent()
+        assertEquals(ProfileRestoreState.DeviceApproval, model.profileRestore.value)
+        coVerify(exactly = 1) { recover.synchronize(any(), "test-code", true) }
+        coVerify(exactly = 1) { recover.synchronize(any(), null, true) }
     }
 }
