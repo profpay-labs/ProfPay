@@ -17,8 +17,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
-import com.profpay.data.transfer.service.WalletHistoryStatus
 import com.profpay.domain.transfer.model.TransferOutcome
+import com.profpay.domain.transfer.model.WalletHistoryStatus
 import com.profpay.wallet.presentation.ui.theme.WalletNavigationBottomBarTheme
 import org.junit.Assert.assertEquals
 import org.junit.Rule

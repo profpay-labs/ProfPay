@@ -3,7 +3,7 @@ package com.profpay.data.user.dto
 import kotlinx.serialization.Serializable
 
 @Serializable
-class BackupCommand(
+class BackupCommandDto(
     val action: String,
     val id: String? = null,
     val publicKey: String? = null,
@@ -13,7 +13,7 @@ class BackupCommand(
 )
 
 @Serializable
-data class BackupInfo(
+data class BackupInfoDto(
     val id: String,
     val storage: String,
     val count: Int,
@@ -23,7 +23,7 @@ data class BackupInfo(
 )
 
 @Serializable
-data class BackupLogin(val id: String, val model: String? = null, val ip: String? = null, val at: Long)
+data class BackupLoginDto(val id: String, val model: String? = null, val ip: String? = null, val at: Long)
 
 @Serializable
-data class BackupHistory(val backups: List<BackupInfo>, val logins: List<BackupLogin>)
+data class BackupHistoryDto(val backups: List<BackupInfoDto>, val logins: List<BackupLoginDto>)

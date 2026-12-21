@@ -1,6 +1,6 @@
 package com.profpay.wallet.presentation.ui.screens.settings
 
-import com.profpay.data.user.dto.BackupLogin
+import com.profpay.domain.user.model.BackupLogin
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue

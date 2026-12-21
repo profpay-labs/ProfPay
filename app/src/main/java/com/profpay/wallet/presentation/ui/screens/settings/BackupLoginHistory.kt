@@ -1,6 +1,6 @@
 package com.profpay.wallet.presentation.ui.screens.settings
 
-import com.profpay.data.user.dto.BackupLogin
+import com.profpay.domain.user.model.BackupLogin
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId

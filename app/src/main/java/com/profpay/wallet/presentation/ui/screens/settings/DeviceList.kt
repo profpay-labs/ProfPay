@@ -34,8 +34,8 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.profpay.core.common.WalletSpace
-import com.profpay.data.user.dto.DeviceStatus
-import com.profpay.data.user.dto.LinkedDevice
+import com.profpay.domain.user.model.DeviceStatus
+import com.profpay.domain.user.model.LinkedDevice
 import com.profpay.wallet.R
 import com.profpay.wallet.presentation.ui.theme.greenColor
 

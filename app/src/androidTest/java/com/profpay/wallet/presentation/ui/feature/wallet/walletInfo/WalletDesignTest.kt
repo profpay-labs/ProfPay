@@ -50,10 +50,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.test.platform.app.InstrumentationRegistry
 import com.profpay.data.config.repository.ThemeRepositoryImpl
-import com.profpay.data.transfer.service.WalletHistoryStatus
-import com.profpay.data.user.dto.DeviceStatus
-import com.profpay.data.user.dto.LoginAlert
-import com.profpay.data.user.dto.PendingProfileDevice
+import com.profpay.domain.transfer.model.WalletHistoryStatus
+import com.profpay.domain.user.model.DeviceStatus
+import com.profpay.domain.user.model.LoginAlert
+import com.profpay.domain.user.model.PendingProfileDevice
 import com.profpay.domain.wallet.model.TransactionStatusCode
 import com.profpay.domain.wallet.model.TransactionSummary
 import com.profpay.domain.wallet.model.TransactionType

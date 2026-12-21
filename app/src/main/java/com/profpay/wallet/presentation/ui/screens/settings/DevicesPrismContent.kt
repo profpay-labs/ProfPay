@@ -36,10 +36,10 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.profpay.data.user.dto.DeviceStatus
-import com.profpay.data.user.dto.LinkedDevice
-import com.profpay.data.user.dto.LoginAlert
-import com.profpay.data.user.dto.PendingProfileDevice
+import com.profpay.domain.user.model.DeviceStatus
+import com.profpay.domain.user.model.LinkedDevice
+import com.profpay.domain.user.model.LoginAlert
+import com.profpay.domain.user.model.PendingProfileDevice
 import com.profpay.wallet.R
 import com.profpay.wallet.presentation.ui.connection.ConnectionCapsule
 import com.profpay.wallet.presentation.ui.connection.LocalConnection

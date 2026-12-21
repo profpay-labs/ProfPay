@@ -40,7 +40,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.profpay.core.common.converter.toTokenAmount
-import com.profpay.data.transfer.service.WalletHistoryStatus
+import com.profpay.domain.transfer.model.WalletHistoryStatus
 import com.profpay.wallet.R
 import com.profpay.wallet.presentation.ui.connection.LocalConnection
 import com.profpay.wallet.presentation.ui.connection.OfflinePrism

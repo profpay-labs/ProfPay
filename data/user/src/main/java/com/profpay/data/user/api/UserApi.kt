@@ -1,13 +1,13 @@
 package com.profpay.data.user.api
 
-import com.profpay.data.user.dto.BackupCommand
-import com.profpay.data.user.dto.BackupHistory
+import com.profpay.data.user.dto.BackupCommandDto
+import com.profpay.data.user.dto.BackupHistoryDto
 import com.profpay.data.user.dto.CheckPermissionsRequestDto
 import com.profpay.data.user.dto.CheckPermissionsResponseDto
-import com.profpay.data.user.dto.DeviceStatus
+import com.profpay.data.user.dto.DeviceStatusDto
 import com.profpay.data.user.dto.DeviceStatusRequest
 import com.profpay.data.user.dto.ProfileDeviceDecision
-import com.profpay.data.user.dto.ProfileProtectionStatus
+import com.profpay.data.user.dto.ProfileProtectionStatusDto
 import com.profpay.data.user.dto.RecoveryFileRequest
 import com.profpay.data.user.dto.RegisterDeviceRequestDto
 import com.profpay.data.user.dto.RegisterDeviceResponseDto
@@ -25,16 +25,16 @@ import retrofit2.http.Query
 
 interface UserApi {
     @POST("users/profile-protection/backups")
-    suspend fun backups(@Body command: BackupCommand): Response<BackupHistory>
+    suspend fun backups(@Body command: BackupCommandDto): Response<BackupHistoryDto>
 
     @POST("users/devices/status")
-    suspend fun devices(@Body request: DeviceStatusRequest): Response<DeviceStatus>
+    suspend fun devices(@Body request: DeviceStatusRequest): Response<DeviceStatusDto>
 
     @POST("users/profile-protection/recovery-file")
-    suspend fun setRecoveryFile(@Body request: RecoveryFileRequest): Response<ProfileProtectionStatus>
+    suspend fun setRecoveryFile(@Body request: RecoveryFileRequest): Response<ProfileProtectionStatusDto>
 
     @POST("users/profile-protection/device-decision")
-    suspend fun decideDevice(@Body request: ProfileDeviceDecision): Response<ProfileProtectionStatus>
+    suspend fun decideDevice(@Body request: ProfileDeviceDecision): Response<ProfileProtectionStatusDto>
 
     /**
      * Проверить разрешения пользователя

@@ -6,8 +6,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.profpay.core.network.exception.NetworkError
 import com.profpay.core.security.lock.AppLockManager
-import com.profpay.data.user.dto.BackupHistory
-import com.profpay.data.user.dto.BackupInfo
+import com.profpay.domain.user.model.BackupHistory
+import com.profpay.domain.user.model.BackupInfo
 import com.profpay.domain.user.repository.BackupAccessDenied
 import com.profpay.domain.user.repository.ProfileAccessRequired
 import com.profpay.domain.user.repository.ProfileMergeRequired
@@ -274,7 +274,7 @@ internal class WalletBackupViewModel @Inject constructor(
     }
 
     private fun nextDocument() {
-        val id = checkNotNull(prepared).registration.id?.take(8)
+        val id = checkNotNull(prepared).registration.id.take(8)
         val suffix = if (current.automatic) "-${targets.size + 1}" else ""
         requests.trySend(PickBackup(true, "ProfPay-$id$suffix.ppwallet"))
     }

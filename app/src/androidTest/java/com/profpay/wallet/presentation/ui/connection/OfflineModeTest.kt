@@ -26,7 +26,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.test.platform.app.InstrumentationRegistry
 import com.profpay.core.network.monitor.ConnectionState
-import com.profpay.data.transfer.service.WalletHistoryStatus
+import com.profpay.domain.transfer.model.WalletHistoryStatus
 import com.profpay.domain.wallet.model.local.TokenLocal
 import com.profpay.wallet.presentation.ui.components.custom.CustomTopAppBar
 import com.profpay.wallet.presentation.ui.feature.wallet.walletInfo.HorizontalPagerWalletInfoFeature

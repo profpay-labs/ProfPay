@@ -6,20 +6,20 @@ import kotlinx.serialization.Serializable
 class DeviceStatusRequest(val appId: String, val deviceToken: String, val acknowledge: String?)
 
 @Serializable
-data class DeviceStatus(
+data class DeviceStatusDto(
     val wallet: String,
-    val devices: List<LinkedDevice>,
-    val alerts: List<LoginAlert>,
-    val protection: ProfileProtectionStatus = ProfileProtectionStatus(enabled = false, hasRecoveryFile = false),
-    val pendingDevices: List<PendingProfileDevice> = emptyList(),
-    val previousDevices: List<LinkedDevice> = emptyList(),
+    val devices: List<LinkedDeviceDto>,
+    val alerts: List<LoginAlertDto>,
+    val protection: ProfileProtectionStatusDto = ProfileProtectionStatusDto(enabled = false, hasRecoveryFile = false),
+    val pendingDevices: List<PendingProfileDeviceDto> = emptyList(),
+    val previousDevices: List<LinkedDeviceDto> = emptyList(),
 )
 
 @Serializable
-data class ProfileProtectionStatus(val enabled: Boolean, val hasRecoveryFile: Boolean, val merged: Boolean = false)
+data class ProfileProtectionStatusDto(val enabled: Boolean, val hasRecoveryFile: Boolean, val merged: Boolean = false)
 
 @Serializable
-data class PendingProfileDevice(
+data class PendingProfileDeviceDto(
     val id: String,
     val model: String? = null,
     val ip: String? = null,
@@ -37,7 +37,7 @@ data class RecoveryFileRequest(val recoveryCode: String)
 data class ProfileDeviceDecision(val id: String, val approve: Boolean, val mergeToken: String? = null)
 
 @Serializable
-data class LinkedDevice(
+data class LinkedDeviceDto(
     val model: String? = null,
     val current: Boolean,
     val linkedAt: Long,
@@ -50,7 +50,7 @@ data class LinkedDevice(
 )
 
 @Serializable
-data class LoginAlert(
+data class LoginAlertDto(
     val id: String,
     val model: String? = null,
     val at: Long,

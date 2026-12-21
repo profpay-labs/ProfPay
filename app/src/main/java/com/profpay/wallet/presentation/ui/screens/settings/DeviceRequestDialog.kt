@@ -62,8 +62,8 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.profpay.data.user.dto.PendingProfileDevice
-import com.profpay.data.user.dto.ProfileProtectionStatus
+import com.profpay.domain.user.model.PendingProfileDevice
+import com.profpay.domain.user.model.ProfileProtectionStatus
 import com.profpay.wallet.R
 import com.profpay.wallet.presentation.ui.components.custom.DialogBackgroundBlur
 import com.profpay.wallet.presentation.ui.components.custom.SwipeStyle

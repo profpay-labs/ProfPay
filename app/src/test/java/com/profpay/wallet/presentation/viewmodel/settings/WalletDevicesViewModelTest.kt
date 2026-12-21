@@ -4,12 +4,12 @@ import androidx.lifecycle.viewModelScope
 import com.profpay.core.network.auth.WalletAuthProvider
 import com.profpay.core.network.monitor.NetworkMonitor
 import com.profpay.core.security.lock.AppLockManager
-import com.profpay.data.user.dto.DeviceStatus
-import com.profpay.data.user.dto.LinkedDevice
-import com.profpay.data.user.dto.LoginAlert
-import com.profpay.data.user.dto.PendingProfileDevice
-import com.profpay.data.user.dto.ProfileProtectionStatus
-import com.profpay.data.user.repository.WalletDevicesRepository
+import com.profpay.domain.user.model.DeviceStatus
+import com.profpay.domain.user.model.LinkedDevice
+import com.profpay.domain.user.model.LoginAlert
+import com.profpay.domain.user.model.PendingProfileDevice
+import com.profpay.domain.user.model.ProfileProtectionStatus
+import com.profpay.domain.user.repository.ProfileProtectionRepository
 import com.profpay.domain.wallet.ActiveWalletManager
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -37,7 +37,7 @@ import java.util.UUID
 @OptIn(ExperimentalCoroutinesApi::class)
 class WalletDevicesViewModelTest {
     private val dispatcher = StandardTestDispatcher()
-    private val repository = mockk<WalletDevicesRepository>()
+    private val repository = mockk<ProfileProtectionRepository>()
     private val active = MutableStateFlow(1L)
     private val locked = MutableStateFlow(true)
     private val online = MutableStateFlow(false)

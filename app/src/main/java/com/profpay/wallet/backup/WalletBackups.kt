@@ -8,9 +8,9 @@ import com.profpay.core.database.AppDatabase
 import com.profpay.core.network.exception.ApiException
 import com.profpay.core.network.exception.NetworkError
 import com.profpay.core.security.CryptoManager
-import com.profpay.data.user.dto.BackupCommand
-import com.profpay.data.user.dto.BackupHistory
-import com.profpay.data.user.repository.WalletDevicesRepository
+import com.profpay.domain.user.model.BackupHistory
+import com.profpay.domain.user.model.BackupRegistration
+import com.profpay.domain.user.repository.ProfileProtectionRepository
 import com.profpay.domain.user.repository.local.ProfileLocalRepository
 import com.profpay.wallet.initializer.RestoreLocalProfile
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -36,22 +36,37 @@ internal const val AUTO_BACKUP_ALIAS = "profpay.drive.versions.v1"
 
 internal class SealedBackup(
     val bytes: ByteArray,
-    val registration: BackupCommand,
+    val registration: BackupRegistrationRecord,
     val owner: Long,
     val revision: String,
     val protectedKey: String?,
+)
+
+// Поля совпадают с журналом предыдущих версий, где сохранялась команда API.
+@Serializable
+internal data class BackupRegistrationRecord(
+    val action: String,
+    val id: String,
+    val publicKey: String,
+    val roots: List<String>,
+    val reserve: String? = null,
+    val storage: String? = null,
 )
 
 @Serializable
 internal data class DriveVersion(val uri: String, val digest: String, val backupId: String)
 
 @Serializable
-internal data class PendingDriveVersion(val registration: BackupCommand, val revision: String, val digest: String)
+internal data class PendingDriveVersion(
+    val registration: BackupRegistrationRecord,
+    val revision: String,
+    val digest: String,
+)
 
 @Serializable
 internal data class PendingBackupRegistration(
     val owner: Long,
-    val command: BackupCommand,
+    val command: BackupRegistrationRecord,
     val drive: Boolean,
     val schedule: DriveSchedule?,
 )
@@ -72,7 +87,7 @@ internal data class DriveSchedule(
         if (actualDigest == oldest.digest) return copy(pending = null)
 
         check(actualDigest == update.digest)
-        val replacement = DriveVersion(oldest.uri, actualDigest, checkNotNull(update.registration.id))
+        val replacement = DriveVersion(oldest.uri, actualDigest, update.registration.id)
 
         return copy(versions = versions.drop(1) + replacement, revision = update.revision, pending = null)
     }
@@ -84,7 +99,7 @@ internal class WalletBackups @Inject constructor(
     private val db: AppDatabase,
     private val store: WalletBackupStore,
     private val profile: ProfileLocalRepository,
-    private val devices: WalletDevicesRepository,
+    private val devices: ProfileProtectionRepository,
     private val enrollment: RestoreLocalProfile,
     private val documents: BackupDocuments,
     private val crypto: CryptoManager,
@@ -98,12 +113,12 @@ internal class WalletBackups @Inject constructor(
     suspend fun history(): BackupHistory = writes.withLock {
         store.requireAccess()
 
-        finishRegistration() ?: devices.backups(BackupCommand("LIST"))
+        finishRegistration() ?: devices.listBackups()
     }
 
     suspend fun revoke(id: String): BackupHistory = writes.withLock {
         store.requireAccess()
-        val result = devices.backups(BackupCommand("REVOKE", id))
+        val result = devices.revokeBackup(id)
 
         if (enabled && schedule().versions.any { it.backupId == id }) disableLocked()
         result
@@ -131,7 +146,7 @@ internal class WalletBackups @Inject constructor(
     }
 
     private fun seal(archive: WalletArchive, key: WalletFile, protected: String?): SealedBackup {
-        val registration = BackupCommand(
+        val registration = BackupRegistrationRecord(
             action = "REGISTER", id = archive.id, publicKey = WalletFile.publicKey(archive.signingSeed),
             roots = archive.entries.map { it.address }, reserve = archive.reserve?.address,
         )
@@ -169,9 +184,9 @@ internal class WalletBackups @Inject constructor(
 
             val initialSchedule = if (automatic) {
                 val digest = documents.fingerprint(file.bytes)
-                val versions = targets.map { DriveVersion(it.toString(), digest, checkNotNull(file.registration.id)) }
+                val versions = targets.map { DriveVersion(it.toString(), digest, file.registration.id) }
                 DriveSchedule(
-                    file.owner, checkNotNull(file.registration.roots).toSet(), file.registration.reserve,
+                    file.owner, file.registration.roots.toSet(), file.registration.reserve,
                     file.revision, checkNotNull(file.protectedKey), versions,
                 )
             } else {
@@ -235,23 +250,28 @@ internal class WalletBackups @Inject constructor(
         return history
     }
 
-    private suspend fun register(request: BackupCommand, drive: Boolean): BackupHistory {
+    private suspend fun register(request: BackupRegistrationRecord, drive: Boolean): BackupHistory {
         store.requireAccess()
-        val command = BackupCommand(
-            request.action, request.id, request.publicKey, request.roots, request.reserve,
-            if (drive) "DRIVE" else "FILE",
+        check(request.action == "REGISTER")
+        val registration = BackupRegistration(
+            id = request.id,
+            publicKey = request.publicKey,
+            roots = request.roots,
+            reserve = request.reserve,
+            drive = drive,
         )
+
         // REGISTER идемпотентен для одного файла. При потере ответа не создаём вторую копию.
         val history = try {
-            devices.backups(command)
+            devices.registerBackup(registration)
         } catch (error: NetworkError) {
             if (error !is NetworkError.TimeoutError && error !is NetworkError.ConnectionError) throw error
 
             delay(1_000.milliseconds)
             store.requireAccess()
-            devices.backups(command)
+            devices.registerBackup(registration)
         }
-        check(history.backups.any { it.id == command.id && !it.revoked })
+        check(history.backups.any { it.id == registration.id && !it.revoked })
 
         return history
     }
@@ -338,7 +358,7 @@ internal class WalletBackups @Inject constructor(
             return
         }
 
-        val history = devices.backups(BackupCommand("LIST"))
+        val history = devices.listBackups()
         val active = history.backups.filterNot { it.revoked }.map { it.id }
         check(plan.versions.all { it.backupId in active })
 
@@ -374,7 +394,7 @@ internal class WalletBackups @Inject constructor(
         if (digest == update.digest) {
             register(update.registration, drive = true)
             if (next.versions.none { it.backupId == previousId }) {
-                devices.backups(BackupCommand("REVOKE", previousId))
+                devices.revokeBackup(previousId)
             }
         }
 

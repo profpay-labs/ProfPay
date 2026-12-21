@@ -4,8 +4,10 @@ import com.profpay.core.network.client.RetrofitFactory
 import com.profpay.data.transfer.api.TransferApi
 import com.profpay.data.transfer.repository.TransferRepositoryImpl
 import com.profpay.data.transfer.service.BalanceCheckerImpl
+import com.profpay.data.transfer.service.HistorySync
 import com.profpay.domain.transfer.repository.BalanceChecker
 import com.profpay.domain.transfer.repository.TransferRepository
+import com.profpay.domain.transfer.repository.WalletHistorySync
 import dagger.Binds
 import dagger.Module
 import dagger.Provides
@@ -34,4 +36,7 @@ internal abstract class TransferRepositoryModule {
     @Binds
     @Singleton
     abstract fun bindBalanceChecker(impl: BalanceCheckerImpl): BalanceChecker
+
+    @Binds
+    abstract fun bindWalletHistorySync(impl: HistorySync): WalletHistorySync
 }

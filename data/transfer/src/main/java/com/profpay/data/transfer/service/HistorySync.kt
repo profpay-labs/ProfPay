@@ -14,6 +14,8 @@ import com.profpay.data.transfer.api.HistoryApi
 import com.profpay.data.transfer.api.HistoryRequest
 import com.profpay.data.transfer.api.ReserveAccess
 import com.profpay.domain.transfer.model.TransferOutcome
+import com.profpay.domain.transfer.model.WalletHistoryStatus
+import com.profpay.domain.transfer.repository.WalletHistorySync
 import com.profpay.domain.user.repository.local.ProfileLocalRepository
 import com.profpay.domain.wallet.repository.WalletCreationRepository
 import com.profpay.domain.wallet.repository.local.AddressLocalRepository
@@ -47,15 +49,6 @@ import okhttp3.WebSocketListener
 import retrofit2.HttpException
 import kotlin.time.Duration.Companion.milliseconds
 
-data class WalletHistoryStatus(
-    val lastSuccessAt: Long? = null,
-    val unavailable: Boolean = false,
-    val partial: TransferOutcome? = null,
-    val requestId: String? = null,
-    val refreshing: Boolean = false,
-    val reserveHistoryUnavailable: Boolean = false,
-)
-
 @Singleton
 class HistorySync @Inject internal constructor(
     factory: RetrofitFactory,
@@ -71,16 +64,16 @@ class HistorySync @Inject internal constructor(
     private val wallets: WalletCreationRepository,
     private val profiles: ProfileLocalRepository,
     private val rpcHistory: TransactionSyncService,
-) {
+) : WalletHistorySync {
     private val api = factory.createAuthenticatedApi(HistoryApi::class.java)
     private val sockets = client.newBuilder().pingInterval(30, TimeUnit.SECONDS).build()
     private val request = Request.Builder().url("${baseUrl}transfers/updates").build()
     private val refreshWallet = MutableStateFlow<Long?>(null)
     private val reserveConflictWallet = MutableStateFlow<Long?>(null)
 
-    val reserveAddress: Flow<String?> get() = store.sync.observeCentral().distinctUntilChanged()
+    override val reserveAddress: Flow<String?> get() = store.sync.observeCentral().distinctUntilChanged()
 
-    fun status(walletId: Long): Flow<WalletHistoryStatus> = combine(
+    override fun status(walletId: Long): Flow<WalletHistoryStatus> = combine(
         store.sync.observe(walletId),
         store.attempts.partial(walletId),
         refreshWallet,
@@ -94,15 +87,15 @@ class HistorySync @Inject internal constructor(
         )
     }
 
-    fun requestBalanceRefresh(walletId: Long): Boolean {
+    override fun requestBalanceRefresh(walletId: Long): Boolean {
         if (walletId <= 0 || auth.getWalletAddress() == null) return false
 
         return refreshWallet.getAndUpdate { walletId } != walletId
     }
 
-    suspend fun dismissPartial(requestId: String) = store.attempts.dismiss(requestId)
+    override suspend fun dismissPartial(requestId: String) = store.attempts.dismiss(requestId)
 
-    suspend fun observe(walletId: Long) {
+    override suspend fun observe(walletId: Long) {
         var initial = true
         var fallbackUsed = false
         val periodic = flow {

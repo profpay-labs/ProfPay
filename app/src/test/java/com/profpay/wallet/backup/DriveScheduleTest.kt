@@ -1,6 +1,5 @@
 package com.profpay.wallet.backup
 
-import com.profpay.data.user.dto.BackupCommand
 import java.util.UUID
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -15,7 +14,7 @@ class DriveScheduleTest {
         val originalId = UUID.randomUUID().toString()
         val replacementId = UUID.randomUUID().toString()
         val original = (1..3).map { DriveVersion("content://test/$it", "original", originalId) }
-        val command = BackupCommand("REGISTER", replacementId, storage = "DRIVE")
+        val command = BackupRegistrationRecord("REGISTER", replacementId, "public", listOf("root"), storage = "DRIVE")
         val pending = PendingDriveVersion(command, "updated", "replacement")
         val plan = DriveSchedule(1, emptySet(), null, "initial", "", original, pending)
 

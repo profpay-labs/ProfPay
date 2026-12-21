@@ -5,7 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.profpay.core.network.monitor.ConnectionState
 import com.profpay.core.network.monitor.NetworkMonitor
 import com.profpay.core.security.lock.AppLockManager
-import com.profpay.data.transfer.service.HistorySync
+import com.profpay.domain.transfer.repository.WalletHistorySync
 import com.profpay.domain.user.model.AppState
 import com.profpay.domain.user.repository.AppStateRepository
 import com.profpay.domain.wallet.ActiveWalletManager
@@ -47,7 +47,7 @@ class AppStateViewModelTest {
     private val recover = mockk<RestoreLocalProfile>()
     private val network = mockk<NetworkMonitor>(relaxUnitFun = true)
     private val wallets = mockk<ActiveWalletManager>()
-    private val history = mockk<HistorySync>()
+    private val history = mockk<WalletHistorySync>()
     private val lock = AppLockManager(mockk())
     private val connection = MutableStateFlow(ConnectionState())
     private val reserve = MutableStateFlow<String?>(null)

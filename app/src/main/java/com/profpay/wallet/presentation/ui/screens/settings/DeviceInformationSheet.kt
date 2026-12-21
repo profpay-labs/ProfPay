@@ -23,8 +23,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import com.profpay.data.user.dto.LinkedDevice
-import com.profpay.data.user.dto.LoginAlert
+import com.profpay.domain.user.model.LinkedDevice
+import com.profpay.domain.user.model.LoginAlert
 import com.profpay.wallet.R
 import com.profpay.wallet.presentation.ui.feature.settings.DeviceAccessSheet
 import com.profpay.wallet.presentation.ui.feature.settings.DeviceAction

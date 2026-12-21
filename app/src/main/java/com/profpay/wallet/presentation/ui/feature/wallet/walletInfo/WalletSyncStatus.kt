@@ -16,7 +16,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
-import com.profpay.data.transfer.service.WalletHistoryStatus
+import com.profpay.domain.transfer.model.WalletHistoryStatus
 import com.profpay.wallet.presentation.ui.components.custom.PrismError
 import com.profpay.wallet.presentation.ui.theme.isGraphite
 import com.profpay.wallet.presentation.viewmodel.dto.transfer.TransferErrorMapper

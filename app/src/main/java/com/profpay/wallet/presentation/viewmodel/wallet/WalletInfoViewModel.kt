@@ -4,12 +4,12 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.profpay.core.common.di.IoDispatcher
-import com.profpay.data.transfer.service.HistorySync
-import com.profpay.data.transfer.service.WalletHistoryStatus
+import com.profpay.domain.transfer.model.WalletHistoryStatus
 import com.profpay.domain.market.model.BinanceSymbol
 import com.profpay.domain.market.model.CoinSymbol
 import com.profpay.domain.market.repository.ExchangeRatesLocalRepository
 import com.profpay.domain.market.repository.TradingInsightsLocalRepository
+import com.profpay.domain.transfer.repository.WalletHistorySync
 import com.profpay.domain.wallet.ActiveWalletManager
 import com.profpay.domain.wallet.model.local.AddressWithTokensLocal
 import com.profpay.domain.wallet.model.local.TokenLocal
@@ -44,7 +44,7 @@ class WalletInfoViewModel @Inject constructor(
     private val addressLocalRepository: AddressLocalRepository,
     private val exchangeRatesLocalRepository: ExchangeRatesLocalRepository,
     private val tradingInsightsLocalRepository: TradingInsightsLocalRepository,
-    private val history: HistorySync,
+    private val history: WalletHistorySync,
     market: MarketSync,
     private val activeWalletManager: ActiveWalletManager,
     @param:IoDispatcher private val ioDispatcher: CoroutineDispatcher,

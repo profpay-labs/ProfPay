@@ -22,8 +22,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import com.profpay.core.network.exception.ApiException
-import com.profpay.data.user.dto.DeviceStatus
-import com.profpay.data.user.dto.PendingProfileDevice
+import com.profpay.domain.user.model.DeviceStatus
+import com.profpay.domain.user.model.PendingProfileDevice
 import com.profpay.wallet.R
 import com.profpay.wallet.notification.NotificationUtils
 import com.profpay.wallet.presentation.ui.feature.settings.DeviceAccessSheet

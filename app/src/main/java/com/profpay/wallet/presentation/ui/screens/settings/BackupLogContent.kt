@@ -44,7 +44,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import com.profpay.data.user.dto.BackupLogin
+import com.profpay.domain.user.model.BackupLogin
 import com.profpay.wallet.R
 import com.profpay.wallet.presentation.ui.components.custom.walletNavigationPadding
 import com.profpay.wallet.presentation.ui.feature.settings.BackupFolderIllustration

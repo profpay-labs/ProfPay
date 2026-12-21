@@ -35,7 +35,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
-import com.profpay.data.transfer.service.WalletHistoryStatus
+import com.profpay.domain.transfer.model.WalletHistoryStatus
 import com.profpay.wallet.presentation.ui.components.custom.CustomScaffoldWallet
 import com.profpay.wallet.presentation.ui.components.custom.CustomTopAppBar
 import com.profpay.wallet.presentation.ui.theme.WalletNavigationBottomBarTheme

@@ -7,10 +7,10 @@ import com.profpay.core.common.WalletSpace
 import com.profpay.core.network.exception.NetworkError
 import com.profpay.core.security.CryptoManager
 import com.profpay.core.security.model.CipherData
-import com.profpay.data.user.dto.BackupCommand
-import com.profpay.data.user.dto.BackupHistory
-import com.profpay.data.user.dto.BackupInfo
-import com.profpay.data.user.repository.WalletDevicesRepository
+import com.profpay.domain.user.model.BackupHistory
+import com.profpay.domain.user.model.BackupInfo
+import com.profpay.domain.user.model.BackupRegistration
+import com.profpay.domain.user.repository.ProfileProtectionRepository
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -24,6 +24,7 @@ import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.io.IOException
+import java.util.Base64
 
 class WalletBackupRegistrationTest {
     @Test
@@ -40,17 +41,17 @@ class WalletBackupRegistrationTest {
             val target = mockk<Uri>()
             every { documents.isDrive(target) } returns false
 
-            val command = BackupCommand("REGISTER", id = "backup-1")
-            val devices = mockk<WalletDevicesRepository>()
+            val command = BackupRegistrationRecord("REGISTER", "backup-1", "public", listOf("root"), reserve = "reserve")
+            val devices = mockk<ProfileProtectionRepository>()
             val file = SealedBackup(byteArrayOf(1, 2, 3), command, owner = 15L, revision = "r1", protectedKey = null)
             val confirmed = mockk<BackupInfo> {
                 every { id } returns "backup-1"
                 every { revoked } returns false
             }
             val history = BackupHistory(listOf(confirmed), emptyList())
-            val serverRequests = mutableListOf<String?>()
-            coEvery { devices.backups(any()) } coAnswers {
-                serverRequests += firstArg<BackupCommand>().id
+            val serverRequests = mutableListOf<BackupRegistration>()
+            coEvery { devices.registerBackup(any()) } coAnswers {
+                serverRequests += firstArg<BackupRegistration>()
                 if (serverRequests.size <= 2) throw NetworkError.TimeoutError(IOException("test timeout"))
 
                 history
@@ -63,10 +64,11 @@ class WalletBackupRegistrationTest {
 
             val restarted = service(context, devices, documents)
             assertEquals(history, restarted.history())
-            assertEquals(listOf("backup-1", "backup-1", "backup-1"), serverRequests)
+            val expected = BackupRegistration("backup-1", "public", listOf("root"), "reserve", drive = false)
+            assertEquals(List(3) { expected }, serverRequests)
             assertTrue(preferences.all.isEmpty())
             verify(exactly = 1) { documents.write(target, any()) }
-            coVerify(exactly = 3) { devices.backups(any()) }
+            coVerify(exactly = 3) { devices.registerBackup(any()) }
         } finally {
             unmockkObject(WalletSpace.Companion)
         }
@@ -84,15 +86,53 @@ class WalletBackupRegistrationTest {
                 every { getSharedPreferences("wallet_copies", Context.MODE_PRIVATE) } returns preferences
             }
             val history = BackupHistory(emptyList(), emptyList())
-            val devices = mockk<WalletDevicesRepository> {
-                coEvery { backups(match { it.action == "LIST" }) } returns history
+            val devices = mockk<ProfileProtectionRepository> {
+                coEvery { listBackups() } returns history
             }
 
             val restarted = service(context, devices, mockk(), keyPresent = false)
 
             assertEquals(history, restarted.history())
             assertTrue(preferences.all.isEmpty())
-            coVerify(exactly = 1) { devices.backups(any()) }
+            coVerify(exactly = 1) { devices.listBackups() }
+        } finally {
+            unmockkObject(WalletSpace.Companion)
+        }
+    }
+
+    @Test
+    fun previouslySavedRegistrationReplaysWithTheSameRootsAndReserve() = runTest {
+        mockkObject(WalletSpace.Companion)
+        try {
+            every { WalletSpace.current } returns WalletSpace.Primary
+
+            val oldRecord = """
+                {
+                    "owner":15,
+                    "command":{"action":"REGISTER","id":"backup-1","publicKey":"public",
+                               "roots":["root"],"reserve":"reserve"},
+                    "drive":true,
+                    "schedule":null
+                }
+            """.trimIndent()
+            val preferences = preferences()
+            val encoded = Base64.getEncoder().encodeToString(ByteArray(12) + oldRecord.encodeToByteArray())
+            preferences.edit().putString("pending_registration/15", encoded).commit()
+
+            val context = mockk<Context> {
+                every { getSharedPreferences("wallet_copies", Context.MODE_PRIVATE) } returns preferences
+            }
+            val registration = BackupRegistration("backup-1", "public", listOf("root"), "reserve", drive = true)
+            val history = BackupHistory(listOf(BackupInfo("backup-1", "DRIVE", 1, true, 0, false)), emptyList())
+            val devices = mockk<ProfileProtectionRepository> {
+                coEvery { registerBackup(registration) } returns history
+            }
+
+            val restarted = service(context, devices, mockk())
+
+            assertEquals(history, restarted.history())
+            assertTrue(preferences.all.isEmpty())
+            coVerify(exactly = 1) { devices.registerBackup(registration) }
         } finally {
             unmockkObject(WalletSpace.Companion)
         }
@@ -100,7 +140,7 @@ class WalletBackupRegistrationTest {
 
     private fun service(
         context: Context,
-        devices: WalletDevicesRepository,
+        devices: ProfileProtectionRepository,
         documents: BackupDocuments,
         keyPresent: Boolean = true,
     ): WalletBackups {

@@ -17,7 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import com.profpay.data.user.dto.BackupLogin
+import com.profpay.domain.user.model.BackupLogin
 import com.profpay.wallet.R
 import com.profpay.wallet.presentation.ui.feature.settings.DeviceAccessSheet
 import com.profpay.wallet.presentation.ui.feature.settings.DeviceSheetIcon

@@ -9,7 +9,7 @@ import androidx.lifecycle.viewModelScope
 import com.profpay.core.network.exception.ApiException
 import com.profpay.core.network.monitor.NetworkMonitor
 import com.profpay.core.security.lock.AppLockManager
-import com.profpay.data.transfer.service.HistorySync
+import com.profpay.domain.transfer.repository.WalletHistorySync
 import com.profpay.domain.user.model.AppState
 import com.profpay.domain.user.repository.AppStateRepository
 import com.profpay.domain.user.repository.ProfileAccessRequired
@@ -30,6 +30,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * ViewModel для определения состояния приложения.
@@ -41,7 +42,7 @@ class AppStateViewModel @Inject constructor(
     private val restoreLocalProfile: RestoreLocalProfile,
     private val network: NetworkMonitor,
     private val wallets: ActiveWalletManager,
-    private val history: HistorySync,
+    private val history: WalletHistorySync,
     private val lock: AppLockManager,
     private val recoveryFile: ProfileRecoveryFile,
 ) : ViewModel() {
@@ -132,7 +133,7 @@ class AppStateViewModel @Inject constructor(
                     else -> error.javaClass.simpleName
                 }
                 Log.w("ProfileRestore", "Profile restore failed: $detail")
-                if (attempt < 2) delay(2_000L * (attempt + 1))
+                if (attempt < 2) delay((2_000L * (attempt + 1)).milliseconds)
                 return@repeat
             }
 

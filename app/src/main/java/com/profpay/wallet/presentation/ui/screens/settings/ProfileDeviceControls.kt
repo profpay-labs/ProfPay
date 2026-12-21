@@ -23,8 +23,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import com.profpay.data.user.dto.PendingProfileDevice
-import com.profpay.data.user.dto.ProfileProtectionStatus
+import com.profpay.domain.user.model.PendingProfileDevice
+import com.profpay.domain.user.model.ProfileProtectionStatus
 import com.profpay.wallet.presentation.ui.feature.settings.DeviceAccessSheet
 import com.profpay.wallet.presentation.ui.feature.settings.DeviceAction
 import com.profpay.wallet.presentation.ui.feature.settings.DeviceNote

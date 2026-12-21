@@ -28,7 +28,7 @@ import androidx.navigation.compose.rememberNavController
 import com.profpay.core.common.WalletSpace
 import com.profpay.core.network.monitor.NetworkMonitor
 import com.profpay.core.security.lock.AppLockManager
-import com.profpay.data.transfer.service.HistorySync
+import com.profpay.domain.transfer.repository.WalletHistorySync
 import com.profpay.domain.wallet.ActiveWalletManager
 import com.profpay.wallet.backup.WalletBackups
 import com.profpay.wallet.initializer.AppInitializer
@@ -76,7 +76,7 @@ open class MainActivity : FragmentActivity() {
     @Inject
     lateinit var appLockManager: AppLockManager
 
-    @Inject lateinit var history: HistorySync
+    @Inject lateinit var history: WalletHistorySync
 
     @Inject internal lateinit var backups: dagger.Lazy<WalletBackups>
 

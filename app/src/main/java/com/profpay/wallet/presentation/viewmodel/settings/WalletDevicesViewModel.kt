@@ -8,9 +8,9 @@ import androidx.lifecycle.viewModelScope
 import com.profpay.core.network.auth.WalletAuthProvider
 import com.profpay.core.network.monitor.NetworkMonitor
 import com.profpay.core.security.lock.AppLockManager
-import com.profpay.data.user.dto.DeviceStatus
-import com.profpay.data.user.dto.PendingProfileDevice
-import com.profpay.data.user.repository.WalletDevicesRepository
+import com.profpay.domain.user.model.DeviceStatus
+import com.profpay.domain.user.model.PendingProfileDevice
+import com.profpay.domain.user.repository.ProfileProtectionRepository
 import com.profpay.domain.wallet.ActiveWalletManager
 import com.profpay.wallet.security.ProfileRecoveryFile
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -29,6 +29,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import javax.inject.Inject
+import kotlin.time.Duration.Companion.milliseconds
 
 internal enum class DeviceFeedback {
     LoginAllowed,
@@ -48,7 +49,7 @@ internal data class DevicesState(
 
 @HiltViewModel
 class WalletDevicesViewModel @Inject constructor(
-    private val devices: WalletDevicesRepository,
+    private val devices: ProfileProtectionRepository,
     private val wallets: ActiveWalletManager,
     private val auth: WalletAuthProvider,
     private val lock: AppLockManager,
@@ -80,7 +81,7 @@ class WalletDevicesViewModel @Inject constructor(
 
             while (currentCoroutineContext().isActive) {
                 fetch(session.first)
-                delay(60_000)
+                delay(60_000.milliseconds)
             }
         }
     }

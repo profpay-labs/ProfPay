@@ -4,10 +4,12 @@ import com.profpay.core.network.client.RetrofitFactory
 import com.profpay.data.user.api.PublicUserApi
 import com.profpay.data.user.api.UserApi
 import com.profpay.data.user.repository.AppStateRepositoryImpl
+import com.profpay.data.user.repository.ProfileProtectionRepositoryImpl
 import com.profpay.data.user.repository.ProfileRestoreRepositoryImpl
-import com.profpay.domain.user.repository.ProfileRestoreRepository
 import com.profpay.data.user.repository.UserRepositoryImpl
 import com.profpay.domain.user.repository.AppStateRepository
+import com.profpay.domain.user.repository.ProfileProtectionRepository
+import com.profpay.domain.user.repository.ProfileRestoreRepository
 import com.profpay.domain.user.repository.UserRepository
 import dagger.Binds
 import dagger.Module
@@ -18,7 +20,7 @@ import javax.inject.Singleton
 
 @Module
 @InstallIn(SingletonComponent::class)
-abstract class UserDataModule {
+internal abstract class UserDataModule {
 
     @Binds
     @Singleton
@@ -30,6 +32,9 @@ abstract class UserDataModule {
 
     @Binds
     abstract fun bindProfileRestoreRepository(impl: ProfileRestoreRepositoryImpl): ProfileRestoreRepository
+
+    @Binds
+    abstract fun bindProfileProtectionRepository(impl: ProfileProtectionRepositoryImpl): ProfileProtectionRepository
 
     companion object {
 
