@@ -101,6 +101,16 @@ interface AddressDao {
     @Query("SELECT address FROM addresses WHERE wallet_id = :walletId AND is_general_address = 1")
     suspend fun getGeneralAddressByWalletId(walletId: Long): String
 
+    @Query(
+        """
+        SELECT a.address FROM addresses a
+        JOIN wallet_profile w ON w.id = a.wallet_id
+        WHERE a.wallet_id = :walletId AND a.is_general_address = 1
+        ORDER BY a.address_id LIMIT 1
+        """,
+    )
+    suspend fun findWalletRootAddress(walletId: Long): String?
+
     @Transaction
     @Query(
         "SELECT * FROM addresses " +
@@ -152,6 +162,16 @@ interface AddressDao {
         """,
     )
     suspend fun getGeneralAddresses(): List<AddressEntity>
+
+    @Query(
+        """
+        SELECT DISTINCT a.wallet_id FROM addresses a
+        JOIN wallet_profile w ON w.id = a.wallet_id
+        WHERE a.is_general_address = 1
+        ORDER BY a.wallet_id
+        """,
+    )
+    suspend fun selectableWalletIds(): List<Long>
 
     @Query(
         """

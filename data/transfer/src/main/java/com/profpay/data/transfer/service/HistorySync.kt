@@ -8,7 +8,6 @@ import com.profpay.core.network.client.RetrofitFactory
 import com.profpay.core.network.exception.ApiException
 import com.profpay.core.network.qualifier.AuthenticatedClient
 import com.profpay.core.network.qualifier.BaseUrl
-import com.profpay.core.tron.Tron
 import com.profpay.core.tron.network.TronUnavailableException
 import com.profpay.data.transfer.api.HistoryApi
 import com.profpay.data.transfer.api.HistoryPage
@@ -59,7 +58,7 @@ class HistorySync @Inject internal constructor(
     private val auth: WalletAuthProvider,
     private val store: HistoryStore,
     private val addresses: AddressLocalRepository,
-    private val tron: Tron,
+    private val balanceRefresh: BalanceRefreshSync,
     private val recovery: TransferRecovery,
     private val activation: SotActivation,
     private val wallets: WalletCreationRepository,
@@ -269,12 +268,8 @@ class HistorySync @Inject internal constructor(
         var complete = true
         for (target in targets) {
             if (!isCurrent(owner)) return
-            val balance = try {
-                if (target.token == "USDT") {
-                    tron.addressUtilities.getUsdtBalance(target.address)
-                } else {
-                    tron.addressUtilities.getTrxBalance(target.address)
-                }
+            try {
+                balanceRefresh.refresh(target) { isCurrent(owner) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -282,11 +277,7 @@ class HistorySync @Inject internal constructor(
 
                 Log.w("HistorySync", "Баланс адреса не обновлён (${error.javaClass.simpleName})")
                 complete = false
-                continue
             }
-            if (!isCurrent(owner)) return
-
-            complete = store.sync.complete(target, balance) && complete
         }
 
         check(complete)

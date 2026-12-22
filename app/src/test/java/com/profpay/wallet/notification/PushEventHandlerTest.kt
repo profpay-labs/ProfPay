@@ -17,6 +17,7 @@ import com.profpay.domain.wallet.repository.local.CentralAddressLocalRepository
 import com.profpay.wallet.PrefKeys
 import com.profpay.wallet.security.EmergencyPrivacy
 import com.profpay.wallet.workers.AutomaticAmlScheduler
+import com.profpay.wallet.workers.BalanceRefreshScheduler
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -40,6 +41,7 @@ class PushEventHandlerTest {
     private val context = mockk<Context>()
     private val preferences = mockk<SharedPreferences>()
     private val automaticAml = mockk<AutomaticAmlScheduler>(relaxUnitFun = true)
+    private val balanceRefresh = mockk<BalanceRefreshScheduler>(relaxUnitFun = true)
 
     private val handler = PushEventHandler(
         db,
@@ -51,6 +53,7 @@ class PushEventHandlerTest {
         mockk<SmartContractLocalRepository>(),
         processor,
         automaticAml,
+        balanceRefresh,
     )
 
     private val event = PushEvent.NewTransaction(
@@ -97,7 +100,7 @@ class PushEventHandlerTest {
 
     @Test
     fun `shows confirmed push even when transaction is already in history`() = runBlocking {
-        coEvery { processor.processNewTransaction(any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns
+        coEvery { processor.processNewTransaction(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns
             IncomingTransactionProcessor.ProcessResult.Skipped
 
         handler.handle(context, event)
@@ -150,12 +153,12 @@ class PushEventHandlerTest {
         every { EmergencyPrivacy.active(context) } returns true
         every { preferences.getBoolean(PrefKeys.AUTO_CHECK_AML, true) } returns true
         coEvery {
-            processor.processNewTransaction(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            processor.processNewTransaction(any(), any(), any(), any(), any(), any(), any(), any(), any())
         } returns IncomingTransactionProcessor.ProcessResult.Skipped
 
         handler.handle(context, event)
         coVerify(exactly = 1) {
-            processor.processNewTransaction("confirmed-tx", any(), any(), any(), any(), any(), any(), any(), false, "log:0")
+            processor.processNewTransaction("confirmed-tx", any(), any(), any(), any(), any(), any(), false, "log:0")
         }
 
         val sent = PushEvent.TransferSuccess("sent", "sender", 5000000L, "USDT")
@@ -172,24 +175,25 @@ class PushEventHandlerTest {
     fun forwardsAmlDefaultAndRespectsExplicitOptOut() = runBlocking {
         every { preferences.getBoolean(PrefKeys.AUTO_CHECK_AML, true) } returnsMany listOf(true, false)
         coEvery {
-            processor.processNewTransaction(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            processor.processNewTransaction(any(), any(), any(), any(), any(), any(), any(), any(), any())
         } returns IncomingTransactionProcessor.ProcessResult.Skipped
 
         handler.handle(context, event)
         handler.handle(context, event.copy(txid = "another-tx"))
 
         coVerify(exactly = 1) {
-            processor.processNewTransaction("confirmed-tx", any(), any(), any(), any(), any(), any(), any(), true, "log:0")
-            processor.processNewTransaction("another-tx", any(), any(), any(), any(), any(), any(), any(), false, "log:0")
+            processor.processNewTransaction("confirmed-tx", any(), any(), any(), any(), any(), any(), true, "log:0")
+            processor.processNewTransaction("another-tx", any(), any(), any(), any(), any(), any(), false, "log:0")
         }
         verify(exactly = 1) { automaticAml.request() }
+        verify(exactly = 2) { balanceRefresh.request() }
     }
 
     @Test
     fun redeliveryAfterDismissalDoesNotShowTheSameEventAgain() = runBlocking {
         coEvery { sync.claim(any()) } returnsMany listOf(1L, -1L, 2L)
         coEvery { verifier.verifiedKey(any()) } returnsMany listOf("log:0", "log:0", "log:2")
-        coEvery { processor.processNewTransaction(any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns
+        coEvery { processor.processNewTransaction(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns
             IncomingTransactionProcessor.ProcessResult.Skipped
 
         repeat(3) { handler.handle(context, event) }
@@ -205,6 +209,7 @@ class PushEventHandlerTest {
         handler.handle(context, event)
 
         verify(exactly = 0) { NotificationUtils.showNotification(any(), any(), any(), any(), any()) }
+        verify(exactly = 0) { balanceRefresh.request() }
     }
 
     @Test
@@ -214,5 +219,6 @@ class PushEventHandlerTest {
         handler.handle(context, event)
 
         verify(exactly = 0) { NotificationUtils.showNotification(any(), any(), any(), any(), any()) }
+        verify(exactly = 0) { balanceRefresh.request() }
     }
 }

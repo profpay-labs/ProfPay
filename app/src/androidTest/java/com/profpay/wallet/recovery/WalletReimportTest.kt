@@ -10,6 +10,9 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -26,16 +29,21 @@ import com.profpay.core.security.lock.AppLockManager
 import com.profpay.wallet.security.WalletDocumentAccess
 import com.profpay.core.tron.impl.AddressUtilitiesImpl
 import com.profpay.core.tron.model.AddressGenerateResult
+import com.profpay.data.wallet.local.ActiveWalletManagerImpl
 import com.profpay.data.wallet.repository.WalletCreationRepositoryImpl
 import com.profpay.data.wallet.repository.WalletGenerationRepositoryImpl
 import com.profpay.data.wallet.repository.local.AddressLocalRepositoryImpl
+import com.profpay.data.wallet.repository.local.CentralAddressLocalRepositoryImpl
+import com.profpay.data.wallet.repository.local.ReserveKeyStorage
 import com.profpay.data.wallet.repository.local.WalletProfileLocalRepositoryImpl
+import com.profpay.domain.security.PrivateKeyProvider
 import com.profpay.domain.security.repository.PinManager
 import com.profpay.domain.user.repository.UserRepository
 import com.profpay.domain.user.repository.local.ProfileLocalRepository
 import com.profpay.domain.wallet.ActiveWalletManager
 import com.profpay.domain.wallet.model.RecoveryResult
 import com.profpay.domain.wallet.model.WalletAddressesData
+import com.profpay.domain.wallet.model.local.CentralAddressLocal
 import com.profpay.domain.wallet.repository.WalletEnrollment
 import com.profpay.domain.wallet.repository.WalletRepository
 import com.profpay.wallet.presentation.ui.feature.createOrRecoveryWallet.activeCellAddresses
@@ -53,6 +61,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -119,23 +128,70 @@ class WalletReimportTest {
     }
 
     @Test
-    fun deletedProfileIsRecoverableWhileExistingProfileRemainsProtected() = runBlocking {
+    fun lastWalletReimportsWithTheSameIdReserveAndHistory() = runBlocking {
         val (id, generated) = addWallet()
+        val active = selectionManager()
+        active.setActiveWallet(id)
+
+        val before = addresses.getWalletAddresses(id)
+        val root = before.single { it.isGeneralAddress }
+        val reserve = CentralAddressLocalRepositoryImpl(
+            db.getCentralAddressDao(),
+            ReserveKeyStorage(crypto, api),
+            AddressLocalRepositoryImpl(addresses),
+            Mockito.mock(PrivateKeyProvider::class.java),
+        )
+        val system = api.generateSingleAddress()
+        createdAliases += "profpay.reserve.v1:" + system.address
+        val reserveId = reserve.insert(
+            CentralAddressLocal(address = system.address, publicKey = system.publicKey, privateKey = system.privateKey),
+        )
+
+        val transfer = TransactionEntity(
+            txId = "a".repeat(64), walletId = id, receiverAddressId = root.addressId,
+            senderAddressId = null, senderAddress = system.address, receiverAddress = root.address,
+            type = 0, statusCode = 1, tokenName = "TRX", amount = BigInteger.TEN, timestamp = 1000,
+            status = "Success",
+        )
+        history.insertRow(transfer)
+        val originalHistory = history.events(transfer.txId, id)
 
         generator.recoverWalletFromMnemonic(generated.mnemonicPhrase)
         assertTrue(generator.recoveryResult.first() is RecoveryResult.RepeatingMnemonic)
 
-        wallets.deleteWalletProfile(id)
+        active.deleteWallet(id)
+        assertEquals(ActiveWalletManager.NO_WALLET_ID, active.activeWalletId)
+        assertNull(wallets.getWalletNameById(id))
+        assertTrue(reserve.get()?.privateKey == system.privateKey)
+        assertEquals(originalHistory, history.events(transfer.txId, id))
+
+        val restoredSelection = selectionManager()
+        restoredSelection.restoreSelection()
+        assertEquals(ActiveWalletManager.NO_WALLET_ID, restoredSelection.activeWalletId)
+        val enrollment = Mockito.mock(WalletEnrollment::class.java)
+        val onboarding = WalletOnboarding(
+            enrollment,
+            creation,
+            restoredSelection,
+            ProfileRecoveryFile(Dispatchers.IO),
+            WalletDocumentAccess(restoredSelection, AppLockManager(Mockito.mock(PinManager::class.java))),
+        )
 
         val local = prepare(generated)
         assertEquals(id, local.walletId)
-        assertNull(wallets.getWalletNameById(id))
+        assertEquals(WalletOnboarding.NextStep.Ready, onboarding.restore(local))
 
-        creation.restoreDeletedWallet(local)
+        assertEquals(id, restoredSelection.activeWalletId)
+        assertEquals(before, addresses.getWalletAddresses(id))
+        assertEquals(originalHistory, history.events(transfer.txId, id))
+        assertEquals(reserveId, reserve.get()?.id)
+        assertTrue(reserve.get()?.privateKey == system.privateKey)
+        assertReadable(id, generated)
+
         generator.recoverWalletFromMnemonic(generated.mnemonicPhrase)
-
         assertTrue(generator.recoveryResult.first() is RecoveryResult.RepeatingMnemonic)
         assertEquals(1, wallets.getWalletsCount())
+        Mockito.verifyNoInteractions(enrollment)
     }
 
     @Test
@@ -184,8 +240,11 @@ class WalletReimportTest {
         val sent = history.events(transfer.txId, id)
         val received = history.events(transfer.txId, other)
 
+        val active = selectionManager()
         repeat(2) {
-            wallets.deleteWalletProfile(id)
+            active.setActiveWallet(id)
+            active.deleteWallet(id)
+            assertEquals(other, active.activeWalletId)
             assertEquals(listOf(other), addresses.getGeneralAddresses().map { it.walletId })
             assertEquals(received, history.events(transfer.txId, other))
 
@@ -198,6 +257,7 @@ class WalletReimportTest {
 
             creation.restoreDeletedWallet(local)
 
+            assertEquals(other, active.activeWalletId)
             assertEquals(before, addresses.getWalletAddresses(id))
             assertEquals(otherBefore, addresses.getWalletAddresses(other))
             assertEquals(2, wallets.getWalletsCount())
@@ -352,6 +412,14 @@ class WalletReimportTest {
     private fun waitForText(text: String) {
         compose.waitUntil(10_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText(text).assertIsDisplayed()
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun selectionManager(): ActiveWalletManagerImpl {
+        val preferences = Mockito.mock(DataStore::class.java) as DataStore<Preferences>
+        Mockito.`when`(preferences.data).thenReturn(flowOf(emptyPreferences()))
+
+        return ActiveWalletManagerImpl(preferences, db)
     }
 
     private suspend fun addWallet(): Pair<Long, AddressGenerateResult> {

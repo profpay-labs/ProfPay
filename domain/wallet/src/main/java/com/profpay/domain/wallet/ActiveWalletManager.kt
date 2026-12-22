@@ -31,6 +31,9 @@ interface ActiveWalletManager {
      */
     suspend fun setActiveWallet(walletId: Long)
 
+    /** Удаляет локальный профиль и при необходимости выбирает следующий кошелёк. */
+    suspend fun deleteWallet(walletId: Long)
+
     /**
      * Проверяет, есть ли активный кошелёк.
      */

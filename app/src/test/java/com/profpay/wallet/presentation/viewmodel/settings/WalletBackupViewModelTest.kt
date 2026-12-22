@@ -6,6 +6,8 @@ import androidx.lifecycle.viewModelScope
 import com.profpay.core.crypto.WalletFile
 import com.profpay.core.security.lock.AppLockManager
 import com.profpay.wallet.security.WalletDocumentAccess
+import com.profpay.domain.user.model.BackupHistory
+import com.profpay.domain.user.model.BackupInfo
 import com.profpay.domain.user.repository.ProfileAccessRequired
 import com.profpay.domain.user.repository.ProfileMergeOffer
 import com.profpay.domain.user.repository.ProfileMergeRequired
@@ -14,10 +16,12 @@ import com.profpay.domain.wallet.ActiveWalletManager
 import com.profpay.wallet.backup.BackupDocuments
 import com.profpay.wallet.security.WalletSession
 import com.profpay.wallet.backup.BackupImportInterrupted
+import com.profpay.wallet.backup.BackupSaveStatus
 import com.profpay.wallet.backup.ImportWalletBackup
 import com.profpay.wallet.backup.WalletArchive
 import com.profpay.wallet.backup.WalletBackupRestore
 import com.profpay.wallet.backup.WalletBackupStore
+import com.profpay.wallet.backup.WalletBackups
 import com.profpay.wallet.backup.WalletEntry
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -60,6 +64,7 @@ class WalletBackupViewModelTest {
 
     private val documents = mockk<BackupDocuments>()
     private val store = mockk<WalletBackupStore>(relaxUnitFun = true)
+    private val backups = mockk<WalletBackups>()
     private val importer = mockk<ImportWalletBackup>()
     private val uri = mockk<Uri>()
     private val address = "T" + "A".repeat(33)
@@ -78,7 +83,7 @@ class WalletBackupViewModelTest {
 
         lock.unlock()
         val restoration = WalletBackupRestore(documents, store, importer, wallets, lock, dispatcher)
-        model = WalletBackupViewModel(store, mockk(), documents, restoration, WalletDocumentAccess(wallets, lock))
+        model = WalletBackupViewModel(store, backups, documents, restoration, WalletDocumentAccess(wallets, lock))
         model.start(restore = true)
     }
 
@@ -89,6 +94,23 @@ class WalletBackupViewModelTest {
         password.fill('\u0000')
         unmockkStatic(SystemClock::class)
         Dispatchers.resetMain()
+    }
+
+    @Test
+    fun historyShowsExistingCopiesAndThePendingSaveSeparately() = runTest(dispatcher) {
+        val history = BackupHistory(listOf(BackupInfo("previous", "FILE", 1, false, 1, false)), emptyList())
+        coEvery { backups.history() } returns history
+        coEvery { backups.saveStatus() } returns BackupSaveStatus(autoEnabled = false, paused = false, pending = true)
+
+        model.show(BackupPage.History)
+
+        val state = model.state.first { !it.busy }
+        assertEquals(BackupPage.History, state.page)
+        assertEquals(history, state.history)
+        assertTrue(state.pendingSave)
+        assertNull(state.error)
+        coVerify(exactly = 1) { backups.history() }
+        coVerify(exactly = 0) { backups.resumePendingSave(any()) }
     }
 
     @Test

@@ -19,11 +19,11 @@ import com.profpay.wallet.R
 import com.profpay.wallet.notification.NotificationUtils.showNotification
 import com.profpay.wallet.security.EmergencyPrivacy
 import com.profpay.wallet.workers.AutomaticAmlScheduler
+import com.profpay.wallet.workers.BalanceRefreshScheduler
 import io.sentry.Sentry
 import kotlinx.coroutines.CancellationException
 import java.util.UUID
 import javax.inject.Inject
-import com.profpay.data.transfer.service.TransactionToken as TransferToken
 
 class PushEventHandler @Inject constructor(
     private val db: AppDatabase,
@@ -35,6 +35,7 @@ class PushEventHandler @Inject constructor(
     private val smartContractLocalRepository: SmartContractLocalRepository,
     private val incomingTransactionProcessor: IncomingTransactionProcessor,
     private val automaticAml: AutomaticAmlScheduler,
+    private val balanceRefresh: BalanceRefreshScheduler,
 ) {
 
     suspend fun handle(context: Context, event: PushEvent) {
@@ -119,10 +120,14 @@ class PushEventHandler @Inject constructor(
 
                 // Нейтральный push обновляет историю, но не разрешает платные действия.
                 val allowPayments = !privateMode && !EmergencyPrivacy.active(context)
-                if (central) {
-                    handleCentralAddressTransaction(event, verified, allowPayments)
-                } else {
-                    handleNewTransaction(context, event, verified, allowPayments)
+                try {
+                    if (central) {
+                        handleCentralAddressTransaction(event, verified, allowPayments)
+                    } else {
+                        handleNewTransaction(context, event, verified, allowPayments)
+                    }
+                } finally {
+                    balanceRefresh.request()
                 }
             }
         }
@@ -185,11 +190,6 @@ class PushEventHandler @Inject constructor(
         )
         val autoCheckAml = allowPayments && sharedPrefs.getBoolean(PrefKeys.AUTO_CHECK_AML, true)
 
-        val tokenType = when (event.token) {
-            TransactionToken.TRX -> TransferToken.TRX
-            TransactionToken.USDT -> TransferToken.USDT
-        }
-
         try {
             incomingTransactionProcessor.processNewTransaction(
                 txid = event.txid,
@@ -198,7 +198,6 @@ class PushEventHandler @Inject constructor(
                 to = event.to,
                 amountStr = event.amount,
                 tokenSymbol = event.token.symbol,
-                tokenType = tokenType,
                 blockTimestamp = event.blockTimestamp,
                 eventKey = key,
                 autoCheckAml = autoCheckAml,

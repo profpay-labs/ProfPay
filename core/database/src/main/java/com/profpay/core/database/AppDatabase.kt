@@ -14,11 +14,12 @@ import java.math.BigInteger
 
 // Создание Базы Данных
 @Database(
-    version = 9,
+    version = 10,
     entities = [
         AddressEntity::class,
         TokenEntity::class,
         WalletProfileEntity::class,
+        ActiveWalletSelection::class,
 
         ProfileEntity::class,
         TransactionEntity::class,
@@ -47,6 +48,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun getTokenDao(): TokenDao
 
     abstract fun getWalletProfileDao(): WalletProfileDao
+
+    abstract fun getActiveWalletSelectionDao(): ActiveWalletSelectionDao
 
     abstract fun getProfileDao(): ProfileDao
 

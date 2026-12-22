@@ -59,6 +59,7 @@ internal data class BackupState(
     val automatic: Boolean = false,
     val autoEnabled: Boolean = false,
     val paused: Boolean = false,
+    val pendingSave: Boolean = false,
     val busy: Boolean = false,
     val error: String? = null,
     val file: BackupInfo? = null,
@@ -140,17 +141,26 @@ internal class WalletBackupViewModel @Inject constructor(
     }
 
     fun refresh() = execute {
-        val (history, settings) = withContext(Dispatchers.IO) {
-            backups.history() to (backups.enabled to backups.paused)
+        val session = documentAccess.current() ?: throw DocumentAccessExpired()
+
+        documentAccess.whileCurrent(session) {
+            val history = withContext(Dispatchers.IO) { backups.history() }
+            documentAccess.requireCurrent(session)
+            mutable.update { it.copy(history = history) }
+
+            val status = withContext(Dispatchers.IO) { backups.saveStatus() }
+            documentAccess.requireCurrent(session)
+            mutable.update {
+                it.copy(autoEnabled = status.autoEnabled, paused = status.paused, pendingSave = status.pending)
+            }
         }
-        mutable.update { it.copy(autoEnabled = settings.first, paused = settings.second) }
-        mutable.update { it.copy(history = history) }
     }
 
     fun show(page: BackupPage, file: BackupInfo? = null) {
         if (current.busy) return
         navigate(page)
         if (file != null) mutable.update { it.copy(file = file) }
+        if (page == BackupPage.History || page == BackupPage.Log) refresh()
     }
 
     private fun navigate(page: BackupPage) {
@@ -369,7 +379,7 @@ internal class WalletBackupViewModel @Inject constructor(
                     backups.save(copy.file, copy.targets.toList(), copy.drive) to backups.enabled
                 }
             }
-            mutable.update { it.copy(history = history, autoEnabled = enabled) }
+            mutable.update { it.copy(history = history, autoEnabled = enabled, pendingSave = false) }
             navigate(BackupPage.Saved)
         } finally {
             prepared = null

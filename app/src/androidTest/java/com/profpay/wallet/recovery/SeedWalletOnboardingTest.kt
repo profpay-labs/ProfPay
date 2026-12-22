@@ -220,7 +220,7 @@ class SeedWalletOnboardingTest {
         private val addresses = AddressLocalRepositoryImpl(db.getAddressDao())
         val profiles = ProfileRepositoryImpl(db.getProfileDao())
         private val state = AppStateRepositoryImpl(db.getProfileDao(), db.getWalletProfileDao())
-        val activeWallet = ActiveWalletManagerImpl(selections, db.getAddressDao())
+        val activeWallet = ActiveWalletManagerImpl(selections, db)
         private val tronClient = Tron(
             tron,
             Mockito.mock(TronAccountsApi::class.java),

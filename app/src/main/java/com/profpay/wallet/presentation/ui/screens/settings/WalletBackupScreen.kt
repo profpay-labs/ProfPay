@@ -138,6 +138,10 @@ internal fun WalletBackupScreen(
                     DeviceNote(screen.error, warning = true)
                 }
 
+                if (screen.pendingSave && screen.page in listOf(BackupPage.Home, BackupPage.Drive, BackupPage.History)) {
+                    DeviceNote("Сохранение копии ещё не завершено. ProfPay продолжит с последнего шага.")
+                }
+
                 BackupContent(screen, viewModel, onSeed, ::back)
             }
         }
@@ -391,7 +395,11 @@ internal fun BackupHome(
         }
     }
 
-    if (state.error != null) Link("Повторить загрузку", refresh)
+    if (state.error != null) {
+        Link("Повторить загрузку", refresh)
+    } else if (state.pendingSave) {
+        Link("Обновить список", refresh)
+    }
 }
 
 @Composable

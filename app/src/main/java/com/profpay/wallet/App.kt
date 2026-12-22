@@ -7,6 +7,7 @@ import com.bugfender.sdk.Bugfender
 import com.profpay.core.common.WalletSpace
 import com.profpay.wallet.notification.NotificationUtils
 import com.profpay.wallet.workers.AutomaticAmlScheduler
+import com.profpay.wallet.workers.BalanceRefreshScheduler
 import com.profpay.wallet.workers.PendingTransactionCleanupWorker
 import dagger.hilt.android.HiltAndroidApp
 import io.sentry.android.core.SentryAndroid
@@ -22,6 +23,9 @@ class App : Application(), Configuration.Provider {
 
     @Inject
     lateinit var automaticAml: AutomaticAmlScheduler
+
+    @Inject
+    lateinit var balanceRefresh: BalanceRefreshScheduler
 
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder()
@@ -58,6 +62,7 @@ class App : Application(), Configuration.Provider {
     private fun initializeWorkers() {
         PendingTransactionCleanupWorker.schedule(this)
         automaticAml.scheduleRecovery()
+        balanceRefresh.scheduleRecovery()
     }
 
     private fun initializeBugfender() {

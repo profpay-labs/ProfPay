@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.util.Log
 import com.profpay.core.common.WalletSpace
+import com.profpay.core.common.di.IoDispatcher
 import com.profpay.core.crypto.WalletFile
 import com.profpay.core.database.AppDatabase
 import com.profpay.core.network.exception.ApiException
@@ -16,14 +17,18 @@ import com.profpay.domain.user.repository.local.ProfileLocalRepository
 import com.profpay.wallet.initializer.RestoreLocalProfile
 import com.profpay.wallet.security.WalletSession
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.io.IOException
 import java.util.Base64
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -35,6 +40,8 @@ import kotlin.time.Duration.Companion.milliseconds
 import androidx.core.content.edit
 
 internal const val AUTO_BACKUP_ALIAS = "profpay.drive.versions.v1"
+
+internal data class BackupSaveStatus(val autoEnabled: Boolean, val paused: Boolean, val pending: Boolean)
 
 internal class SealedBackup(
     val bytes: ByteArray,
@@ -112,17 +119,29 @@ internal class WalletBackups @Inject constructor(
     private val enrollment: RestoreLocalProfile,
     private val documents: BackupDocuments,
     private val crypto: CryptoManager,
+    @param:IoDispatcher private val io: CoroutineDispatcher,
 ) {
     private val prefs = context.getSharedPreferences(WalletSpace.current.storageName("wallet_copies"), Context.MODE_PRIVATE)
     private val writes = Mutex()
+    private val registrations = MutableStateFlow(0L)
 
     val enabled: Boolean get() = prefs.contains("schedule") && crypto.hasKey(AUTO_BACKUP_ALIAS)
-    val paused: Boolean get() = prefs.getBoolean("paused", false)
+    private val paused: Boolean get() = prefs.getBoolean("paused", false)
 
-    suspend fun history(): BackupHistory = writes.withLock {
+    suspend fun history(): BackupHistory {
+        store.requireAccess()
+        val history = devices.listBackups()
         store.requireAccess()
 
-        finishRegistration() ?: devices.listBackups()
+        return history
+    }
+
+    suspend fun saveStatus(): BackupSaveStatus {
+        store.requireAccess()
+
+        val pending = prefs.contains(registrationKey(profile.getUserId())) && crypto.hasKey(AUTO_BACKUP_ALIAS)
+
+        return BackupSaveStatus(enabled, paused, pending)
     }
 
     suspend fun revoke(id: String): BackupHistory = writes.withLock {
@@ -377,25 +396,47 @@ internal class WalletBackups @Inject constructor(
         return Json.decodeFromString<DriveSchedule>(plain.decodeToString())
     }
 
-    suspend fun observe(access: WalletSession) = withContext(Dispatchers.IO) {
-        store.requireAccess(access)
+    suspend fun resumePendingSave(access: WalletSession): BackupHistory? = writes.withLock {
+        finishRegistration(access)
+    }
 
-        db.invalidationTracker.createFlow("wallet_profile", "addresses", "central_address").conflate().collect {
-            if (!prefs.contains("schedule") && !hasPendingRegistration()) return@collect
+    suspend fun observe(access: WalletSession) = withContext(io) {
+        store.requireAccess(access)
+        val owner = profile.getUserId()
+        val inventory = db.invalidationTracker.createFlow("wallet_profile", "addresses", "central_address")
+
+        // Новый журнал может появиться без изменений в Room, например после сбоя записи файла.
+        combine(inventory, registrations) { _, _ -> Unit }.conflate().collect {
+            requireOwner(owner, access)
+            if (!prefs.contains("schedule") && !prefs.contains(registrationKey(owner))) return@collect
 
             try {
+                resumePendingSave(access)
+
                 writes.withLock {
-                    finishRegistration(access)
                     if (enabled) refresh(schedule(), access)
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                store.requireAccess(access)
-                Log.w("WalletBackups", "Автокопирование отложено (${failure.javaClass.simpleName})")
-                prefs.edit { putBoolean("paused", true) }
+                requireOwner(owner, access)
+
+                if (prefs.contains("schedule")) prefs.edit { putBoolean("paused", true) }
+
+                // ForegroundSync повторно открывает подписку после временного сбоя.
+                if (failure.isRetryable()) throw failure
+
+                Log.w("WalletBackups", "Автокопирование приостановлено (${failure.javaClass.simpleName})")
             }
         }
+    }
+
+    private fun Exception.isRetryable(): Boolean = when (this) {
+        is DriveBackupDestinationUnavailable, is WrongDrive -> false
+        is IOException, is NetworkError.TimeoutError, is NetworkError.ConnectionError -> true
+        is NetworkError.HttpError -> isTooManyRequests || isServerError
+        is ApiException -> isTooManyRequests || (httpCode ?: 0) in 500..599
+        else -> false
     }
 
     private suspend fun refresh(saved: DriveSchedule, access: WalletSession) {
@@ -478,6 +519,7 @@ internal class WalletBackups @Inject constructor(
     private fun saveRegistration(pending: PendingBackupRegistration) {
         val encoded = sealMetadata(Json.encodeToString(pending))
         check(prefs.edit().putString(registrationKey(pending.owner), encoded).commit())
+        registrations.update { it + 1 }
     }
 
     private fun hasPendingRegistration() = prefs.all.keys.any { it.startsWith(REGISTRATION_PREFIX) }

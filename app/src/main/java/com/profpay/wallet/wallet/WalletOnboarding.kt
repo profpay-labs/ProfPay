@@ -1,6 +1,7 @@
 package com.profpay.wallet.wallet
 
 import android.content.ContentResolver
+import android.database.sqlite.SQLiteException
 import android.net.Uri
 import com.profpay.domain.user.model.local.UserProfile
 import com.profpay.domain.wallet.ActiveWalletManager
@@ -15,7 +16,6 @@ import com.profpay.wallet.security.WalletDocumentAccess
 import java.io.IOException
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.flow.first
 
 internal class WalletLocalSaveFailed(cause: Exception) : Exception(cause)
 
@@ -87,10 +87,11 @@ class WalletOnboarding @Inject internal constructor(
 
         return try {
             wallets.setActiveWallet(id)
-            wallets.activeWalletIdFlow.first { it == id }
 
             NextStep.Ready
         } catch (_: IOException) {
+            NextStep.ChooseWallet
+        } catch (_: SQLiteException) {
             NextStep.ChooseWallet
         }
     }

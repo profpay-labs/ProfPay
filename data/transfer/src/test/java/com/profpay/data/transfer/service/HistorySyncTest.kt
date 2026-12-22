@@ -1,6 +1,7 @@
 package com.profpay.data.transfer.service
 
 import android.util.Log
+import com.profpay.core.database.AppDatabase
 import com.profpay.core.database.dao.wallet.TransferAttemptDao
 import com.profpay.core.database.dao.wallet.WalletSyncDao
 import com.profpay.core.database.entities.wallet.BalanceRefresh
@@ -8,7 +9,6 @@ import com.profpay.core.database.entities.wallet.WalletSync
 import com.profpay.core.network.auth.WalletAuthProvider
 import com.profpay.core.network.client.RetrofitFactory
 import com.profpay.core.network.auth.WalletRequestAuthorizationRejected
-import com.profpay.core.tron.Tron
 import com.profpay.core.tron.api.TronAddressApi
 import com.profpay.core.tron.network.TronUnavailableException
 import com.profpay.data.transfer.api.HistoryApi
@@ -74,7 +74,7 @@ class HistorySyncTest {
         val client = mockk<OkHttpClient>()
         val addresses = mockk<AddressLocalRepository>()
         val attempts = mockk<TransferAttemptDao>()
-        val tron = mockk<Tron>()
+        val db = mockk<AppDatabase>()
 
         every { factory.createAuthenticatedApi(HistoryApi::class.java) } returns api
         every { client.newBuilder().pingInterval(30, TimeUnit.SECONDS).build() } returns client
@@ -96,12 +96,14 @@ class HistorySyncTest {
         coEvery { queue.pendingWalletBalances("owner", any()) } returns listOf(trx, usdt)
         coEvery { queue.complete(any(), any()) } returns true
 
-        every { tron.addressUtilities } returns balances
+        every { db.getWalletSyncDao() } returns queue
+        coEvery { queue.isPending(any()) } returns true
+        val balanceRefresh = BalanceRefreshSync(db, balances)
         every { balances.getTrxBalance("first") } returns BigInteger.TEN
         every { balances.getUsdtBalance("second") } returns BigInteger.ONE
 
         sync = HistorySync(
-            factory, client, "https://example.invalid/", auth, store, addresses, tron,
+            factory, client, "https://example.invalid/", auth, store, addresses, balanceRefresh,
             recovery, activation, wallets, profiles, rpcHistory,
         )
     }

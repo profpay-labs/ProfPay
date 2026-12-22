@@ -9,6 +9,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.profpay.domain.wallet.exception.WalletSelectionUnavailable
 import com.profpay.domain.wallet.model.local.WalletProfileSummary
 import com.profpay.wallet.presentation.ui.components.custom.CustomBottomCard
 import com.profpay.wallet.presentation.ui.components.custom.CustomScaffoldWallet
@@ -81,6 +82,8 @@ internal fun WalletSystemContent(
                 action()
             } catch (_: SQLiteException) {
                 messages.critical("Ошибка базы данных", "Не удалось изменить кошелёк.")
+            } catch (_: WalletSelectionUnavailable) {
+                messages.critical("Кошелёк недоступен", "Выберите другой кошелёк из списка.")
             } catch (_: IOException) {
                 messages.critical("Ошибка записи", "Не удалось сохранить выбор кошелька.")
             } finally {

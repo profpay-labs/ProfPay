@@ -3,6 +3,7 @@ package com.profpay.data.transfer.service
 import androidx.room.withTransaction
 import com.profpay.core.database.AppDatabase
 import com.profpay.core.database.entities.wallet.AddressEntity
+import com.profpay.core.database.entities.wallet.BalanceRefresh
 import com.profpay.core.database.entities.wallet.TransactionEntity
 import com.profpay.domain.wallet.model.TransactionStatusCode
 import com.profpay.domain.wallet.model.TransactionType
@@ -80,6 +81,22 @@ internal class ConfirmedTransferStore @Inject constructor(private val db: AppDat
 
         if (sender != null || reserveAddress == operation.sender || push == PushReceipt.Reserve) {
             db.getPendingTransactionDao().deleteUntracked(operation.txId)
+        }
+
+        if (claimed) {
+            val balances = buildSet {
+                for (address in listOfNotNull(sender, recipient)) {
+                    val owner = addresses.findWalletRootAddress(address.walletId) ?: continue
+                    add(BalanceRefresh(owner, address.address, operation.token))
+                }
+
+                // Системный TRX общий для всех кошельков, у задачи свой адрес владельца.
+                if (reserveAddress != null) {
+                    add(BalanceRefresh(reserveAddress, reserveAddress, "TRX"))
+                }
+            }
+
+            db.getWalletSyncDao().enqueue(balances.toList())
         }
 
         Saved(sender, recipient, reserveAddress, changed, claimed)

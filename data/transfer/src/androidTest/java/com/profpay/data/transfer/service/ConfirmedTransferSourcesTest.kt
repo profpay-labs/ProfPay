@@ -5,6 +5,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.profpay.core.database.AppDatabase
 import com.profpay.core.database.entities.ProfileEntity
 import com.profpay.core.database.entities.wallet.AddressEntity
+import com.profpay.core.database.entities.wallet.BalanceRefresh
 import com.profpay.core.database.entities.wallet.CentralAddressEntity
 import com.profpay.core.database.entities.wallet.PendingTransactionEntity
 import com.profpay.core.database.entities.wallet.TokenEntity
@@ -30,6 +31,7 @@ import com.profpay.core.tron.model.TrxContractValue
 import com.profpay.core.tron.model.TrxRawData
 import com.profpay.core.tron.model.TrxTransactionData
 import com.profpay.core.tron.model.TrxTransactionRet
+import com.profpay.core.tron.network.TronUnavailableException
 import com.profpay.data.transfer.api.ConfirmedTransfer
 import com.profpay.data.transfer.api.HistoryPage
 import com.profpay.domain.transfer.usecase.ActivateSots
@@ -39,7 +41,9 @@ import com.profpay.domain.wallet.model.local.WalletAddressLocal
 import com.profpay.domain.wallet.repository.local.AddressLocalRepository
 import com.profpay.domain.wallet.repository.local.CentralAddressLocalRepository
 import com.profpay.domain.wallet.repository.local.TokenLocalRepository
+import java.io.IOException
 import java.math.BigInteger
+import java.util.UUID
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -47,6 +51,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -81,9 +86,13 @@ class ConfirmedTransferSourcesTest {
     @Before
     fun openDatabase() {
         db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
+        connectServices()
+    }
+
+    private fun connectServices() {
         val transfers = ConfirmedTransferStore(db)
         history = HistoryStore(db, transfers)
-        push = IncomingTransactionProcessor(transfers, tokens, reserves, activation, tron)
+        push = IncomingTransactionProcessor(transfers, activation)
         fallback = TransactionSyncService(addresses, tokens, reserves, transfers, tron)
     }
 
@@ -257,6 +266,103 @@ class ConfirmedTransferSourcesTest {
         assertEquals(1, db.getTransactionsDao().events(betweenWallets.txId, WALLET_ID).size)
     }
 
+    @Test
+    fun pushDoesNotWaitForRpcAndFailedBalanceIsRetriedAfterReopeningRoom(): Unit = runTest {
+        val name = "push-balance-${UUID.randomUUID()}"
+        db.close()
+
+        try {
+            db = Room.databaseBuilder(context, AppDatabase::class.java, name).build()
+            connectServices()
+            seedWallet()
+            val event = event(1)
+            val addressId = checkNotNull(db.getAddressDao().getAddressEntityByAddress(RECIPIENT)?.addressId)
+            db.getTokenDao().insert(TokenEntity(addressId = addressId, tokenName = "USDT", balance = BigInteger.ONE))
+            Mockito.`when`(node.getUsdtBalance(RECIPIENT)).thenAnswer {
+                throw TronUnavailableException(IOException())
+            }
+
+            val saved = push(event)
+            assertTrue(saved is IncomingTransactionProcessor.ProcessResult.Received)
+            Mockito.verify(node, Mockito.never()).getUsdtBalance(RECIPIENT)
+            val before = db.getTransactionsDao().events(event.txId, WALLET_ID).single()
+            val pending = db.getWalletSyncDao().pending(RECIPIENT).single()
+            assertEquals("USDT", pending.token)
+
+            val balanceSync = BalanceRefreshSync(db, node)
+            val failure = runCatching { balanceSync.drain() }.exceptionOrNull()
+            assertTrue(failure is TronUnavailableException)
+            assertEquals(pending, db.getWalletSyncDao().pending(RECIPIENT).single())
+
+            db.close()
+            db = Room.databaseBuilder(context, AppDatabase::class.java, name).build()
+            connectServices()
+            assertEquals(IncomingTransactionProcessor.ProcessResult.Skipped, push(event))
+            assertEquals(pending, db.getWalletSyncDao().pending(RECIPIENT).single())
+            Mockito.doReturn(BigInteger.TEN).`when`(node).getUsdtBalance(RECIPIENT)
+
+            assertFalse(BalanceRefreshSync(db, node).drain())
+
+            val tokens = checkNotNull(db.getAddressDao().findAddressWithTokens(addressId, "Tron")).tokens
+            assertEquals(BigInteger.TEN, tokens.single().token.balance)
+            assertEquals(before, db.getTransactionsDao().events(event.txId, WALLET_ID).single())
+            assertEquals(1, db.getAutomaticAmlJobDao().jobs(WALLET_ID, 100).size)
+            assertTrue(db.getWalletSyncDao().pending(RECIPIENT).isEmpty())
+        } finally {
+            db.close()
+            context.deleteDatabase(name)
+        }
+    }
+
+    @Test
+    fun pushQueuesEachLocalCellUnderItsOwnWalletAndKeepsTheNewestTaskOnReplay() = runTest {
+        seedWallet()
+        val other = addWallet(8, "second-wallet")
+        db.getAddressDao().insert(
+            AddressEntity(null, WALLET_ID, "Tron", "cell", "public-cell", false, 1, 1),
+        )
+        val event = event(1).copy(sender = other.address, recipient = "cell")
+        push(event)
+
+        val sync = db.getWalletSyncDao()
+        val receiver = sync.pending(RECIPIENT).single()
+        val sender = sync.pending(other.address).single()
+        assertEquals(BalanceRefresh(RECIPIENT, "cell", "USDT", receiver.id), receiver)
+        assertEquals(BalanceRefresh(other.address, other.address, "USDT", sender.id), sender)
+
+        push(event)
+        assertEquals(receiver, sync.pending(RECIPIENT).single())
+        assertEquals(sender, sync.pending(other.address).single())
+
+        push(event(2).copy(recipient = "cell"))
+        assertTrue(receiver.id < sync.pending(RECIPIENT).single().id)
+        assertFalse(sync.complete(receiver, BigInteger.ONE))
+        assertEquals(sender, sync.pending(other.address).single())
+    }
+
+    @Test
+    fun reservePushQueuesTheSharedBalanceWithoutReadingTheReserveKeyOrBalance() = runTest {
+        seedWallet()
+        db.getCentralAddressDao().insertNewCentralAddress(CentralAddressEntity("reserve", "public-reserve", ""))
+        val event = event(1).copy(token = "TRX", eventKey = "trx", recipient = "reserve")
+
+        val result = push.processCentralAddressTransaction(
+            event.txId, event.sender, event.recipient, event.amount, event.token,
+            event.timestamp, event.eventKey, activateAddresses = false,
+        )
+
+        assertTrue(result is IncomingTransactionProcessor.CentralAddressResult.Deposited)
+        Mockito.verifyNoInteractions(activation, reserves)
+        Mockito.verify(node, Mockito.never()).getTrxBalance("reserve")
+        val pending = db.getWalletSyncDao().pendingReserveBalance(RECIPIENT, "reserve").single()
+        assertEquals(BalanceRefresh("reserve", "reserve", "TRX", pending.id), pending)
+
+        Mockito.`when`(node.getTrxBalance("reserve")).thenReturn(BigInteger.TEN)
+        assertFalse(BalanceRefreshSync(db, node).drain())
+        assertEquals(BigInteger.TEN, db.getCentralAddressDao().getCentralAddress()?.balance)
+        assertEquals(1, db.getTransactionsDao().events(event.txId, 0).size)
+    }
+
     private suspend fun seedWallet() {
         db.getProfileDao().insertNewProfile(ProfileEntity(userId = 19L))
         val address = addWallet(WALLET_ID, RECIPIENT)
@@ -275,12 +381,11 @@ class ConfirmedTransferSourcesTest {
         return WalletAddressLocal(id, walletId, "Tron", address, "public-$address", true, 0, 0)
     }
 
-    private suspend fun push(event: ConfirmedTransfer, enabled: Boolean = true) {
+    private suspend fun push(event: ConfirmedTransfer, enabled: Boolean = true) =
         push.processNewTransaction(
             event.txId, event.recipient, event.sender, event.recipient, event.amount, event.token,
-            TransactionToken.USDT, event.timestamp, enabled, event.eventKey,
+            event.timestamp, enabled, event.eventKey,
         )
-    }
 
     private suspend fun savePage(vararg events: ConfirmedTransfer) {
         val after = history.position(RECIPIENT)

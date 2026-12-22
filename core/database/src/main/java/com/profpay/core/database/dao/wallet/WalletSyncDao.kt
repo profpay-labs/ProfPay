@@ -23,6 +23,22 @@ interface WalletSyncDao {
     @Query(
         """
         SELECT b.* FROM balance_refresh b
+        WHERE EXISTS (
+            SELECT 1 FROM addresses a
+            JOIN wallet_profile w ON w.id = a.wallet_id
+            WHERE a.address = b.address
+        ) OR (b.token = 'TRX' AND b.address = (SELECT address FROM central_address ORDER BY central_id LIMIT 1))
+        ORDER BY b.id LIMIT :limit
+        """,
+    )
+    suspend fun pendingForBackground(limit: Int): List<BalanceRefresh>
+
+    @Query("SELECT EXISTS(SELECT 1 FROM balance_refresh WHERE id = :id)")
+    suspend fun isPending(id: Long): Boolean
+
+    @Query(
+        """
+        SELECT b.* FROM balance_refresh b
         JOIN addresses a ON a.address = b.address
         WHERE b.owner = :owner AND (:reserve IS NULL OR b.address <> :reserve OR b.token <> 'TRX')
         ORDER BY b.id
@@ -33,7 +49,7 @@ interface WalletSyncDao {
     @Query(
         """
         SELECT * FROM balance_refresh
-        WHERE owner = :owner AND address = :address AND token = 'TRX'
+        WHERE owner IN (:owner, :address) AND address = :address AND token = 'TRX'
         ORDER BY id
         """,
     )

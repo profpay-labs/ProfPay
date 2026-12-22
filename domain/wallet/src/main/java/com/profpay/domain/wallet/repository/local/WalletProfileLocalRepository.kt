@@ -38,11 +38,6 @@ interface WalletProfileLocalRepository {
     suspend fun updateName(id: Long, newName: String)
 
     /**
-     * Удалить профиль кошелька.
-     */
-    suspend fun delete(id: Long)
-
-    /**
      * Проверить, есть ли хотя бы один профиль.
      */
     suspend fun hasAny(): Boolean

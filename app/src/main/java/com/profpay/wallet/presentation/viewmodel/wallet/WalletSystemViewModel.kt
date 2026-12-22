@@ -7,7 +7,6 @@ import com.profpay.domain.wallet.repository.local.WalletProfileLocalRepository
 import com.profpay.wallet.wallet.RevealWalletSeed
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import javax.inject.Inject
 
@@ -24,9 +23,6 @@ class WalletSystemViewModel @Inject constructor(
 
     suspend fun selectWallet(walletId: Long) {
         activeWallets.setActiveWallet(walletId)
-
-        // Главный экран считывает ID сразу при открытии, а DataStore обновляет поток асинхронно.
-        currentWalletId.first { it == walletId }
     }
 
     suspend fun renameWallet(walletId: Long, name: String) {
@@ -34,11 +30,6 @@ class WalletSystemViewModel @Inject constructor(
     }
 
     suspend fun deleteWallet(walletId: Long) {
-        wallets.delete(walletId)
-
-        if (currentWalletId.value == walletId) {
-            val next = wallets.observeAll().first().firstOrNull()
-            selectWallet(next?.id ?: ActiveWalletManager.NO_WALLET_ID)
-        }
+        activeWallets.deleteWallet(walletId)
     }
 }

@@ -19,6 +19,7 @@ import com.profpay.core.database.AppDatabase
 import com.profpay.core.database.HISTORY_MIGRATION
 import com.profpay.core.database.TRANSFER_ATTEMPT_MIGRATION
 import com.profpay.core.database.TRANSFER_RESERVATION_MIGRATION
+import com.profpay.core.database.ACTIVE_WALLET_SELECTION_MIGRATION
 import com.profpay.core.database.NOTIFICATION_TARGET_MIGRATION
 import com.profpay.core.database.WALLET_HISTORY_INDEX_MIGRATION
 import com.profpay.core.database.WALLET_SYNC_STATUS_MIGRATION
@@ -197,7 +198,7 @@ class EnrollmentStorageTest {
         val original = addresses.getWalletAddresses(first)
         val root = original.single { it.isGeneralAddress }
         val walletSelection = PreferenceDataStoreFactory.create(scope = scope) { file }
-        val active = ActiveWalletManagerImpl(walletSelection, addresses)
+        val active = ActiveWalletManagerImpl(walletSelection, db)
         active.setActiveWallet(first)
 
         val pin = Mockito.mock(PinManager::class.java)
@@ -393,7 +394,7 @@ class EnrollmentStorageTest {
     @Test
     fun firstSelectionAndSwitchUseTheCurrentSigningKey() = runBlocking {
         val store = PreferenceDataStoreFactory.create(scope = scope) { file }
-        val selection = ActiveWalletManagerImpl(store, addresses)
+        val selection = ActiveWalletManagerImpl(store, db)
         selection.restoreSelection()
         val pin = Mockito.mock(PinManager::class.java)
         Mockito.`when`(pin.hasPin()).thenReturn(true)
@@ -477,7 +478,7 @@ class EnrollmentStorageTest {
     @Test
     fun walletFileRestoresOriginalRowsAndNeverReplacesAnotherReserve() = runBlocking {
         val preferences = PreferenceDataStoreFactory.create(scope = scope) { file }
-        val active = ActiveWalletManagerImpl(preferences, addresses)
+        val active = ActiveWalletManagerImpl(preferences, db)
         val pins = Mockito.mock(PinManager::class.java)
         Mockito.`when`(pins.hasPin()).thenReturn(true)
         val lock = AppLockManager(pins)
@@ -510,7 +511,13 @@ class EnrollmentStorageTest {
         val encrypted = backups.snapshot(setOf(root.address), system.address).use { archive ->
             WalletFile.derive(password).use(archive::seal)
         }
-        db.getWalletProfileDao().deleteWalletProfile(first)
+        val beforeHistory = db.getTransactionsDao().events(tx.txId, first)
+
+        active.deleteWallet(first)
+        assertEquals(other, active.activeWalletId)
+        assertTrue(central.get()?.privateKey == system.privateKey)
+        assertEquals(beforeHistory, db.getTransactionsDao().events(tx.txId, first))
+
         crypto.deleteKey(root.address)
         crypto.deleteKey("profpay.reserve.v1:" + system.address)
 
@@ -531,7 +538,7 @@ class EnrollmentStorageTest {
         assertEquals(rows, addresses.getWalletAddresses(first))
         assertEquals(otherRows, addresses.getWalletAddresses(other))
         assertEquals(other, active.activeWalletId)
-        assertEquals(BigInteger.TEN, db.getTransactionsDao().events(tx.txId, first).single().amount)
+        assertEquals(beforeHistory, db.getTransactionsDao().events(tx.txId, first))
         assertTrue(central.get()?.privateKey == system.privateKey)
     }
 
@@ -640,7 +647,7 @@ class EnrollmentStorageTest {
 
     @Test
     fun everySupportedUpgradePreservesWalletAndHistory() {
-        for (version in 1..8) {
+        for (version in 1..9) {
             val name = "upgrade-$version-${UUID.randomUUID()}"
             val old = tron.generateSingleAddress()
             aliases.add("profpay.reserve.v1:" + old.address)
@@ -661,9 +668,10 @@ class EnrollmentStorageTest {
             }
 
             migration.runMigrationsAndValidate(
-                name, 9, true, HISTORY_MIGRATION, TRANSFER_ATTEMPT_MIGRATION,
+                name, 10, true, HISTORY_MIGRATION, TRANSFER_ATTEMPT_MIGRATION,
                 WALLET_SYNC_MIGRATION, TRANSFER_RESERVATION_MIGRATION, AUTOMATIC_AML_MIGRATION,
                 WALLET_HISTORY_INDEX_MIGRATION, WALLET_SYNC_STATUS_MIGRATION, NOTIFICATION_TARGET_MIGRATION,
+                ACTIVE_WALLET_SELECTION_MIGRATION,
             ).close()
 
             val upgraded = Room.databaseBuilder(context, AppDatabase::class.java, name).build()

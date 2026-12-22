@@ -5,6 +5,7 @@ import androidx.room.Room
 import androidx.room.testing.MigrationTestHelper
 import androidx.test.platform.app.InstrumentationRegistry
 import com.profpay.core.database.AppDatabase
+import com.profpay.core.database.ACTIVE_WALLET_SELECTION_MIGRATION
 import com.profpay.core.database.NOTIFICATION_TARGET_MIGRATION
 import com.profpay.core.database.entities.wallet.AddressEntity
 import com.profpay.core.database.entities.wallet.NotificationTransferHint
@@ -96,7 +97,9 @@ class NotificationRouteStorageTest {
             migrations.createDatabase(name, 8).use { db ->
                 db.execSQL("INSERT INTO shown_notifications (eventId) VALUES (?)", arrayOf(key))
             }
-            migrations.runMigrationsAndValidate(name, 9, true, NOTIFICATION_TARGET_MIGRATION).close()
+            migrations.runMigrationsAndValidate(
+                name, 10, true, NOTIFICATION_TARGET_MIGRATION, ACTIVE_WALLET_SELECTION_MIGRATION,
+            ).close()
 
             withDatabase(name) { db ->
                 val sync = db.getWalletSyncDao()

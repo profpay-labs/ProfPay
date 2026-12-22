@@ -41,10 +41,6 @@ class WalletProfileLocalRepositoryImpl @Inject constructor(
         walletProfileDao.updateNameById(id, newName)
     }
 
-    override suspend fun delete(id: Long) {
-        walletProfileDao.deleteWalletProfile(id)
-    }
-
     override suspend fun hasAny(): Boolean {
         return walletProfileDao.hasAnyWalletProfile()
     }
