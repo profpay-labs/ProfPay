@@ -60,11 +60,15 @@ class AutomaticAmlRecoveryTest {
             userId: Long,
             tokenName: String,
             authorization: AmlRequestAuthorization,
+            paymentTxId: String?,
+            paymentExpiresAtMillis: Long?,
         ): Result<AmlReport> {
             assertEquals(TRANSFER, txHash)
             assertEquals(RECEIVER, address)
             assertEquals(7L, userId)
             assertTrue(authorization.isCurrent())
+
+            if (paymentsSent > 0) assertEquals("test-payment", paymentTxId)
 
             reportReads++
             return report
@@ -85,7 +89,11 @@ class AutomaticAmlRecoveryTest {
         ): AmlPaymentOutcome {
             assertEquals(TRANSFER, txId)
             assertTrue(automatic && authorization.isCurrent() && canSubmit())
-            val id = db.getPendingAmlTransactionDao().reservePayment(PendingAmlTransactionEntity(txid = txId), automatic)
+            val payment = PendingAmlTransactionEntity(
+                txid = txId, address = address, token = requireNotNull(tokenName),
+                paymentTxId = "test-payment", paymentExpiresAtMillis = now + 60_000,
+            )
+            val id = db.getPendingAmlTransactionDao().reservePayment(payment, automatic)
             assertTrue(id > 0)
 
             paymentsSent++

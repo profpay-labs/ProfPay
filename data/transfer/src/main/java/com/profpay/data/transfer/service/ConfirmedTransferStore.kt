@@ -30,13 +30,19 @@ internal class ConfirmedTransferStore @Inject constructor(private val db: AppDat
         val reserveAddress: String?,
         val pushClaimed: Boolean,
         val balanceTargets: Set<BalanceRefresh>,
+        val historyAmlQueued: Boolean = false,
     )
 
-    suspend fun save(operation: ConfirmedOperation, push: PushReceipt? = null): Saved? = db.withTransaction {
+    suspend fun save(
+        operation: ConfirmedOperation,
+        push: PushReceipt? = null,
+        historyAmlWalletId: Long? = null,
+    ): Saved? = db.withTransaction {
         val addresses = db.getAddressDao()
         val sender = addresses.getAddressEntityByAddress(operation.sender)
         val recipient = addresses.getAddressEntityByAddress(operation.recipient)
-        val reserveAddress = db.getWalletSyncDao().central()?.takeIf {
+        val central = db.getWalletSyncDao().central()
+        val reserveAddress = central?.takeIf {
             operation.token == "TRX" && (it == operation.sender || it == operation.recipient)
         }
 
@@ -52,13 +58,15 @@ internal class ConfirmedTransferStore @Inject constructor(private val db: AppDat
             is PushReceipt.Reserve -> if (reserveAddress != null) 0L else return@withTransaction null
             null -> null
         }
-        val enqueueAml = push is PushReceipt.Wallet && push.autoCheckAml && sender == null &&
-            recipient != null && operation.isAmlEligible()
+        val amlEligible = sender == null && operation.sender != central && recipient != null &&
+            operation.isAmlEligible()
+        val enqueuePushAml = push is PushReceipt.Wallet && push.autoCheckAml && amlEligible
 
         val dao = db.getTransactionsDao()
         val walletIds = setOfNotNull(sender?.walletId, recipient?.walletId, 0L.takeIf { reserveAddress != null })
         var claimed = false
         var changed = false
+        var historyAmlQueued = false
 
         for (walletId in walletIds) {
             val type = when {
@@ -70,9 +78,12 @@ internal class ConfirmedTransferStore @Inject constructor(private val db: AppDat
             val row = operation.toRow(walletId, sender?.addressId, recipient?.addressId, type)
 
             if (walletId == claimWallet) {
-                claimed = dao.recordIncoming(row, enqueueAml)
+                claimed = dao.recordIncoming(row, enqueuePushAml)
             } else {
                 changed = dao.mergeConfirmed(row) || changed
+                if (walletId == historyAmlWalletId && type == TransactionType.RECEIVE && amlEligible) {
+                    historyAmlQueued = dao.claimAutomaticAml(row, fromHistory = true)
+                }
             }
         }
 
@@ -104,7 +115,7 @@ internal class ConfirmedTransferStore @Inject constructor(private val db: AppDat
             }
         }
 
-        Saved(reserveAddress, claimed, balances)
+        Saved(reserveAddress, claimed, balances, historyAmlQueued)
     }
 
     suspend fun saveFromTron(operation: ConfirmedOperation) = db.withTransaction {

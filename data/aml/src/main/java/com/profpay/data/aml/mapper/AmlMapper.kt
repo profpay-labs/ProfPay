@@ -19,6 +19,7 @@ internal fun AmlReportDto.toDomain(): AmlReport = AmlReport(
     createdAtSeconds = createdAt,
     requestedAtSeconds = requestedAt ?: 0,
     delayed = delayed,
+    paymentTxId = paymentTxId,
 )
 
 internal fun AmlSignalDto.toDomain(): AmlSignal = AmlSignal(

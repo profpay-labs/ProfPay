@@ -16,7 +16,7 @@ interface PendingAmlTransactionLocalRepository {
     /**
      * Отметить транзакцию как успешную.
      */
-    suspend fun markAsSuccessful(txId: String)
+    suspend fun markAsSuccessful(txId: String, address: String, token: String)
 
     /**
      * Отметить отказ по конкретной попытке оплаты.
@@ -26,5 +26,5 @@ interface PendingAmlTransactionLocalRepository {
     /**
      * Возвращает ID оплаты, по которой результат неизвестен или подтверждён.
      */
-    suspend fun blockingPaymentId(txId: String): Long?
+    suspend fun blockingPayment(txId: String, address: String, token: String): PendingAmlTransactionLocal?
 }

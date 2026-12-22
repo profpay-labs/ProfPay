@@ -13,6 +13,8 @@ kotlin {
 }
 
 dependencies {
+    testImplementation(libs.junit)
+
     implementation(libs.kotlinx.coroutines.core)
     // Для @Inject аннотации (легковесная зависимость, без Android)
     implementation(libs.javax.inject)

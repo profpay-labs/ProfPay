@@ -23,7 +23,7 @@ class PushEventHandlerTest {
     private val sync = mockk<WalletSyncDao>()
     private val profiles = mockk<WalletProfileDao>()
     private val queue = mockk<IncomingPushQueue>(relaxUnitFun = true)
-    private val handler = PushEventHandler(db, mockk(), mockk(), mockk(), queue)
+    private val handler = PushEventHandler(db, mockk(), mockk(), queue)
 
     @BeforeEach
     fun setUp() {

@@ -12,5 +12,9 @@ interface WalletHistorySync {
 
     suspend fun dismissPartial(requestId: String)
 
-    suspend fun observe(walletId: Long)
+    suspend fun observe(
+        walletId: Long,
+        autoAmlSince: () -> Long? = { null },
+        onAutomaticAmlQueued: () -> Unit = {},
+    )
 }

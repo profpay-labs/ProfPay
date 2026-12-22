@@ -9,7 +9,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.core.content.edit
 import com.profpay.core.common.WalletSpace
 import com.profpay.wallet.PrefKeys.AUTO_CHECK_AML
 import com.profpay.wallet.R
@@ -21,6 +20,7 @@ import com.profpay.wallet.presentation.ui.feature.settings.SettingsSwitch
 import com.profpay.wallet.presentation.ui.shared.sharedPref
 import com.profpay.wallet.presentation.ui.theme.detail
 import com.profpay.wallet.security.EmergencyPrivacy
+import com.profpay.wallet.workers.AutomaticAmlHistory
 
 @Composable
 fun SettingsAmlScreen(goToBack: () -> Unit) {
@@ -49,10 +49,10 @@ fun SettingsAmlScreen(goToBack: () -> Unit) {
                 SettingsSwitch(
                     icon = R.drawable.pp_settings_scan,
                     title = "Автопроверка AML",
-                    subtitle = "Для входящих переводов",
+                    subtitle = "Для новых поступлений, даже без уведомления",
                     checked = preferences.booleanSetting(AUTO_CHECK_AML, true),
                 ) { enabled ->
-                    preferences.edit { putBoolean(AUTO_CHECK_AML, enabled) }
+                    AutomaticAmlHistory.setEnabled(preferences, enabled)
                 }
             }
         }

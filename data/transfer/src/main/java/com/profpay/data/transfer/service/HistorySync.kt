@@ -108,7 +108,11 @@ class HistorySync @Inject internal constructor(
 
     override suspend fun dismissPartial(requestId: String) = store.attempts.dismiss(requestId)
 
-    override suspend fun observe(walletId: Long): Unit = coroutineScope {
+    override suspend fun observe(
+        walletId: Long,
+        autoAmlSince: () -> Long?,
+        onAutomaticAmlQueued: () -> Unit,
+    ): Unit = coroutineScope {
         val fallback = rpcHistory.forWallet(walletId)
         val outage = MutableStateFlow<HistoryOutage?>(null)
         launch {
@@ -154,7 +158,9 @@ class HistorySync @Inject internal constructor(
                 if (queued == SyncResult.Complete) initial = false
 
                 val reconciled = runPhase("Статус переводов") { check(recovery.reconcile(owner)) }
-                val history = runPhase("История") { synchronizeHistory(walletId, owner) }
+                val history = runPhase("История") {
+                    synchronizeHistory(walletId, owner, autoAmlSince, onAutomaticAmlQueued)
+                }
                 if (!isCurrent(owner)) return@collect
                 store.recordHistory(owner, history == SyncResult.Complete)
 
@@ -237,7 +243,15 @@ class HistorySync @Inject internal constructor(
         return auth.getWalletAddress() == owner
     }
 
-    private suspend fun synchronizeHistory(walletId: Long, address: String) {
+    private suspend fun synchronizeHistory(
+        walletId: Long,
+        address: String,
+        autoAmlSince: () -> Long?,
+        onAutomaticAmlQueued: () -> Unit,
+    ) {
+        // При первом чтении история может содержать переводы до импорта кошелька.
+        val initialized = store.sync.load(address)?.lastSuccessAt != null
+        autoAmlSince()
         var after = store.position(address)
         do {
             val page = fetchPage(HistoryRequest(after))
@@ -248,7 +262,9 @@ class HistorySync @Inject internal constructor(
                 wallets.synchronizeCells(walletId, address, indices)
             }
 
-            store.save(address, after, page)
+            val queued = store.save(address, after, page, walletId.takeIf { initialized }, autoAmlSince)
+            if (queued) runPhase("Запуск авто-AML") { onAutomaticAmlQueued() }
+
             after = page.transfers.lastOrNull()?.id ?: after
         } while (page.hasMore)
     }

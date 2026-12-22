@@ -30,6 +30,8 @@ interface AmlRepository {
         userId: Long,
         tokenName: String = "USDT",
         authorization: AmlRequestAuthorization,
+        paymentTxId: String? = null,
+        paymentExpiresAtMillis: Long? = null,
     ): Result<AmlReport>
 
     /**
@@ -78,6 +80,8 @@ interface AmlRepository {
     suspend fun downloadAmlPdf(
         userId: Long,
         txHash: String,
+        address: String,
+        tokenName: String,
         authorization: AmlRequestAuthorization,
     ): Result<ByteArray>
 }

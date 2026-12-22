@@ -14,4 +14,8 @@ data class PendingAmlTransactionEntity(
     @ColumnInfo(name = "is_error", defaultValue = "0") val isError: Boolean = false,
     @ColumnInfo(name = "timestamp") val timestamp: Long = System.currentTimeMillis(),
     @ColumnInfo(name = "ttl_mills") val ttlMillis: Long = 15 * 60 * 1000, // TTL 15 минут
+    @ColumnInfo(defaultValue = "''") val address: String = "",
+    @ColumnInfo(defaultValue = "''") val token: String = "",
+    @ColumnInfo(name = "payment_tx_id") val paymentTxId: String? = null,
+    @ColumnInfo(name = "payment_expires_at") val paymentExpiresAtMillis: Long? = null,
 )

@@ -13,6 +13,8 @@ kotlin {
 }
 
 dependencies {
+    testImplementation(libs.junit)
+
     implementation(project(":domain:wallet"))
 
     implementation(libs.kotlinx.coroutines.core)

@@ -8,6 +8,7 @@ import com.profpay.core.database.entities.wallet.WalletSync
 import com.profpay.core.tron.model.InternalTransferKey
 import com.profpay.data.transfer.api.HistoryPage
 import javax.inject.Inject
+import kotlin.time.Duration.Companion.hours
 
 internal fun HistoryPage.validate(address: String, after: Long) {
     require(this.address == address && (!hasMore || transfers.isNotEmpty()))
@@ -85,13 +86,20 @@ internal class HistoryStore @Inject constructor(
 
     suspend fun position(address: String): Long = dao.historyPosition(address) ?: 0L
 
-    suspend fun save(address: String, after: Long, page: HistoryPage) {
+    suspend fun save(
+        address: String,
+        after: Long,
+        page: HistoryPage,
+        historyAmlWalletId: Long? = null,
+        autoAmlSince: () -> Long? = { null },
+    ): Boolean {
         page.validate(address, after)
-        if (page.transfers.isEmpty()) return
+        if (page.transfers.isEmpty()) return false
 
-        val balanceTargets = mutableSetOf<BalanceRefresh>()
-        // При отмене синхронизации и записи, и позиция страницы откатятся вместе.
-        db.withTransaction {
+        // При отмене синхронизации операции, задания и курсор откатятся вместе.
+        return db.withTransaction {
+            val balanceTargets = mutableSetOf<BalanceRefresh>()
+            var historyAmlQueued = false
             check(position(address) == after)
 
             for (event in page.transfers) {
@@ -104,12 +112,21 @@ internal class HistoryStore @Inject constructor(
                     amount = event.amount.toBigInteger(),
                     timestamp = event.timestamp,
                 )
-                val saved = checkNotNull(transfers.save(operation))
+                val eligibleWallet = historyAmlWalletId?.takeIf { event.externalDeposit }?.takeIf {
+                    val enabledSince = autoAmlSince() ?: return@takeIf false
+                    val now = System.currentTimeMillis()
+                    val floor = maxOf(enabledSince, now - 24.hours.inWholeMilliseconds)
+                    event.timestamp in floor..now
+                }
+                val saved = checkNotNull(transfers.save(operation, historyAmlWalletId = eligibleWallet))
                 balanceTargets.addAll(saved.balanceTargets)
+                historyAmlQueued = historyAmlQueued || saved.historyAmlQueued
             }
 
             sync.enqueue(balanceTargets.toList())
             dao.saveHistoryPosition(HistoryCursor(address, page.transfers.last().id))
+
+            historyAmlQueued
         }
     }
 }

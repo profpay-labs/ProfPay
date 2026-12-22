@@ -52,6 +52,8 @@ internal class AmlRepositoryImpl @Inject constructor(
         userId: Long,
         tokenName: String,
         authorization: AmlRequestAuthorization,
+        paymentTxId: String?,
+        paymentExpiresAtMillis: Long?,
     ): Result<AmlReport> {
         val apiResult: Result<AmlReportDto> = safeApiCall(json) {
             amlApi.getAmlReport(
@@ -60,6 +62,8 @@ internal class AmlRepositoryImpl @Inject constructor(
                 userId = userId,
                 tokenName = tokenName,
                 authorization = authorization.toWalletAuthorization(),
+                paymentTxId = paymentTxId,
+                paymentExpiresAtMillis = paymentExpiresAtMillis,
             )
         }
 
@@ -129,9 +133,11 @@ internal class AmlRepositoryImpl @Inject constructor(
     override suspend fun downloadAmlPdf(
         userId: Long,
         txHash: String,
+        address: String,
+        tokenName: String,
         authorization: AmlRequestAuthorization,
     ): Result<ByteArray> = runCatching {
-        val response = amlApi.downloadAmlPdf(userId, txHash, authorization.toWalletAuthorization())
+        val response = amlApi.downloadAmlPdf(userId, txHash, address, tokenName, authorization.toWalletAuthorization())
 
         if (!response.isSuccessful) {
             val status = response.code()
@@ -183,6 +189,9 @@ internal class AmlRepositoryImpl @Inject constructor(
             "AML_PAYMENT_INVALID", "INVALID_TRON_TRANSFER", "INVALID_TRON_SIGNATURE", "TRON_PREFLIGHT_REJECTED" ->
                 AmlError.InvalidPaymentRequest(message)
             "AML_PAYMENT_PENDING" -> AmlError.PaymentPending
+            "AML_PAYMENT_EXPIRED" -> AmlError.PaymentExpired
+            "TRANSFER_BALANCE_LOCKED" -> AmlError.PayerBusy
+            "TRANSFER_CREDIT_LIMIT" -> AmlError.ResourceLimit
             "AML_REPORT_EXISTS" -> AmlError.ReportAlreadyExists
             "AML_TARGET_UNAVAILABLE" -> AmlError.InvalidTransaction("", "Transfer is not available for screening")
             else -> this

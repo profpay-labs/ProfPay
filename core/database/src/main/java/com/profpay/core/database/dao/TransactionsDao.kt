@@ -51,14 +51,44 @@ interface TransactionsDao {
 
     @Query("""
         INSERT OR IGNORE INTO automatic_aml_jobs
-            (txId, walletId, userId, address, token, createdAt, submissionStarted, retryAt)
+            (txId, walletId, userId, address, token, createdAt, submissionStarted, retryAt, fromHistory)
         SELECT :txId, :walletId, user_id, :recipient, :token, :recordedAt,
-               EXISTS (SELECT 1 FROM pending_aml_transactions WHERE tx_id = :txId), :recordedAt
+               EXISTS (
+                   SELECT 1 FROM pending_aml_transactions WHERE tx_id = :txId
+                     AND (address = '' OR address = :recipient) AND (token = '' OR token = :token)
+                     AND (is_error = 0 OR is_successful = 1)
+               ), :recordedAt, :fromHistory
         FROM profile
         WHERE user_id > 0 AND EXISTS (SELECT 1 FROM wallet_profile WHERE id = :walletId)
         LIMIT 1
     """)
-    suspend fun enqueueAutomaticAml(txId: String, walletId: Long, recipient: String, token: String, recordedAt: Long)
+    suspend fun enqueueAutomaticAml(
+        txId: String,
+        walletId: Long,
+        recipient: String,
+        token: String,
+        recordedAt: Long,
+        fromHistory: Boolean,
+    ): Long
+
+    @Query("UPDATE transactions SET auto_aml_claimed = 1 WHERE tx_id = :txId AND wallet_id = :walletId")
+    suspend fun markAutoAmlClaimed(txId: String, walletId: Long)
+
+    @Transaction
+    suspend fun claimAutomaticAml(row: TransactionEntity, fromHistory: Boolean): Boolean {
+        val existing = events(row.txId, row.walletId)
+        // Ранее обработанный push мог прийти при выключенной автопроверке.
+        if (existing.isEmpty() || existing.any { it.autoAmlClaimed || (fromHistory && it.incomingClaimed) }) return false
+
+        val id = enqueueAutomaticAml(
+            row.txId, row.walletId, row.receiverAddress, row.tokenName,
+            if (fromHistory) row.timestamp else System.currentTimeMillis(), fromHistory,
+        )
+        if (id == -1L) return false
+
+        markAutoAmlClaimed(row.txId, row.walletId)
+        return true
+    }
 
     @Transaction
     suspend fun recordIncoming(row: TransactionEntity, enqueueAml: Boolean = false): Boolean {
@@ -69,7 +99,7 @@ interface TransactionsDao {
         markIncomingClaimed(row.txId, row.walletId)
 
         if (enqueueAml) {
-            enqueueAutomaticAml(row.txId, row.walletId, row.receiverAddress, row.tokenName, System.currentTimeMillis())
+            claimAutomaticAml(row, fromHistory = false)
         }
 
         return true
@@ -102,6 +132,7 @@ interface TransactionsDao {
                 isProcessed = previous.isProcessed,
                 status = if (previous.status == "ONLY_MAIN") previous.status else row.status,
                 incomingClaimed = previous.incomingClaimed,
+                autoAmlClaimed = previous.autoAmlClaimed,
                 serverResponseReceived = previous.serverResponseReceived,
                 commission = previous.commission,
             ),

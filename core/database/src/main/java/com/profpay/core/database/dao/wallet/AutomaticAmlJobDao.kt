@@ -21,11 +21,11 @@ interface AutomaticAmlJobDao {
     @Query("SELECT EXISTS(SELECT 1 FROM automatic_aml_jobs WHERE walletId = :walletId)")
     suspend fun hasPending(walletId: Long): Boolean
 
-    @Query("UPDATE automatic_aml_jobs SET retryAt = :retryAt WHERE txId = :txId")
-    suspend fun defer(txId: String, retryAt: Long)
+    @Query("UPDATE automatic_aml_jobs SET retryAt = :retryAt WHERE txId = :txId AND address = :address AND token = :token")
+    suspend fun defer(txId: String, address: String, token: String, retryAt: Long)
 
-    @Query("DELETE FROM automatic_aml_jobs WHERE txId = :txId")
-    suspend fun remove(txId: String)
+    @Query("DELETE FROM automatic_aml_jobs WHERE txId = :txId AND address = :address AND token = :token")
+    suspend fun remove(txId: String, address: String, token: String)
 
     @Query("DELETE FROM automatic_aml_jobs WHERE submissionStarted = 0")
     suspend fun removeUnsubmitted()

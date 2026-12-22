@@ -54,6 +54,7 @@ data class TransactionEntity(
     @ColumnInfo(name = "commission", defaultValue = "0") val commission: BigInteger = BigInteger.ZERO,
     @ColumnInfo(name = "event_key", defaultValue = "''") val eventKey: String = "",
     @ColumnInfo(name = "incoming_claimed", defaultValue = "0") val incomingClaimed: Boolean = false,
+    @ColumnInfo(name = "auto_aml_claimed", defaultValue = "0") val autoAmlClaimed: Boolean = false,
 )
 
 enum class TransactionType(

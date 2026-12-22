@@ -134,6 +134,15 @@ internal fun AmlSection(
                 if (canLoadReport) RefreshButton("Проверить статус", onRefresh)
             }
 
+            AmlUiState.ReviewRequired -> {
+                Text("Проверка требует внимания", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "Отчёт пока недоступен. Повторно платить не нужно. Если статус не изменится, обратитесь в поддержку.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                if (canLoadReport) RefreshButton("Проверить статус", onRefresh)
+            }
+
             AmlUiState.Missing, AmlUiState.Failed -> {
                 val text = if (state == AmlUiState.Missing) {
                     "Отчёта пока нет. Проверьте происхождение средств по этому переводу."

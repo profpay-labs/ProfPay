@@ -12,6 +12,12 @@ sealed class AmlError : Exception() {
 
     data object BandwidthUnavailable : AmlError()
 
+    data object PayerBusy : AmlError()
+
+    data object PaymentExpired : AmlError()
+
+    data object ResourceLimit : AmlError()
+
     data class ReportNotFound(
         val txHash: String,
     ) : AmlError() {

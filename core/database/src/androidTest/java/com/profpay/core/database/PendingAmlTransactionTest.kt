@@ -59,6 +59,23 @@ class PendingAmlTransactionTest {
         }
     }
 
+    @Test
+    fun oneHashCanTrackDifferentRecipientsWithoutReleasingAnotherPayment() = runBlocking {
+        withDatabase(Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()) { db ->
+            val dao = db.getPendingAmlTransactionDao()
+            val first = PendingAmlTransactionEntity(txid = "shared", address = "first", token = "TRX", paymentTxId = "a")
+            val second = first.copy(address = "second", paymentTxId = "b")
+
+            val firstId = dao.reservePayment(first, automatic = false)
+            assertEquals(-1L, dao.reservePayment(first, automatic = false))
+            val secondId = dao.reservePayment(second, automatic = false)
+            dao.markAsError(firstId)
+
+            assertNull(dao.blockingPayment("shared", "first", "TRX"))
+            assertEquals(secondId, dao.blockingPayment("shared", "second", "TRX")?.id)
+        }
+    }
+
     private suspend fun <T> withDatabase(database: AppDatabase, test: suspend (AppDatabase) -> T): T {
         try {
             return test(database)

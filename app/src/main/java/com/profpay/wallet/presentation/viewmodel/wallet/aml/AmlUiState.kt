@@ -36,6 +36,7 @@ sealed interface AmlUiState {
     data object Missing : AmlUiState
     data class Pending(val delayed: Boolean = false) : AmlUiState
     data object Failed : AmlUiState
+    data object ReviewRequired : AmlUiState
     data class Success(
         val report: AmlReport,
         val refreshing: Boolean = false,
@@ -49,6 +50,7 @@ internal val AmlUiState.canOrderAml: Boolean get() = this == AmlUiState.Missing 
 internal fun AmlReport.toUiState(): AmlUiState = when {
     status == AmlStatus.PENDING -> AmlUiState.Pending(delayed)
     status == AmlStatus.ERROR -> AmlUiState.Failed
+    status == AmlStatus.REVIEW_REQUIRED -> AmlUiState.ReviewRequired
     amlId.isBlank() || riskScore !in 0.0..100.0 -> AmlUiState.Error("Не удалось загрузить оценку риска")
     else -> AmlUiState.Success(this)
 }

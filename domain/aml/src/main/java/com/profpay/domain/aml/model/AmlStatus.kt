@@ -6,7 +6,8 @@ package com.profpay.domain.aml.model
 enum class AmlStatus {
     SUCCESS,
     PENDING,
-    ERROR;
+    ERROR,
+    REVIEW_REQUIRED;
 
     companion object {
         // Неизвестный ответ не подтверждает окончательную ошибку.

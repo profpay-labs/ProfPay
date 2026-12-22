@@ -91,12 +91,14 @@ class HistorySyncTest {
         coEvery { fallback.refresh(any(), any(), any()) } returns 1.minutes
 
         every { store.sync } returns queue
+        coEvery { store.save(any(), any(), any(), any(), any()) } returns false
         every { store.attempts } returns attempts
         every { attempts.partial(any()) } returns flowOf(null)
         every { queue.observe(any()) } returns flowOf(null)
         every { queue.observeCentral() } returns flowOf(null)
 
         coEvery { store.position("owner") } returns 0L
+        coEvery { queue.load("owner") } returns null
         coEvery { queue.central() } returns null
         coEvery { queue.pendingWalletBalances("owner", any()) } returns listOf(trx, usdt)
         coEvery { queue.complete(any(), any()) } returns true
@@ -120,6 +122,28 @@ class HistorySyncTest {
     }
 
     @Test
+    fun onlyAnInitializedWalletCanRecoverAmlFromHistory() = runTest {
+        coEvery { store.save("owner", 0L, page, 1L, any()) } returns true
+        var notifications = 0
+
+        val observer = backgroundScope.launch {
+            sync.observe(1, autoAmlSince = { 100L }, onAutomaticAmlQueued = { notifications++ })
+        }
+        runCurrent()
+
+        coVerify(exactly = 1) { store.save("owner", 0L, page, null, any()) }
+        assertEquals(0, notifications)
+
+        coEvery { queue.load("owner") } returns WalletSync("owner", 200L, false)
+        advanceTimeBy(60_000)
+        runCurrent()
+
+        coVerify(exactly = 1) { store.save("owner", 0L, page, 1L, any()) }
+        assertEquals(1, notifications)
+        observer.cancelAndJoin()
+    }
+
+    @Test
     fun importedReserveUsesItsOwnCursorAndRefreshesTheActiveWallet() = runTest {
         val reserve = HistoryPage("reserve", emptyList(), false)
         configureReserve()
@@ -128,7 +152,7 @@ class HistorySyncTest {
         val observer = backgroundScope.launch { sync.observe(1) }
         runCurrent()
 
-        coVerify { store.save("reserve", 17L, reserve) }
+        coVerify { store.save("reserve", 17L, reserve, any(), any()) }
         coVerify { store.recordHistory("owner", true) }
         coVerify { store.recordBalances("owner", true) }
         coVerify { store.recordReserve("owner", "reserve", true) }
@@ -146,10 +170,10 @@ class HistorySyncTest {
 
         coVerify { store.recordReserve("owner", "reserve", false) }
         coVerify { queue.complete(reserveTrx, BigInteger.TEN) }
-        coVerify { store.save("owner", 0L, page) }
+        coVerify { store.save("owner", 0L, page, any(), any()) }
         coVerify { queue.complete(usdt, BigInteger.ONE) }
         coVerify { store.recordHistory("owner", true) }
-        coVerify(exactly = 0) { store.save("reserve", any(), any()) }
+        coVerify(exactly = 0) { store.save("reserve", any(), any(), any(), any()) }
         coVerify(exactly = 0) { activation.resume() }
         coVerify(exactly = 0) { fallback.refresh(any(), any(), any()) }
 
@@ -160,7 +184,7 @@ class HistorySyncTest {
         runCurrent()
 
         coVerify { store.recordReserve("owner", "reserve", true) }
-        coVerify { store.save("reserve", 17L, reserve) }
+        coVerify { store.save("reserve", 17L, reserve, any(), any()) }
         coVerify(exactly = 1) { activation.resume() }
         observer.cancelAndJoin()
     }
@@ -176,7 +200,7 @@ class HistorySyncTest {
 
         io.mockk.coVerifyOrder {
             wallets.synchronizeCells(1, "owner", indices)
-            store.save("owner", 0L, rotated)
+            store.save("owner", 0L, rotated, any(), any())
         }
         observer.cancelAndJoin()
     }
@@ -290,14 +314,14 @@ class HistorySyncTest {
         runCurrent()
 
         coVerify { store.recordHistory("owner", false) }
-        coVerify(exactly = 0) { store.save(any(), any(), any()) }
+        coVerify(exactly = 0) { store.save(any(), any(), any(), any(), any()) }
         coVerify(exactly = 0) { fallback.refresh(any(), any(), any()) }
         coVerify { store.recordBalances("owner", true) }
     }
 
     @Test
     fun localPersistenceFailureDoesNotStartRpcFallback() = runTest {
-        coEvery { store.save("owner", 0L, page) } throws IOException()
+        coEvery { store.save("owner", 0L, page, any(), any()) } throws IOException()
         backgroundScope.launch { sync.observe(1) }
         runCurrent()
 
@@ -315,14 +339,14 @@ class HistorySyncTest {
         runCurrent()
 
         coVerify(exactly = 2) { fallback.refresh(true, null, any()) }
-        coVerify(exactly = 0) { store.save(any(), any(), any()) }
+        coVerify(exactly = 0) { store.save(any(), any(), any(), any(), any()) }
         coVerify(exactly = 0) { activation.resume() }
 
         coEvery { api.page(any()) } returns page
         assertTrue(sync.requestBalanceRefresh(1))
         runCurrent()
 
-        coVerify(exactly = 1) { store.save("owner", 0L, page) }
+        coVerify(exactly = 1) { store.save("owner", 0L, page, any(), any()) }
         advanceTimeBy(180_000L)
         runCurrent()
         coVerify(exactly = 2) { fallback.refresh(true, null, any()) }
@@ -350,15 +374,15 @@ class HistorySyncTest {
 
         assertTrue(readStarted.isCompleted)
         coVerify(exactly = 0) { fallback.refresh(true, any(), any()) }
-        coVerify { store.save("owner", 0L, page) }
-        coVerify(exactly = 0) { store.save("reserve", any(), any()) }
+        coVerify { store.save("owner", 0L, page, any(), any()) }
+        coVerify(exactly = 0) { store.save("reserve", any(), any(), any(), any()) }
 
         coEvery { api.page(match { it.reserve != null }) } returns reserve
         advanceTimeBy(60_000L)
         runCurrent()
 
         assertTrue(readStopped.isCompleted)
-        coVerify { store.save("reserve", 17L, reserve) }
+        coVerify { store.save("reserve", 17L, reserve, any(), any()) }
     }
 
     @Test

@@ -3,7 +3,6 @@ package com.profpay.wallet.notification
 import android.content.Context
 import com.profpay.core.database.AppDatabase
 import com.profpay.core.database.entities.wallet.ShownNotification
-import com.profpay.domain.aml.repository.PendingAmlTransactionLocalRepository
 import com.profpay.domain.contract.model.local.SmartContractLocal
 import com.profpay.domain.contract.repository.SmartContractLocalRepository
 import com.profpay.domain.transfer.repository.PendingTransactionLocalRepository
@@ -17,7 +16,6 @@ import javax.inject.Inject
 
 class PushEventHandler @Inject constructor(
     private val db: AppDatabase,
-    private val pendingAmlTransactionLocalRepository: PendingAmlTransactionLocalRepository,
     private val pendingTransactionLocalRepository: PendingTransactionLocalRepository,
     private val smartContractLocalRepository: SmartContractLocalRepository,
     private val incomingPush: IncomingPushQueue,
@@ -39,10 +37,7 @@ class PushEventHandler @Inject constructor(
                 ),
             )
 
-            is PushEvent.AmlPaymentSuccess -> {
-                pendingAmlTransactionLocalRepository.markAsSuccessful(event.transactionId)
-                notifyOnce(context, event.notice())
-            }
+            is PushEvent.AmlPaymentSuccess -> notifyOnce(context, event.notice())
 
             is PushEvent.AmlPaymentError -> notifyOnce(context, event.notice())
 

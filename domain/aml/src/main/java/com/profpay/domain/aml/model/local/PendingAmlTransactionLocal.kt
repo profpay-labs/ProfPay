@@ -7,6 +7,10 @@ data class PendingAmlTransactionLocal(
     val id: Long? = null,
     val txId: String,
     val status: PendingAmlStatus = PendingAmlStatus.PENDING,
+    val address: String = "",
+    val token: String = "",
+    val paymentTxId: String? = null,
+    val paymentExpiresAtMillis: Long? = null,
 )
 
 /**

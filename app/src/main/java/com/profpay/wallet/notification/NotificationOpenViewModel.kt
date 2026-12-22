@@ -58,7 +58,7 @@ class NotificationOpenViewModel @Inject internal constructor(
             "login" -> Route.SettingsDevices()
             "deal" -> Route.SmartContractList(value.substringBefore(':').toLongOrNull())
             "contract", "contract-error" -> Route.SmartContractList()
-            "aml-ok", "aml-error", "aml-auto" -> transfer(key, value, aml = true)
+            "aml-ok", "aml-error", "aml-auto" -> transfer(key, value.substringBefore(':'), aml = true)
             "transfer-ok", "transfer-error" -> transfer(key, value)
             "operation" -> when (value.substringBefore(':')) {
                 "CONTRACT_DEPLOY", "CONTRACT_CALL" -> Route.SmartContractList()

@@ -3,6 +3,7 @@ package com.profpay.wallet.security
 import android.app.NotificationManager
 import android.content.Context
 import com.profpay.core.common.WalletSpace
+import com.profpay.wallet.workers.AutomaticAmlHistory
 import java.io.File
 
 object EmergencyPrivacy {
@@ -20,6 +21,9 @@ object EmergencyPrivacy {
     @Synchronized
     fun resume(context: Context) {
         val flag = marker(context)
-        check(!flag.exists() || flag.delete())
+        if (!flag.exists()) return
+
+        AutomaticAmlHistory.resetSince(context)
+        check(flag.delete())
     }
 }

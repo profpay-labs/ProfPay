@@ -57,9 +57,9 @@ class AutomaticAmlJobTest {
             }
 
             migrations.runMigrationsAndValidate(
-                name, 13, true, AUTOMATIC_AML_MIGRATION, WALLET_HISTORY_INDEX_MIGRATION,
+                name, 15, true, AUTOMATIC_AML_MIGRATION, WALLET_HISTORY_INDEX_MIGRATION,
                 WALLET_SYNC_STATUS_MIGRATION, NOTIFICATION_TARGET_MIGRATION, ACTIVE_WALLET_SELECTION_MIGRATION,
-                INCOMING_PUSH_MIGRATION, BALANCE_RETRY_MIGRATION, AUTOMATIC_AML_RETRY_MIGRATION,
+                INCOMING_PUSH_MIGRATION, BALANCE_RETRY_MIGRATION, AUTOMATIC_AML_RETRY_MIGRATION, AML_PAYMENT_IDENTITY_MIGRATION, AUTOMATIC_AML_HISTORY_MIGRATION,
             ).close()
             withDatabase(Room.databaseBuilder(context, AppDatabase::class.java, name).build()) { db ->
                 assertFalse(db.getTransactionsDao().recordIncoming(transfer, enqueueAml = true))
@@ -85,7 +85,7 @@ class AutomaticAmlJobTest {
                 )
             }
 
-            migrations.runMigrationsAndValidate(name, 13, true, AUTOMATIC_AML_RETRY_MIGRATION).close()
+            migrations.runMigrationsAndValidate(name, 15, true, AUTOMATIC_AML_RETRY_MIGRATION, AML_PAYMENT_IDENTITY_MIGRATION, AUTOMATIC_AML_HISTORY_MIGRATION).close()
             withDatabase(Room.databaseBuilder(context, AppDatabase::class.java, name).build()) { db ->
                 val queue = db.getAutomaticAmlJobDao()
                 assertTrue(queue.hasPending(1))

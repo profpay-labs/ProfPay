@@ -151,7 +151,8 @@ class AmlDetailsViewModel @Inject internal constructor(
         reportUsesNetwork = allowNetwork
         reportJob = viewModelScope.launch {
             try {
-                val paymentId = withContext(io) { pendingPayments.blockingPaymentId(card.transaction.hash) }
+                val tx = card.transaction
+                val paymentId = withContext(io) { pendingPayments.blockingPayment(tx.hash, tx.address, tx.token)?.id }
                 if (paymentId != null && previous !is AmlUiState.Success && previous !is AmlUiState.Pending) {
                     update(card) { it.copy(report = AmlUiState.Pending()) }
                 }
@@ -174,26 +175,32 @@ class AmlDetailsViewModel @Inject internal constructor(
     private suspend fun fetchReport(card: AmlCard): AmlUiState = withContext(io) {
         val tx = card.transaction
         val authorization = authorize(card)
-        val result = getReport(authorization.userId, tx.address, tx.hash, tx.token, authorization)
+        val attempt = pendingPayments.blockingPayment(tx.hash, tx.address, tx.token)
+        val result = getReport(
+            authorization.userId, tx.address, tx.hash, tx.token, authorization,
+            attempt?.paymentTxId, attempt?.paymentExpiresAtMillis,
+        )
         if (!authorization.isCurrent()) throw CancellationException("AML card is no longer active")
 
         result.fold(
             onSuccess = { report ->
                 val next = report.toUiState()
-                if (next is AmlUiState.Success) pendingPayments.markAsSuccessful(tx.hash)
+                if (next is AmlUiState.Success) pendingPayments.markAsSuccessful(tx.hash, tx.address, tx.token)
+                if (report.status != AmlStatus.ERROR || attempt == null) return@fold next
 
-                // Статус отчёта не содержит идентификатор попытки и может относиться к прошлой оплате.
-                if (report.status == AmlStatus.ERROR && pendingPayments.blockingPaymentId(tx.hash) != null) {
-                    AmlUiState.Pending(delayed = true)
+                // Отклонение старой оплаты не разблокирует более новую попытку с неизвестным исходом.
+                if (attempt.paymentTxId != null && attempt.paymentTxId == report.paymentTxId) {
+                    attempt.id?.let { pendingPayments.markAsError(it) }
+                    AmlUiState.Failed
                 } else {
-                    next
+                    AmlUiState.Pending(delayed = true)
                 }
             },
             onFailure = { error ->
                 when (error) {
                     is CancellationException -> throw error
                     is AmlError.ReportNotFound ->
-                        if (pendingPayments.blockingPaymentId(tx.hash) != null) {
+                        if (attempt != null) {
                             AmlUiState.Pending(delayed = true)
                         } else {
                             AmlUiState.Missing
@@ -335,7 +342,8 @@ class AmlDetailsViewModel @Inject internal constructor(
         pdfJob = viewModelScope.launch {
             val event = try {
                 withContext(io) {
-                    val bytes = downloadReport(authorize(card), card.transaction.hash).getOrThrow()
+                    val tx = card.transaction
+                    val bytes = downloadReport(authorize(card), tx.hash, tx.address, tx.token).getOrThrow()
                     PdfDownloadUiEvent.Success(bytes)
                 }
             } catch (cancelled: CancellationException) {
@@ -363,6 +371,9 @@ class AmlDetailsViewModel @Inject internal constructor(
         is AmlError.ProviderUnavailable -> "Сервис AML временно недоступен"
         AmlError.QuoteChanged -> "Стоимость изменилась. Проверьте сумму и подтвердите оплату заново."
         AmlError.BandwidthUnavailable -> "Ресурс Bandwidth недоступен. Оплата не отправлена."
+        AmlError.PayerBusy -> "Системный TRX занят другой операцией. Попробуйте позже."
+        AmlError.PaymentExpired -> "Истёк срок оплаты. Проверьте стоимость и попробуйте снова."
+        AmlError.ResourceLimit -> "Лимит ресурсов исчерпан. Попробуйте позже."
         is AmlError.RenewCooldownNotExpired -> "Обновление отчёта доступно раз в 24 часа"
         is AmlError.InvalidPaymentRequest -> "Некорректные данные платежа"
         is AmlError.ResourcePurchaseFailed -> "Не удалось приобрести ресурсы"

@@ -36,6 +36,8 @@ interface AmlApi {
         @Query("userId") userId: Long,
         @Query("tokenName") tokenName: String = "USDT",
         @Tag authorization: WalletRequestAuthorization,
+        @Query("paymentTxId") paymentTxId: String?,
+        @Query("paymentExpiresAtMillis") paymentExpiresAtMillis: Long?,
     ): Response<AmlReportDto>
 
     /**
@@ -67,6 +69,8 @@ interface AmlApi {
     suspend fun downloadAmlPdf(
         @Query("user_id") userId: Long,
         @Query("tx_id") txHash: String,
+        @Query("address") address: String,
+        @Query("tokenName") tokenName: String,
         @Tag authorization: WalletRequestAuthorization,
     ): Response<ResponseBody>
 }

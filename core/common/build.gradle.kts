@@ -17,6 +17,8 @@ android {
 }
 
 dependencies {
+    testImplementation(libs.junit)
+
     // Protobuf для ByteString (используется в ByteStringExt)
     implementation(libs.protobuf.java)
 

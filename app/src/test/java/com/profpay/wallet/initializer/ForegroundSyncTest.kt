@@ -111,7 +111,7 @@ class ForegroundSyncTest {
     @Test
     fun switchingWalletWaitsForPreviousHistoryToFinishCancelling() = runTest {
         val fixture = Fixture(StandardTestDispatcher(testScheduler))
-        coEvery { fixture.history.observe(7L) } coAnswers {
+        coEvery { fixture.history.observe(7L, any(), any()) } coAnswers {
             try {
                 awaitCancellation()
             } finally {
@@ -120,12 +120,12 @@ class ForegroundSyncTest {
         }
         backgroundScope.launch { fixture.sync.observe(WalletSpace.Primary) }
         runCurrent()
-        coVerify(exactly = 1) { fixture.history.observe(7L) }
+        coVerify(exactly = 1) { fixture.history.observe(7L, any(), any()) }
 
         fixture.selection.value = ActiveWalletManager.Selection(9L)
         runCurrent()
 
-        coVerify(exactly = 0) { fixture.history.observe(9L) }
+        coVerify(exactly = 0) { fixture.history.observe(9L, any(), any()) }
         assertEquals(0, fixture.activeBackups)
 
         advanceTimeBy(100)
@@ -133,7 +133,7 @@ class ForegroundSyncTest {
 
         assertEquals(listOf(9L), fixture.activeHistory)
         assertEquals(1, fixture.activeBackups)
-        coVerify(exactly = 1) { fixture.history.observe(9L) }
+        coVerify(exactly = 1) { fixture.history.observe(9L, any(), any()) }
     }
 
     @Test
@@ -162,7 +162,7 @@ class ForegroundSyncTest {
 
             owner.lifecycle.currentState = Lifecycle.State.STARTED
             runCurrent()
-            coVerify(exactly = 1) { fixture.history.observe(7L) }
+            coVerify(exactly = 1) { fixture.history.observe(7L, any(), any()) }
 
             owner.lifecycle.currentState = Lifecycle.State.CREATED
             runCurrent()
@@ -173,7 +173,7 @@ class ForegroundSyncTest {
             runCurrent()
             assertEquals(listOf(7L), fixture.activeHistory)
             assertEquals(1, fixture.activeBackups)
-            coVerify(exactly = 2) { fixture.history.observe(7L) }
+            coVerify(exactly = 2) { fixture.history.observe(7L, any(), any()) }
             coVerify(exactly = 2) { fixture.backups.observe(any()) }
 
             owner.lifecycle.currentState = Lifecycle.State.DESTROYED
@@ -205,7 +205,7 @@ class ForegroundSyncTest {
         val refreshed = mutableListOf<Int>()
         var attempts = 0
 
-        coEvery { fixture.history.observe(7L) } coAnswers {
+        coEvery { fixture.history.observe(7L, any(), any()) } coAnswers {
             historyUpdates.collect { refreshed += it }
         }
         coEvery { fixture.backups.observe(any()) } coAnswers {
@@ -226,7 +226,7 @@ class ForegroundSyncTest {
         runCurrent()
 
         assertEquals(1, fixture.activeBackups)
-        coVerify(exactly = 1) { fixture.history.observe(7L) }
+        coVerify(exactly = 1) { fixture.history.observe(7L, any(), any()) }
         coVerify(exactly = 2) { fixture.backups.observe(any()) }
     }
 
@@ -234,7 +234,7 @@ class ForegroundSyncTest {
     fun aHistoryFailureLeavesDriveRunningAndOnlyRestartsHistory() = runTest {
         val fixture = Fixture(StandardTestDispatcher(testScheduler))
         var attempts = 0
-        coEvery { fixture.history.observe(7L) } coAnswers {
+        coEvery { fixture.history.observe(7L, any(), any()) } coAnswers {
             if (++attempts == 1) throw IOException("History unavailable")
 
             awaitCancellation()
@@ -249,7 +249,7 @@ class ForegroundSyncTest {
         runCurrent()
 
         assertEquals(1, fixture.activeBackups)
-        coVerify(exactly = 2) { fixture.history.observe(7L) }
+        coVerify(exactly = 2) { fixture.history.observe(7L, any(), any()) }
         coVerify(exactly = 1) { fixture.backups.observe(any()) }
     }
 
@@ -259,7 +259,7 @@ class ForegroundSyncTest {
         val finishOldHistory = CompletableDeferred<Unit>()
         var starts = 0
 
-        coEvery { fixture.history.observe(7L) } coAnswers {
+        coEvery { fixture.history.observe(7L, any(), any()) } coAnswers {
             val first = ++starts == 1
             fixture.activeHistory += 7L
 
@@ -314,7 +314,7 @@ class ForegroundSyncTest {
         assertEquals(2, fixture.backupSessions.size)
         assertNotSame(previous.wallet, fixture.backupSessions.last().wallet)
         assertSame(previous.unlock, fixture.backupSessions.last().unlock)
-        coVerify(exactly = 2) { fixture.history.observe(7L) }
+        coVerify(exactly = 2) { fixture.history.observe(7L, any(), any()) }
     }
 
     private class Fixture(dispatcher: CoroutineDispatcher) {
@@ -344,12 +344,13 @@ class ForegroundSyncTest {
             initializer = initializer,
             market = market,
             automaticAml = mockk(relaxUnitFun = true),
+            context = mockk(),
             ioDispatcher = dispatcher,
         )
 
         init {
             every { lazyBackups.get() } returns backups
-            coEvery { history.observe(any()) } coAnswers {
+            coEvery { history.observe(any(), any(), any()) } coAnswers {
                 val id = firstArg<Long>()
                 activeHistory += id
 

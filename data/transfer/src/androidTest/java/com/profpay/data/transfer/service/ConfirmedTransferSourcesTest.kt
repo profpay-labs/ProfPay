@@ -140,15 +140,58 @@ class ConfirmedTransferSourcesTest {
     }
 
     @Test
+    fun verifiedHistoryRecoversMissedPushAndLatePushDoesNotBillAgain() = runTest {
+        seedWallet()
+        val timestamp = System.currentTimeMillis() - 1_000
+        val deposit = event(1).copy(timestamp = timestamp, externalDeposit = true)
+        fallbackUsdt(deposit)
+        val before = db.getTransactionsDao().events(deposit.txId, WALLET_ID).single()
+
+        assertTrue(recoverFromHistory(timestamp - 1_000, deposit))
+        val queue = db.getAutomaticAmlJobDao()
+        val job = queue.jobs(WALLET_ID, 10).single()
+        assertTrue(job.fromHistory)
+        assertEquals(timestamp, job.createdAt)
+        assertEquals(before.transactionId, db.getTransactionsDao().events(deposit.txId, WALLET_ID).single().transactionId)
+
+        queue.remove(job.txId, job.address, job.token)
+        assertFalse(recoverFromHistory(timestamp - 1_000, deposit))
+        assertTrue(push(deposit) is IncomingTransactionProcessor.ProcessResult.Received)
+        assertTrue(queue.jobs(WALLET_ID, 10).isEmpty())
+    }
+
+    @Test
+    fun historyRecoveryRespectsTheEnableTimeAndSkipsInternalTransfers() = runTest {
+        seedWallet()
+        val now = System.currentTimeMillis()
+        val floor = now - 60_000
+        val own = addWallet(8, "another-wallet")
+        db.getCentralAddressDao().insertNewCentralAddress(CentralAddressEntity("reserve", "public-reserve", ""))
+        val old = event(1).copy(timestamp = floor - 1)
+        val outgoing = event(2).copy(timestamp = floor + 1, sender = RECIPIENT, recipient = "external")
+        val ownTransfer = event(3).copy(timestamp = floor + 1, sender = own.address)
+        val reserveTransfer = event(4).copy(timestamp = floor + 1, sender = "reserve", token = "TRX", amount = "6000000")
+        val small = event(5).copy(timestamp = floor + 1, amount = "1000000")
+        val disabledAtArrival = event(6).copy(timestamp = floor + 1)
+        val transfers = listOf(old, outgoing, ownTransfer, reserveTransfer, small, disabledAtArrival)
+        val unverified = event(7).copy(timestamp = floor + 1)
+        push(disabledAtArrival, enabled = false)
+
+        val page = transfers.map { it.copy(externalDeposit = true) } + unverified
+        assertFalse(recoverFromHistory(floor, *page.toTypedArray()))
+        assertTrue(db.getAutomaticAmlJobDao().jobs(WALLET_ID, 10).isEmpty())
+    }
+
+    @Test
     fun concurrentSourcesCommitOneOperationAndOneAmlJob() = runTest {
         seedWallet()
-        val event = event(1)
+        val event = event(1).copy(timestamp = System.currentTimeMillis() - 1_000, externalDeposit = true)
 
         coroutineScope {
             listOf(
                 async { push(event) },
                 async { fallbackUsdt(event) },
-                async { savePage(event) },
+                async { recoverFromHistory(event.timestamp - 1_000, event) },
             ).awaitAll()
         }
 
@@ -528,6 +571,13 @@ class ConfirmedTransferSourcesTest {
             event.txId, event.recipient, event.sender, event.recipient, event.amount, event.token,
             event.timestamp, enabled, event.eventKey,
         )
+
+    private suspend fun recoverFromHistory(since: Long, vararg events: ConfirmedTransfer): Boolean {
+        val after = history.position(RECIPIENT)
+        val page = events.mapIndexed { index, event -> event.copy(id = after + index + 1L) }
+
+        return history.save(RECIPIENT, after, HistoryPage(RECIPIENT, page, hasMore = false), WALLET_ID) { since }
+    }
 
     private suspend fun savePage(vararg events: ConfirmedTransfer) {
         val after = history.position(RECIPIENT)

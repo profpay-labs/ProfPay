@@ -20,6 +20,8 @@ import com.profpay.core.database.HISTORY_MIGRATION
 import com.profpay.core.database.TRANSFER_ATTEMPT_MIGRATION
 import com.profpay.core.database.TRANSFER_RESERVATION_MIGRATION
 import com.profpay.core.database.ACTIVE_WALLET_SELECTION_MIGRATION
+import com.profpay.core.database.AML_PAYMENT_IDENTITY_MIGRATION
+import com.profpay.core.database.AUTOMATIC_AML_HISTORY_MIGRATION
 import com.profpay.core.database.AUTOMATIC_AML_RETRY_MIGRATION
 import com.profpay.core.database.BALANCE_RETRY_MIGRATION
 import com.profpay.core.database.INCOMING_PUSH_MIGRATION
@@ -655,7 +657,7 @@ class EnrollmentStorageTest {
 
     @Test
     fun everySupportedUpgradePreservesWalletAndHistory() {
-        for (version in 1..12) {
+        for (version in 1..14) {
             val name = "upgrade-$version-${UUID.randomUUID()}"
             val old = tron.generateSingleAddress()
             aliases.add("profpay.reserve.v1:" + old.address)
@@ -676,11 +678,11 @@ class EnrollmentStorageTest {
             }
 
             migration.runMigrationsAndValidate(
-                name, 13, true, HISTORY_MIGRATION, TRANSFER_ATTEMPT_MIGRATION,
+                name, 15, true, HISTORY_MIGRATION, TRANSFER_ATTEMPT_MIGRATION,
                 WALLET_SYNC_MIGRATION, TRANSFER_RESERVATION_MIGRATION, AUTOMATIC_AML_MIGRATION,
                 WALLET_HISTORY_INDEX_MIGRATION, WALLET_SYNC_STATUS_MIGRATION, NOTIFICATION_TARGET_MIGRATION,
                 ACTIVE_WALLET_SELECTION_MIGRATION, INCOMING_PUSH_MIGRATION,
-                BALANCE_RETRY_MIGRATION, AUTOMATIC_AML_RETRY_MIGRATION,
+                BALANCE_RETRY_MIGRATION, AUTOMATIC_AML_RETRY_MIGRATION, AML_PAYMENT_IDENTITY_MIGRATION, AUTOMATIC_AML_HISTORY_MIGRATION,
             ).close()
 
             val upgraded = Room.databaseBuilder(context, AppDatabase::class.java, name).build()
@@ -974,7 +976,7 @@ class EnrollmentStorageTest {
             var attempts = 0
 
             override fun deleteKey(alias: String) {
-                if (++attempts == 2) throw IOException("Storage unavailable")
+                if (alias in aliases && ++attempts == 2) throw IOException("Storage unavailable")
                 crypto.deleteKey(alias)
             }
         }

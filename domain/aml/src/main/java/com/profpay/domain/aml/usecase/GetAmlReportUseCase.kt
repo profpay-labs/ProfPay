@@ -14,11 +14,15 @@ class GetAmlReportUseCase @Inject constructor(
         txHash: String,
         tokenName: String = "USDT",
         authorization: AmlRequestAuthorization,
+        paymentTxId: String? = null,
+        paymentExpiresAtMillis: Long? = null,
     ): Result<AmlReport> = amlRepository.getAmlReport(
         txHash = txHash,
         address = address,
         userId = userId,
         tokenName = tokenName,
         authorization = authorization,
+        paymentTxId = paymentTxId,
+        paymentExpiresAtMillis = paymentExpiresAtMillis,
     )
 }

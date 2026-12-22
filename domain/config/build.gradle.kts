@@ -13,6 +13,8 @@ kotlin {
 }
 
 dependencies {
+    testImplementation(libs.junit)
+
     // Coroutines для Flow/StateFlow в domain интерфейсах
     implementation(libs.kotlinx.coroutines.core)
 }

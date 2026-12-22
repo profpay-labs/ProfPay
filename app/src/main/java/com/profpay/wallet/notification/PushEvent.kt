@@ -11,6 +11,8 @@ sealed interface PushEvent {
     data class AmlPaymentSuccess(
         @SerialName("txid")
         val transactionId: String,
+        val address: String? = null,
+        val token: String? = null,
     ) : PushEvent
 
     @Serializable

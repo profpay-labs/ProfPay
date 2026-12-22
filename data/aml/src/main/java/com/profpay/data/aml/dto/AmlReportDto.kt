@@ -23,4 +23,5 @@ data class AmlReportDto(
     @SerialName("requestedAt")
     val requestedAt: Long? = null,
     val delayed: Boolean = false,
+    val paymentTxId: String? = null,
 )

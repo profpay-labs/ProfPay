@@ -296,7 +296,8 @@ class TransactionDetailsTest {
         fee = AmlFeeState.Unavailable
         render()
         compose.onNodeWithText("Получить отчёт · 5 TRX").assertDoesNotExist()
-        compose.onNodeWithText("Повторить запрос цены").performScrollTo().performClick()
+        scrollToReport()
+        compose.onNodeWithText("Повторить запрос цены").assertIsDisplayed().performClick()
         compose.onNodeWithText("Получить отчёт · 5 TRX").assertIsEnabled()
         assertTrue(paid.isEmpty())
     }

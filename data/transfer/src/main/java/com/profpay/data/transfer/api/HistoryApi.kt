@@ -31,4 +31,5 @@ data class ConfirmedTransfer(
     val recipient: String,
     val token: String,
     val amount: String,
+    val externalDeposit: Boolean = false,
 )

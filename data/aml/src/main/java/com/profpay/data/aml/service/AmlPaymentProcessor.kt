@@ -63,7 +63,8 @@ class AmlPaymentProcessor @Inject constructor(
             if (!canSubmit() || !authorization.isCurrent() || network.state.value.issue != null) {
                 return@withLock AmlPaymentOutcome.Unavailable
             }
-            if (pending.blockingPaymentId(txId) != null) return@withLock AmlPaymentOutcome.Pending
+            val asset = tokenName?.uppercase() ?: "USDT"
+            if (pending.blockingPayment(txId, address, asset) != null) return@withLock AmlPaymentOutcome.Pending
 
             val wallet = authorization.walletAddress
             val userId = authorization.userId
@@ -86,12 +87,11 @@ class AmlPaymentProcessor @Inject constructor(
             }
 
             val key = ByteUtils.parseHex(payer.privateKey)
-            val (payment, bandwidth) = try {
+            val (signed, bandwidth) = try {
                 val signed = tron.transactions.getSignedTrxTransaction(payer.address, quote.paymentAddress, key, amount)
-                val bytes = signed.signedTxn?.toBase64() ?: return@withLock AmlPaymentOutcome.Rejected()
                 val estimate = tron.transactions.estimateBandwidthTrx(payer.address, quote.paymentAddress, key, amount)
 
-                bytes to estimate.bandwidth
+                signed to estimate.bandwidth
             } finally {
                 key.fill(0)
             }
@@ -100,8 +100,22 @@ class AmlPaymentProcessor @Inject constructor(
             if (centralAddressLocalRepository.get()?.address != payer.address) return@withLock AmlPaymentOutcome.PayerChanged
             if (!submission.isCurrent()) return@withLock AmlPaymentOutcome.Unavailable
 
-            // Отметка должна пережить отмену запроса или закрытие приложения после отправки.
-            val paymentId = pending.insert(PendingAmlTransactionLocal(txId = txId), automatic = automatic)
+            val payment = signed.signedTxn?.toBase64() ?: return@withLock AmlPaymentOutcome.Rejected()
+            if (signed.expiresAtMillis <= System.currentTimeMillis()) {
+                return@withLock AmlPaymentOutcome.Rejected(AmlError.PaymentExpired)
+            }
+
+            // Сохраняем идентификатор попытки до отправки, чтобы сверить исход после перезапуска.
+            val paymentId = pending.insert(
+                PendingAmlTransactionLocal(
+                    txId = txId,
+                    address = address,
+                    token = asset,
+                    paymentTxId = signed.txid,
+                    paymentExpiresAtMillis = signed.expiresAtMillis,
+                ),
+                automatic = automatic,
+            )
             if (paymentId == -1L) return@withLock AmlPaymentOutcome.Pending
             if (!submission.isCurrent()) {
                 pending.markAsError(paymentId)
@@ -116,7 +130,7 @@ class AmlPaymentProcessor @Inject constructor(
                     paymentAddress = quote.paymentAddress,
                     bandwidthRequired = bandwidth,
                     txnBytes = payment,
-                    tokenName = tokenName,
+                    tokenName = asset,
                     quotedServiceFeeSun = quote.serviceFeeSun,
                     authorization = submission,
                 ),
@@ -148,6 +162,7 @@ class AmlPaymentProcessor @Inject constructor(
     private fun Throwable.isDefinitiveRejection(): Boolean = when (this) {
         AmlError.PaymentPending, AmlError.ReportAlreadyExists -> false
         AmlError.QuoteChanged, AmlError.BandwidthUnavailable,
+        AmlError.PayerBusy, AmlError.PaymentExpired, AmlError.ResourceLimit,
         is AmlError.InvalidPaymentRequest, is AmlError.InvalidTransaction -> true
         is NetworkError.HttpError -> code == 400 || code == 401 || code == 403
         is WalletRequestAuthorizationRejected -> true

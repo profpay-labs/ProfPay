@@ -9,6 +9,10 @@ object PendingAmlTransactionMapper {
     fun PendingAmlTransactionEntity.toLocal(): PendingAmlTransactionLocal = PendingAmlTransactionLocal(
         id = id,
         txId = txid,
+        address = address,
+        token = token,
+        paymentTxId = paymentTxId,
+        paymentExpiresAtMillis = paymentExpiresAtMillis,
         status = when {
             isSuccessful -> PendingAmlStatus.SUCCESS
             isError -> PendingAmlStatus.ERROR
@@ -19,6 +23,10 @@ object PendingAmlTransactionMapper {
     fun PendingAmlTransactionLocal.toEntity(): PendingAmlTransactionEntity = PendingAmlTransactionEntity(
         id = id,
         txid = txId,
+        address = address,
+        token = token,
+        paymentTxId = paymentTxId,
+        paymentExpiresAtMillis = paymentExpiresAtMillis,
         isSuccessful = status == PendingAmlStatus.SUCCESS,
         isError = status == PendingAmlStatus.ERROR,
     )

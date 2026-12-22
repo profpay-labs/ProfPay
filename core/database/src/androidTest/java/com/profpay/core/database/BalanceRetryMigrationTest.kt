@@ -27,7 +27,7 @@ class BalanceRetryMigrationTest {
                 sql.execSQL("INSERT INTO balance_refresh (owner, address, token, id) VALUES ('wallet', 'address', 'TRX', 42)")
             }
             migrations.runMigrationsAndValidate(
-                name, 13, true, BALANCE_RETRY_MIGRATION, AUTOMATIC_AML_RETRY_MIGRATION,
+                name, 15, true, BALANCE_RETRY_MIGRATION, AUTOMATIC_AML_RETRY_MIGRATION, AML_PAYMENT_IDENTITY_MIGRATION, AUTOMATIC_AML_HISTORY_MIGRATION,
             ).close()
 
             val db = Room.databaseBuilder(context, AppDatabase::class.java, name).build()

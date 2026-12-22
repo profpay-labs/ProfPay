@@ -76,10 +76,11 @@ private fun String.tokenSymbol(): String? = when (this) {
 }
 
 internal fun PushEvent.AmlPaymentSuccess.notice() = WalletNotice(
-    "aml-ok:$transactionId",
+    if (address != null) "aml-ok:$transactionId:$address:$token" else "aml-ok:$transactionId",
     "Отчёт AML готов",
     "Откройте перевод, чтобы посмотреть оценку риска и скачать PDF.",
     NoticeKind.Aml,
+    address?.let { NotificationTransferHint(recipient = it, token = token) },
 )
 
 internal fun PushEvent.AmlPaymentError.notice() = WalletNotice(

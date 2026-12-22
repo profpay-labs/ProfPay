@@ -48,7 +48,7 @@ class AutomaticAmlQueue @Inject constructor(
         context.getSharedPreferences(context.getString(R.string.preference_file_key), Context.MODE_PRIVATE)
     }
 
-    private enum class Outcome { Complete, ReportReady, NeedsAttention, Retry }
+    private enum class Outcome { Complete, ReportReady, NeedsAttention, ReviewRequired, Retry }
 
     internal suspend fun drain(nowMillis: () -> Long = System::currentTimeMillis): Boolean = processing.withLock {
         if (!enabled()) jobs.removeUnsubmitted()
@@ -76,7 +76,7 @@ class AutomaticAmlQueue @Inject constructor(
 
             val recipient = database.getAddressDao().getAddressEntityByAddress(job.address)
             if (job.userId != userId || recipient?.walletId != job.walletId) {
-                jobs.remove(job.txId)
+                jobs.remove(job.txId, job.address, job.token)
                 continue
             }
 
@@ -85,16 +85,20 @@ class AutomaticAmlQueue @Inject constructor(
             if (!isCurrent()) return@withLock true
 
             when (outcome) {
-                Outcome.Complete -> jobs.remove(job.txId)
+                Outcome.Complete -> jobs.remove(job.txId, job.address, job.token)
                 Outcome.ReportReady -> {
-                    notify(job, PushEvent.AmlPaymentSuccess(job.txId).notice())
-                    jobs.remove(job.txId)
+                    notify(job, PushEvent.AmlPaymentSuccess(job.txId, job.address, job.token).notice())
+                    jobs.remove(job.txId, job.address, job.token)
                 }
                 Outcome.NeedsAttention -> {
                     notify(job, failureNotice(job))
-                    jobs.remove(job.txId)
+                    jobs.remove(job.txId, job.address, job.token)
                 }
-                Outcome.Retry -> jobs.defer(job.txId, nowMillis() + RETRY_DELAY)
+                Outcome.ReviewRequired -> {
+                    notify(job, failureNotice(job))
+                    jobs.defer(job.txId, job.address, job.token, nowMillis() + REVIEW_RETRY_DELAY)
+                }
+                Outcome.Retry -> jobs.defer(job.txId, job.address, job.token, nowMillis() + RETRY_DELAY)
             }
         }
 
@@ -107,11 +111,17 @@ class AutomaticAmlQueue @Inject constructor(
         nowMillis: () -> Long,
     ): Outcome {
         val pending = database.getPendingAmlTransactionDao()
-        val awaitingReport = job.submissionStarted || pending.blockingPaymentId(job.txId) != null
-        if (awaitingReport && !job.submissionStarted) pending.markAutomaticSubmissionStarted(job.txId)
+        val attempt = pending.blockingPayment(job.txId, job.address, job.token)
+        val awaitingReport = job.submissionStarted || attempt != null
+        if (awaitingReport && !job.submissionStarted) {
+            pending.markAutomaticSubmissionStarted(job.txId, job.address, job.token)
+        }
 
         val report = try {
-            reports(job.userId, job.address, job.txId, job.token, authorization).getOrThrow()
+            reports(
+                job.userId, job.address, job.txId, job.token, authorization,
+                attempt?.paymentTxId, attempt?.paymentExpiresAtMillis,
+            ).getOrThrow()
         } catch (_: AmlError.ReportNotFound) {
             null
         } catch (cancelled: CancellationException) {
@@ -124,15 +134,26 @@ class AutomaticAmlQueue @Inject constructor(
         if (!authorization.isCurrent()) return Outcome.Retry
 
         if (report != null) {
-            if (report.status == AmlStatus.ERROR) return Outcome.NeedsAttention
+            if (report.status == AmlStatus.REVIEW_REQUIRED) {
+                pending.markAutomaticSubmissionStarted(job.txId, job.address, job.token)
+                return Outcome.ReviewRequired
+            }
+            if (report.status == AmlStatus.ERROR) {
+                if (attempt != null && (attempt.paymentTxId == null || attempt.paymentTxId != report.paymentTxId)) {
+                    return Outcome.Retry
+                }
+
+                attempt?.id?.let { pending.markAsError(it) }
+                return Outcome.NeedsAttention
+            }
 
             if (report.status == AmlStatus.SUCCESS && report.amlId.isNotBlank() && report.riskScore in 0.0..100.0) {
-                pending.markAsSuccessful(job.txId)
+                pending.markAsSuccessful(job.txId, job.address, job.token)
                 return if (awaitingReport) Outcome.ReportReady else Outcome.Complete
             }
 
             // PENDING от сервера переводит задачу в режим сверки, даже если платило другое устройство.
-            pending.markAutomaticSubmissionStarted(job.txId)
+            pending.markAutomaticSubmissionStarted(job.txId, job.address, job.token)
             return Outcome.Retry
         }
 
@@ -140,6 +161,7 @@ class AutomaticAmlQueue @Inject constructor(
         if (awaitingReport) return Outcome.Retry
         if (!enabled()) return Outcome.Complete
         if (expired(job, nowMillis())) return Outcome.NeedsAttention
+        if (!eligibleSinceEnabled(job)) return Outcome.Complete
 
         val payment = try {
             payments.pay(
@@ -149,7 +171,7 @@ class AutomaticAmlQueue @Inject constructor(
                 automatic = true,
                 authorization = authorization,
             ) {
-                authorization.isCurrent() && enabled() && !expired(job, nowMillis())
+                authorization.isCurrent() && enabled() && !expired(job, nowMillis()) && eligibleSinceEnabled(job)
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -160,13 +182,17 @@ class AutomaticAmlQueue @Inject constructor(
 
         return when (payment) {
             AmlPaymentOutcome.Accepted, AmlPaymentOutcome.Pending -> {
-                pending.markAutomaticSubmissionStarted(job.txId)
+                pending.markAutomaticSubmissionStarted(job.txId, job.address, job.token)
                 Outcome.Retry
             }
             AmlPaymentOutcome.Unavailable, AmlPaymentOutcome.PayerChanged -> Outcome.Retry
-            is AmlPaymentOutcome.InsufficientBalance, is AmlPaymentOutcome.Rejected -> Outcome.NeedsAttention
+            is AmlPaymentOutcome.Rejected -> if (payment.error == AmlError.PayerBusy) Outcome.Retry else Outcome.NeedsAttention
+            is AmlPaymentOutcome.InsufficientBalance -> Outcome.NeedsAttention
         }
     }
+
+    private fun eligibleSinceEnabled(job: AutomaticAmlJob): Boolean =
+        !job.fromHistory || AutomaticAmlHistory.enabledSince(context)?.let { job.createdAt >= it } == true
 
     private fun enabled(): Boolean = preferences.getBoolean(PrefKeys.AUTO_CHECK_AML, true)
 
@@ -200,5 +226,6 @@ class AutomaticAmlQueue @Inject constructor(
         const val BATCH_SIZE = 20
         const val TAG = "AutomaticAml"
         val RETRY_DELAY = 1.minutes.inWholeMilliseconds
+        val REVIEW_RETRY_DELAY = 1.hours.inWholeMilliseconds
     }
 }
