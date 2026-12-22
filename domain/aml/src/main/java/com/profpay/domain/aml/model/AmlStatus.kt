@@ -9,7 +9,8 @@ enum class AmlStatus {
     ERROR;
 
     companion object {
+        // Неизвестный ответ не подтверждает окончательную ошибку.
         fun fromString(value: String): AmlStatus =
-            entries.find { it.name.equals(value, ignoreCase = true) } ?: ERROR
+            entries.find { it.name.equals(value, ignoreCase = true) } ?: PENDING
     }
 }

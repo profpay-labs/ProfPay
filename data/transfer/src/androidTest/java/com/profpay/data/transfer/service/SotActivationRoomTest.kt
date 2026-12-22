@@ -8,8 +8,11 @@ import com.profpay.core.database.entities.wallet.AddressEntity
 import com.profpay.core.database.entities.wallet.CentralAddressEntity
 import com.profpay.core.database.entities.wallet.WalletProfileEntity
 import com.profpay.core.network.auth.WalletAuthProvider
+import com.profpay.core.network.auth.WalletRequestAuthorization
+import com.profpay.core.network.auth.WalletRequestAuthorizationRejected
 import com.profpay.core.network.client.RetrofitFactory
 import com.profpay.core.network.di.NetworkModule
+import com.profpay.core.security.lock.AppLockManager
 import com.profpay.core.tron.Tron
 import com.profpay.core.tron.api.TronAccountsApi
 import com.profpay.core.tron.api.TronAddressApi
@@ -22,8 +25,10 @@ import com.profpay.core.tron.model.SignedTransactionData
 import com.profpay.data.transfer.api.Activation
 import com.profpay.data.transfer.api.ActivationRequest
 import com.profpay.data.transfer.api.ActivationResult
+import com.profpay.domain.security.repository.PinManager
 import com.profpay.domain.transfer.usecase.ActivateSots
 import com.profpay.domain.user.repository.local.ProfileLocalRepository
+import com.profpay.domain.wallet.ActiveWalletManager
 import com.profpay.domain.wallet.model.local.CentralAddressLocal
 import com.profpay.domain.wallet.repository.local.CentralAddressLocalRepository
 import java.io.IOException
@@ -32,6 +37,7 @@ import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -53,6 +59,9 @@ class SotActivationRoomTest {
     private lateinit var db: AppDatabase
 
     private val auth = Mockito.mock(WalletAuthProvider::class.java)
+    private val lock = AppLockManager(Mockito.mock(PinManager::class.java))
+    private val wallets = Mockito.mock(ActiveWalletManager::class.java)
+    private val selected = MutableStateFlow(ActiveWalletManager.Selection(1L))
     private val reserve = Mockito.mock(CentralAddressLocalRepository::class.java)
     private val profiles = Mockito.mock(ProfileLocalRepository::class.java)
     private val addressApi = Mockito.mock(TronAddressApi::class.java)
@@ -61,6 +70,8 @@ class SotActivationRoomTest {
     private val signed = SignedTransactionData("a".repeat(64), signedTxn = null, expiresAtMillis = 120_000L)
     private val sends = AtomicInteger()
     private val serverReservation = AtomicReference<Activation?>()
+    private val beforeAcquire = AtomicReference<() -> Unit>({})
+    private val onAcquired = AtomicReference<() -> Unit>({})
     private val json = NetworkModule.provideJson()
     private val tron = Tron(
         addressApi,
@@ -78,13 +89,22 @@ class SotActivationRoomTest {
         val command = json.decodeFromString<ActivationRequest>(body.readUtf8())
         assertEquals(RESERVE, command.reserve.address)
 
-        val previous = serverReservation.get()
+        val authorization = checkNotNull(request.tag(WalletRequestAuthorization::class.java))
+        assertEquals("root", authorization.address)
+
         val next = command.next
+        if (next != null) beforeAcquire.get().invoke()
+        if (!authorization.isCurrent()) throw WalletRequestAuthorizationRejected()
+
+        val previous = serverReservation.get()
         val reply = if (next == null) {
             ActivationResult(acquired = false, pending = previous)
         } else {
             assertEquals(previous?.txId, command.previousTxId)
-            ActivationResult(acquired = serverReservation.compareAndSet(previous, next))
+            val acquired = serverReservation.compareAndSet(previous, next)
+            if (acquired) onAcquired.get().invoke()
+
+            ActivationResult(acquired = acquired)
         }
 
         Response.Builder()
@@ -102,6 +122,7 @@ class SotActivationRoomTest {
     @Before
     fun setUp(): Unit = runBlocking {
         reopen()
+        lock.unlock()
         db.getWalletProfileDao().insert(WalletProfileEntity(1, "Wallet", byteArrayOf(), byteArrayOf()))
         db.getAddressDao().insert(AddressEntity(null, 1, "Tron", "root", "public-root", true, 0, 0))
         db.getAddressDao().insert(AddressEntity(null, 1, "Tron", CELL, "public-cell", false, 1, 1))
@@ -110,6 +131,7 @@ class SotActivationRoomTest {
         db.getCentralAddressDao().insertNewCentralAddress(CentralAddressEntity(RESERVE, "public-reserve", ""))
 
         Mockito.`when`(auth.getWalletAddress()).thenReturn("root")
+        Mockito.`when`(wallets.activeWalletSelection).thenReturn(selected)
         Mockito.`when`(profiles.getAppId()).thenReturn("test-app")
         Mockito.`when`(profiles.getDeviceToken()).thenReturn("test-device")
         Mockito.`when`(reserve.get()).thenReturn(
@@ -121,7 +143,13 @@ class SotActivationRoomTest {
             .thenReturn(signed)
         Mockito.`when`(addressApi.isAddressActivatedOnSolidChain(CELL, 0)).thenReturn(false)
         Mockito.`when`(addressApi.isAddressActivated(CELL)).thenReturn(false)
-        Mockito.`when`(transactions.broadcastSignedTrx(signed)).thenAnswer {
+        Mockito.`when`(
+            transactions.broadcastSignedTrx(
+                Mockito.eq(signed) ?: signed,
+                Mockito.any<() -> Boolean>() ?: { false },
+            ),
+        ).thenAnswer { invocation ->
+            check(invocation.getArgument<() -> Boolean>(1).invoke())
             sends.incrementAndGet()
             throw IOException("Broadcast response lost")
         }
@@ -177,6 +205,72 @@ class SotActivationRoomTest {
     }
 
     @Test
+    fun replacingThePinSessionDuringServerReservationPreventsBroadcast() = runBlocking {
+        recordDeposit()
+        val previousSession = lock.unlockedSession.value
+        onAcquired.set {
+            lock.lock()
+            lock.unlock()
+        }
+
+        newActivation().resume()
+
+        assertTrue(previousSession !== lock.unlockedSession.value)
+        assertEquals(Activation(signed.txid, signed.expiresAtMillis), serverReservation.get())
+        assertEquals(signed.txid, db.getAddressActivationDao().find(RESERVE)?.txId)
+        assertEquals(listOf(CELL), db.getAddressActivationDao().queued(RESERVE))
+        assertEquals("Activation from a previous PIN session", 0, sends.get())
+    }
+
+    @Test
+    fun replacingThePinSessionBeforeSigningKeepsTheQueueAndDoesNotOpenTheKey() = runBlocking {
+        recordDeposit()
+        Mockito.`when`(addressApi.getCreateNewAccountFeeInSystemContract()).thenAnswer {
+            lock.lock()
+            lock.unlock()
+            BigInteger.valueOf(1_000_000)
+        }
+
+        newActivation().resume()
+
+        Mockito.verifyNoInteractions(reserve, transactions)
+        assertNull(db.getAddressActivationDao().find(RESERVE))
+        assertNull(serverReservation.get())
+        assertEquals(listOf(CELL), db.getAddressActivationDao().queued(RESERVE))
+    }
+
+    @Test
+    fun switchingAwayAndBackWhileSigningPreventsReservation() = runBlocking {
+        recordDeposit()
+        Mockito.`when`(transactions.getSignedTrxTransaction(RESERVE, CELL, byteArrayOf(), BigInteger.valueOf(1_000)))
+            .thenAnswer {
+                selected.value = ActiveWalletManager.Selection(2L)
+                selected.value = ActiveWalletManager.Selection(1L)
+                signed
+            }
+
+        newActivation().resume()
+
+        assertNull(db.getAddressActivationDao().find(RESERVE))
+        assertNull(serverReservation.get())
+        assertEquals(0, sends.get())
+        assertEquals(listOf(CELL), db.getAddressActivationDao().queued(RESERVE))
+    }
+
+    @Test
+    fun rejectedBeforeServerRequestReleasesOnlyTheUnsentReservation() = runBlocking {
+        recordDeposit()
+        beforeAcquire.set { lock.lock() }
+
+        newActivation().resume()
+
+        assertNull(db.getAddressActivationDao().find(RESERVE))
+        assertNull(serverReservation.get())
+        assertEquals(0, sends.get())
+        assertEquals(listOf(CELL), db.getAddressActivationDao().queued(RESERVE))
+    }
+
+    @Test
     fun activationInsertFailureRollsBackTheDepositAndBalanceRequest() = runBlocking {
         db.openHelper.writableDatabase.execSQL(
             """
@@ -214,7 +308,7 @@ class SotActivationRoomTest {
         db = Room.databaseBuilder(context, AppDatabase::class.java, databaseName).build()
     }
 
-    private fun newActivation() = SotActivation(db, auth, reserve, tron, profiles, factory, Dispatchers.IO)
+    private fun newActivation() = SotActivation(db, auth, lock, wallets, reserve, tron, profiles, factory, Dispatchers.IO)
 
     private suspend fun recordDeposit(allowActivation: Boolean = true) =
         IncomingTransactionProcessor(ConfirmedTransferStore(db), immediateActivation)

@@ -83,11 +83,16 @@ class TransactionsImpl @Inject constructor() : TronTransactionsApi {
     // Signed Transactions (for server broadcast)
     // ══════════════════════════════════════════════════════════════════════
 
-    override fun broadcastSignedTrx(transaction: SignedTransactionData): String =
+    override fun broadcastSignedTrx(transaction: SignedTransactionData, isAuthorized: () -> Boolean): String =
         TronNodeManager.executeOnce { node ->
+            check(isAuthorized())
             val api = node.client(KeyPair.generate().toPrivateKey())
+
             try {
-                api.broadcastTransaction(Chain.Transaction.parseFrom(checkNotNull(transaction.signedTxn)))
+                val signed = Chain.Transaction.parseFrom(checkNotNull(transaction.signedTxn))
+                check(isAuthorized())
+
+                api.broadcastTransaction(signed)
             } finally {
                 safeClose(api)
             }

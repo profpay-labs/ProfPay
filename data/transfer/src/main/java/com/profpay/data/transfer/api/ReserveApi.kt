@@ -1,12 +1,17 @@
 package com.profpay.data.transfer.api
 
+import com.profpay.core.network.auth.WalletRequestAuthorization
 import kotlinx.serialization.Serializable
 import retrofit2.http.Body
 import retrofit2.http.POST
+import retrofit2.http.Tag
 
 interface ReserveApi {
     @POST("users/devices/activation")
-    suspend fun activation(@Body request: ActivationRequest): ActivationResult
+    suspend fun activation(
+        @Body request: ActivationRequest,
+        @Tag authorization: WalletRequestAuthorization,
+    ): ActivationResult
 }
 
 @Serializable

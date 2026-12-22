@@ -42,6 +42,7 @@ dependencies {
     implementation(project(":core:tron"))
     implementation(project(":core:common"))
     implementation(project(":core:crypto"))
+    implementation(project(":core:security"))
 
     implementation(project(":domain:transfer"))
     implementation(project(":domain:wallet"))

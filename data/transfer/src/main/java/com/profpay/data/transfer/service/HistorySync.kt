@@ -26,12 +26,14 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -42,6 +44,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -49,6 +52,7 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import retrofit2.HttpException
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
 
 @Singleton
 class HistorySync @Inject internal constructor(
@@ -104,9 +108,31 @@ class HistorySync @Inject internal constructor(
 
     override suspend fun dismissPartial(requestId: String) = store.attempts.dismiss(requestId)
 
-    override suspend fun observe(walletId: Long) {
+    override suspend fun observe(walletId: Long): Unit = coroutineScope {
+        val fallback = rpcHistory.forWallet(walletId)
+        val outage = MutableStateFlow<HistoryOutage?>(null)
+        launch {
+            outage.collectLatest { request ->
+                if (request == null) {
+                    fallback.reset()
+                    return@collectLatest
+                }
+
+                while (currentCoroutineContext().isActive) {
+                    var next = 1.minutes
+                    runPhase("Резервная история TRON") {
+                        next = fallback.refresh(request.walletUnavailable, request.reserveAddress) {
+                            isCurrent(request.owner) &&
+                                (request.reserveAddress == null || store.sync.central() == request.reserveAddress)
+                        }
+                    }
+
+                    delay(next)
+                }
+            }
+        }
+
         var initial = true
-        var fallbackUsed = false
         val periodic = flow {
             while (currentCoroutineContext().isActive) {
                 emit(Unit)
@@ -138,6 +164,14 @@ class HistorySync @Inject internal constructor(
                 }
                 if (!isCurrent(owner)) return@collect
 
+                val walletUnavailable = history == SyncResult.ServerUnavailable
+                val reserveUnavailable = reserve?.takeIf { reserveHistory == SyncResult.ServerUnavailable }
+                outage.value = if (walletUnavailable || reserveUnavailable != null) {
+                    HistoryOutage(owner, walletUnavailable, reserveUnavailable)
+                } else {
+                    null
+                }
+
                 val balances = runPhase("Балансы") {
                     val probe = BalanceRefresh(owner, owner, if (owner == reserve) "USDT" else "TRX")
                     refreshBalances(owner, probe) { store.sync.pendingWalletBalances(owner, reserve) }
@@ -167,14 +201,6 @@ class HistorySync @Inject internal constructor(
                 if (reconciled == SyncResult.Complete && historySettled && store.sync.central() == reserve) {
                     activation.resume()
                 }
-
-                // Резервный источник восстанавливает видимость операций без сдвига курсора Wallet API.
-                val apiUnavailable = history == SyncResult.ServerUnavailable || reserveHistory == SyncResult.ServerUnavailable
-                if (apiUnavailable && (!fallbackUsed || manual)) {
-                    fallbackUsed = true
-                    rpcHistory.startSync(walletId)
-                }
-                if (!apiUnavailable) fallbackUsed = false
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -184,6 +210,8 @@ class HistorySync @Inject internal constructor(
             }
         }
     }
+
+    private data class HistoryOutage(val owner: String, val walletUnavailable: Boolean, val reserveAddress: String?)
 
     private enum class SyncResult { Complete, ServerUnavailable, TronUnavailable, Failed }
 

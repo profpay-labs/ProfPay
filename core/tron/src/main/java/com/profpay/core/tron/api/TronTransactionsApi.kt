@@ -15,7 +15,7 @@ interface TronTransactionsApi {
     fun getSignedTrxTransaction(fromAddress: String, toAddress: String, privateKey: ByteArray, amount: BigInteger): SignedTransactionData
     fun getSignedUsdtTransaction(fromAddress: String, toAddress: String, privateKey: ByteArray, amount: BigInteger): SignedTransactionData
 
-    fun broadcastSignedTrx(transaction: SignedTransactionData): String
+    fun broadcastSignedTrx(transaction: SignedTransactionData, isAuthorized: () -> Boolean): String
     fun activationCanBeReleased(txId: String, expiresAt: Long): Boolean
 
     // Energy estimation

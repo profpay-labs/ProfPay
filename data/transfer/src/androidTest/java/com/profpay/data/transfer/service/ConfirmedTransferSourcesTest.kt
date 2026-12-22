@@ -36,17 +36,16 @@ import com.profpay.data.transfer.api.ConfirmedTransfer
 import com.profpay.data.transfer.api.HistoryPage
 import com.profpay.domain.transfer.usecase.ActivateSots
 import com.profpay.domain.wallet.model.local.AddressWithTokensLocal
-import com.profpay.domain.wallet.model.local.CentralAddressSummary
 import com.profpay.domain.wallet.model.local.WalletAddressLocal
 import com.profpay.domain.wallet.repository.local.AddressLocalRepository
-import com.profpay.domain.wallet.repository.local.CentralAddressLocalRepository
 import java.io.IOException
 import java.math.BigInteger
 import java.util.UUID
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -58,12 +57,12 @@ import org.junit.Before
 import org.junit.Test
 import org.mockito.Mockito
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class ConfirmedTransferSourcesTest {
     private enum class Source { Push, WalletApi, Tron }
 
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private val addresses = Mockito.mock(AddressLocalRepository::class.java)
-    private val reserves = Mockito.mock(CentralAddressLocalRepository::class.java)
     private val activation = Mockito.mock(ActivateSots::class.java)
     private val node = Mockito.mock(TronAddressApi::class.java)
     private val http = HistoryResponses()
@@ -92,7 +91,7 @@ class ConfirmedTransferSourcesTest {
         val transfers = ConfirmedTransferStore(db)
         history = HistoryStore(db, transfers)
         push = IncomingTransactionProcessor(transfers, activation)
-        fallback = TransactionSyncService(addresses, reserves, transfers, tron)
+        fallback = TransactionSyncService(addresses, transfers, tron)
     }
 
     @After
@@ -186,7 +185,6 @@ class ConfirmedTransferSourcesTest {
         db.getAddressDao().insert(AddressEntity(null, WALLET_ID, "Tron", "cell", "public-cell", false, 1, 1))
         val other = addWallet(8, "second-wallet")
         db.getCentralAddressDao().insertNewCentralAddress(CentralAddressEntity("reserve", "public-reserve", ""))
-        Mockito.`when`(reserves.observeSummary()).thenReturn(flowOf(CentralAddressSummary("reserve", BigInteger.ZERO, false)))
 
         val event = event(1).copy(
             token = "TRX", eventKey = "trx", sender = RECIPIENT, recipient = "reserve", amount = "6000000",
@@ -222,7 +220,7 @@ class ConfirmedTransferSourcesTest {
             http.trx[address] = listOf(observed)
         }
 
-        fallback.startSync(WALLET_ID)
+        runFallback()
         val reserveId = dao.events(event.txId, 0).single().transactionId
 
         savePage(event)
@@ -265,6 +263,46 @@ class ConfirmedTransferSourcesTest {
         assertTrue(db.getAutomaticAmlJobDao().jobs(WALLET_ID, 100).isEmpty())
         assertEquals(1, db.getTransactionsDao().events(betweenWallets.txId, own.walletId).size)
         assertEquals(1, db.getTransactionsDao().events(betweenWallets.txId, WALLET_ID).size)
+    }
+
+    @Test
+    fun fallbackRetriesOnlyTheFailedSourceAndKeepsIdsWhenWalletApiRecovers() = runTest {
+        seedWallet()
+        db.getCentralAddressDao().insertNewCentralAddress(CentralAddressEntity("reserve", "public-reserve", ""))
+        val first = event(1)
+        val incoming = event(2)
+        val reserveEvent = event(3).copy(token = "TRX", eventKey = "trx", recipient = "reserve")
+
+        savePage(first)
+        history.save("reserve", 0, HistoryPage("reserve", listOf(reserveEvent), hasMore = false))
+        http.usdt[RECIPIENT] = listOf(trc20(incoming))
+        http.failingUsdt.add(RECIPIENT)
+
+        val session = fallback.forWallet(WALLET_ID, testScheduler.timeSource)
+        val retry = session.refresh(walletUnavailable = true, reserveAddress = "reserve") { true }
+        assertTrue(db.getTransactionsDao().events(incoming.txId, WALLET_ID).isEmpty())
+        assertEquals(1L, history.position(RECIPIENT))
+        assertEquals(1L, history.position("reserve"))
+
+        http.failingUsdt.clear()
+        advanceTimeBy(retry.inWholeMilliseconds)
+        session.refresh(walletUnavailable = true, reserveAddress = "reserve") { true }
+
+        assertEquals(listOf(RECIPIENT, RECIPIENT), http.usdtRequests)
+        assertEquals(listOf(RECIPIENT, "reserve"), http.trxRequests)
+        val rows = db.getTransactionsDao()
+        val fallbackId = checkNotNull(rows.events(incoming.txId, WALLET_ID).single().transactionId)
+        assertEquals(1L, history.position(RECIPIENT))
+        assertEquals(1L, history.position("reserve"))
+
+        savePage(incoming)
+        runFallback()
+
+        val reconciled = rows.events(incoming.txId, WALLET_ID).single()
+        assertEquals(fallbackId, reconciled.transactionId)
+        assertEquals(incoming.eventKey, reconciled.eventKey)
+        assertEquals(2L, history.position(RECIPIENT))
+        assertEquals(1L, history.position("reserve"))
     }
 
     @Test
@@ -332,7 +370,6 @@ class ConfirmedTransferSourcesTest {
         seedWallet()
         val reserve = "reserve"
         db.getCentralAddressDao().insertNewCentralAddress(CentralAddressEntity(reserve, "public-reserve", ""))
-        Mockito.`when`(reserves.observeSummary()).thenReturn(flowOf(CentralAddressSummary(reserve, BigInteger.ZERO, false)))
 
         val event = event(1).copy(token = "TRX", eventKey = "trx", recipient = reserve, amount = "6000000")
         Mockito.`when`(node.hexToBase58CheckAddress(event.sender)).thenReturn(event.sender)
@@ -348,7 +385,7 @@ class ConfirmedTransferSourcesTest {
             ),
         )
 
-        fallback.startSync(WALLET_ID)
+        runFallback()
         Mockito.verify(node, Mockito.never()).getTrxBalance(reserve)
 
         val before = db.getTransactionsDao().events(event.txId, 0).single()
@@ -458,7 +495,7 @@ class ConfirmedTransferSourcesTest {
         )
 
         assertTrue(result is IncomingTransactionProcessor.CentralAddressResult.Deposited)
-        Mockito.verifyNoInteractions(activation, reserves)
+        Mockito.verifyNoInteractions(activation)
         Mockito.verify(node, Mockito.never()).getTrxBalance("reserve")
         val pending = db.getWalletSyncDao().pendingReserveBalance(RECIPIENT, "reserve").single()
         assertEquals(BalanceRefresh("reserve", "reserve", "TRX", pending.id), pending)
@@ -474,7 +511,6 @@ class ConfirmedTransferSourcesTest {
         val address = addWallet(WALLET_ID, RECIPIENT)
         Mockito.`when`(addresses.getSotsWithTokensByBlockchain("Tron", WALLET_ID))
             .thenReturn(listOf(AddressWithTokensLocal(address, emptyList())))
-        Mockito.`when`(reserves.observeSummary()).thenReturn(flowOf(null))
     }
 
     private suspend fun addWallet(walletId: Long, address: String): WalletAddressLocal {
@@ -501,16 +537,20 @@ class ConfirmedTransferSourcesTest {
     }
 
     private suspend fun fallbackUsdt(vararg events: ConfirmedTransfer) {
-        val rows = events.map {
-            Trc20TransactionData(
-                it.txId, Trc20TokenInfo("USDT", USDT_CONTRACT_ADDRESS, 6), it.timestamp,
-                it.sender, it.recipient, "Transfer", it.amount,
-            )
-        }
-        http.usdt[RECIPIENT] = rows
+        http.usdt[RECIPIENT] = events.map(::trc20)
 
-        fallback.startSync(WALLET_ID)
+        runFallback()
     }
+
+    private suspend fun runFallback() {
+        val reserve = db.getWalletSyncDao().central()
+        fallback.forWallet(WALLET_ID).refresh(walletUnavailable = true, reserveAddress = reserve) { true }
+    }
+
+    private fun trc20(event: ConfirmedTransfer) = Trc20TransactionData(
+        event.txId, Trc20TokenInfo("USDT", USDT_CONTRACT_ADDRESS, 6), event.timestamp,
+        event.sender, event.recipient, "Transfer", event.amount,
+    )
 
     private fun legacyRow(event: ConfirmedTransfer, walletId: Long) = TransactionEntity(
         txId = event.txId,
@@ -543,12 +583,25 @@ class ConfirmedTransferSourcesTest {
     private class HistoryResponses : TronHttpApi {
         val trx = mutableMapOf<String, List<TrxTransactionData>>()
         val usdt = mutableMapOf<String, List<Trc20TransactionData>>()
+        val failingUsdt = mutableSetOf<String>()
+        val trxRequests = mutableListOf<String>()
+        val usdtRequests = mutableListOf<String>()
 
-        override suspend fun getTrxTransactions(address: String, limit: Int) =
-            Result.success(trx[address].orEmpty())
+        override suspend fun getTrxTransactions(address: String, limit: Int): Result<List<TrxTransactionData>> {
+            trxRequests.add(address)
+            return Result.success(trx[address].orEmpty())
+        }
 
-        override suspend fun getTrc20Transactions(address: String, contractAddress: String?, limit: Int) =
-            Result.success(usdt[address].orEmpty())
+        override suspend fun getTrc20Transactions(
+            address: String,
+            contractAddress: String?,
+            limit: Int,
+        ): Result<List<Trc20TransactionData>> {
+            usdtRequests.add(address)
+            if (address in failingUsdt) return Result.failure(IOException())
+
+            return Result.success(usdt[address].orEmpty())
+        }
 
         override suspend fun getAllTransactions(address: String, limit: Int): Result<List<TronTransaction>> =
             error("Unexpected history endpoint")

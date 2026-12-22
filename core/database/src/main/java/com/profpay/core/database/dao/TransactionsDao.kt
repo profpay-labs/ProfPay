@@ -50,9 +50,10 @@ interface TransactionsDao {
     suspend fun markIncomingClaimed(txId: String, walletId: Long)
 
     @Query("""
-        INSERT OR IGNORE INTO automatic_aml_jobs (txId, walletId, userId, address, token, createdAt, submissionStarted)
+        INSERT OR IGNORE INTO automatic_aml_jobs
+            (txId, walletId, userId, address, token, createdAt, submissionStarted, retryAt)
         SELECT :txId, :walletId, user_id, :recipient, :token, :recordedAt,
-               EXISTS (SELECT 1 FROM pending_aml_transactions WHERE tx_id = :txId)
+               EXISTS (SELECT 1 FROM pending_aml_transactions WHERE tx_id = :txId), :recordedAt
         FROM profile
         WHERE user_id > 0 AND EXISTS (SELECT 1 FROM wallet_profile WHERE id = :walletId)
         LIMIT 1

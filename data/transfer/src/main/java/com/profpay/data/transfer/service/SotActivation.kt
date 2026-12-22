@@ -8,14 +8,19 @@ import com.profpay.core.crypto.util.ByteUtils
 import com.profpay.core.database.AppDatabase
 import com.profpay.core.database.entities.wallet.AddressActivation
 import com.profpay.core.network.auth.WalletAuthProvider
+import com.profpay.core.network.auth.WalletRequestAuthorization
+import com.profpay.core.network.auth.WalletRequestAuthorizationRejected
 import com.profpay.core.network.client.RetrofitFactory
+import com.profpay.core.security.lock.AppLockManager
 import com.profpay.core.tron.Tron
+import com.profpay.core.tron.model.SignedTransactionData
 import com.profpay.data.transfer.api.Activation
 import com.profpay.data.transfer.api.ActivationRequest
 import com.profpay.data.transfer.api.ReserveAccess
 import com.profpay.data.transfer.api.ReserveApi
 import com.profpay.domain.transfer.usecase.ActivateSots
 import com.profpay.domain.user.repository.local.ProfileLocalRepository
+import com.profpay.domain.wallet.ActiveWalletManager
 import com.profpay.domain.wallet.repository.local.CentralAddressLocalRepository
 import java.math.BigInteger
 import javax.inject.Inject
@@ -31,6 +36,8 @@ import kotlinx.coroutines.withContext
 class SotActivation @Inject constructor(
     private val db: AppDatabase,
     private val auth: WalletAuthProvider,
+    private val lock: AppLockManager,
+    private val wallets: ActiveWalletManager,
     private val centralAddress: CentralAddressLocalRepository,
     private val tron: Tron,
     private val profiles: ProfileLocalRepository,
@@ -41,92 +48,140 @@ class SotActivation @Inject constructor(
     private val mutex = Mutex()
     private var nextSweepAt = 0L
 
-    override suspend fun resume(): Unit = withContext(dispatcher) {
-        mutex.withLock {
-            val owner = auth.getWalletAddress() ?: return@withLock
-            val central = centralAddress.get() ?: return@withLock
-            val dao = db.getAddressActivationDao()
-            val now = SystemClock.elapsedRealtime()
-            if (now < nextSweepAt) return@withLock
-            nextSweepAt = now + 30_000L
+    override suspend fun resume() {
+        val session = lock.unlockedSession.value ?: return
+        val wallet = wallets.activeWalletSelection.value
+        if (wallet.walletId <= 0) return
 
-            try {
-                val local = dao.find(central.address)
-                if (local != null && !settleLocalPayment(local)) return@withLock
+        val owner = auth.getWalletAddress() ?: return
+        val authorization = WalletRequestAuthorization(owner) {
+            lock.unlockedSession.value === session &&
+                wallets.activeWalletSelection.value === wallet &&
+                auth.getWalletAddress() == owner
+        }
 
-                val candidates = dao.queued(central.address)
-                if (candidates.isEmpty()) return@withLock
-
-                val access = ReserveAccess(central.address, profiles.getAppId(), checkNotNull(profiles.getDeviceToken()))
-                val previous = api.activation(ActivationRequest(access)).pending
-                if (previous != null) {
-                    val settled = runInterruptible {
-                        tron.transactions.activationCanBeReleased(previous.txId, previous.expiresAt)
-                    }
-                    if (!settled) return@withLock
-                }
-
-                val balance = runInterruptible { tron.addressUtilities.getTrxBalance(central.address) }
-                if (balance < MINIMUM_SYSTEM_BALANCE) return@withLock
-
-                // Отсутствие аккаунта на отставшей ноде не даёт права заплатить повторно.
-                val after = maxOf(local?.expiresAt ?: 0L, previous?.expiresAt ?: 0L)
-                val address = candidates.firstOrNull { candidate ->
-                    if (!dao.isWalletCell(candidate)) {
-                        dao.finishRequest(central.address, candidate)
-                        return@firstOrNull false
-                    }
-
-                    val confirmed = tron.addressUtilities.isAddressActivatedOnSolidChain(candidate, after)
-                        ?: return@withLock
-                    if (confirmed) {
-                        dao.finishRequest(central.address, candidate)
-                        return@firstOrNull false
-                    }
-
-                    !tron.addressUtilities.isAddressActivated(candidate)
-                } ?: return@withLock
-
-                val fee = runInterruptible { tron.addressUtilities.getCreateNewAccountFeeInSystemContract() }
-                val cost = fee + AMOUNT
-                val key = ByteUtils.parseHex(central.privateKey)
-                val signed = try {
-                    runInterruptible { tron.transactions.getSignedTrxTransaction(central.address, address, key, AMOUNT) }
-                } finally {
-                    key.fill(0)
-                }
-
-                val claimed = db.withTransaction {
-                    if (auth.getWalletAddress() != owner || db.getWalletSyncDao().central() != central.address ||
-                        !dao.isWalletCell(address)
-                    ) return@withTransaction false
-
-                    val reserved = db.getTransferAttemptDao().reservedCommissions(central.address).sumOf { it.toBigInteger() }
-                    if (balance - reserved < cost) return@withTransaction false
-
-                    dao.claim(AddressActivation(central.address, address, signed.txid, signed.expiresAtMillis, cost.toString())) != -1L
-                }
-                if (!claimed) return@withLock
-
-                // На сервер передаём только хеш и срок действия. Два телефона могут подписать
-                // перевод одновременно, но в TRON его отправляет только победитель.
-                val next = Activation(signed.txid, signed.expiresAtMillis)
-                val result = api.activation(ActivationRequest(access, previous?.txId, next))
-                if (!result.acquired) {
-                    dao.remove(central.address, signed.txid)
-                    return@withLock
-                }
-                if (auth.getWalletAddress() != owner || centralAddress.get()?.address != central.address ||
-                    !dao.isWalletCell(address)
-                ) return@withLock
-
-                // После таймаута не повторяем broadcast до сверки в Solidity.
-                runInterruptible { tron.transactions.broadcastSignedTrx(signed) }
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                Log.w("SotActivation", "Activation deferred: ${error.javaClass.simpleName}")
+        withContext(dispatcher) {
+            mutex.withLock {
+                if (authorization.isCurrent()) resumeQueue(authorization)
             }
+        }
+    }
+
+    private suspend fun resumeQueue(authorization: WalletRequestAuthorization) {
+        val payer = db.getWalletSyncDao().central() ?: return
+        val dao = db.getAddressActivationDao()
+        val now = SystemClock.elapsedRealtime()
+        if (now < nextSweepAt) return
+        nextSweepAt = now + 30_000L
+
+        try {
+            val local = dao.find(payer)
+            if (local != null && !settleLocalPayment(local)) return
+
+            val candidates = dao.queued(payer)
+            if (candidates.isEmpty() || !authorization.isCurrent()) return
+
+            val access = ReserveAccess(payer, profiles.getAppId(), checkNotNull(profiles.getDeviceToken()))
+            val previous = api.activation(ActivationRequest(access), authorization).pending
+            if (!authorization.isCurrent()) return
+
+            if (previous != null) {
+                val settled = runInterruptible {
+                    tron.transactions.activationCanBeReleased(previous.txId, previous.expiresAt)
+                }
+                if (!settled) return
+            }
+
+            val balance = runInterruptible { tron.addressUtilities.getTrxBalance(payer) }
+            if (balance < MINIMUM_SYSTEM_BALANCE) return
+
+            // Отсутствие аккаунта на отставшей ноде не даёт права заплатить повторно.
+            val after = maxOf(local?.expiresAt ?: 0L, previous?.expiresAt ?: 0L)
+            val address = candidates.firstOrNull { candidate ->
+                if (!authorization.isCurrent()) return
+
+                if (!dao.isWalletCell(candidate)) {
+                    dao.finishRequest(payer, candidate)
+                    return@firstOrNull false
+                }
+
+                val confirmed = tron.addressUtilities.isAddressActivatedOnSolidChain(candidate, after) ?: return
+                if (confirmed) {
+                    dao.finishRequest(payer, candidate)
+                    return@firstOrNull false
+                }
+
+                !tron.addressUtilities.isAddressActivated(candidate)
+            } ?: return
+
+            if (!mayPay(authorization, payer, address)) return
+
+            val fee = runInterruptible { tron.addressUtilities.getCreateNewAccountFeeInSystemContract() }
+            val cost = fee + AMOUNT
+            val signed = signPayment(authorization, payer, address) ?: return
+
+            val claimed = db.withTransaction {
+                if (!mayPay(authorization, payer, address)) return@withTransaction false
+
+                val reserved = db.getTransferAttemptDao().reservedCommissions(payer).sumOf { it.toBigInteger() }
+                if (balance - reserved < cost || !authorization.isCurrent()) return@withTransaction false
+
+                dao.claim(AddressActivation(payer, address, signed.txid, signed.expiresAtMillis, cost.toString())) != -1L
+            }
+            if (!claimed) return
+
+            // Право отправки получает устройство, которое зарезервировало этот хеш на сервере.
+            val next = Activation(signed.txid, signed.expiresAtMillis)
+            val result = try {
+                if (!authorization.isCurrent()) throw WalletRequestAuthorizationRejected()
+
+                api.activation(ActivationRequest(access, previous?.txId, next), authorization)
+            } catch (_: WalletRequestAuthorizationRejected) {
+                // Запрос точно не ушёл. При неизвестном результате блокировка остаётся до сверки.
+                dao.remove(payer, signed.txid)
+                return
+            }
+            if (!result.acquired) {
+                dao.remove(payer, signed.txid)
+                return
+            }
+
+            if (!mayPay(authorization, payer, address)) return
+
+            runInterruptible { tron.transactions.broadcastSignedTrx(signed, authorization.isCurrent) }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            Log.w("SotActivation", "Activation deferred: ${error.javaClass.simpleName}")
+        }
+    }
+
+    private suspend fun mayPay(authorization: WalletRequestAuthorization, payer: String, recipient: String): Boolean =
+        authorization.isCurrent() &&
+            db.getWalletSyncDao().central() == payer &&
+            db.getAddressActivationDao().isWalletCell(recipient) &&
+            authorization.isCurrent()
+
+    private suspend fun signPayment(
+        authorization: WalletRequestAuthorization,
+        payer: String,
+        recipient: String,
+    ): SignedTransactionData? {
+        if (!authorization.isCurrent()) return null
+
+        val central = centralAddress.get() ?: return null
+        if (central.address != payer || !authorization.isCurrent()) return null
+
+        val key = ByteUtils.parseHex(central.privateKey)
+
+        return try {
+            runInterruptible {
+                if (!authorization.isCurrent()) return@runInterruptible null
+
+                tron.transactions.getSignedTrxTransaction(payer, recipient, key, AMOUNT)
+            }
+        } finally {
+            key.fill(0)
         }
     }
 

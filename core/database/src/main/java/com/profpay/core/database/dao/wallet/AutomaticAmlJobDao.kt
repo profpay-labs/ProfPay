@@ -9,6 +9,21 @@ interface AutomaticAmlJobDao {
     @Query("SELECT * FROM automatic_aml_jobs WHERE walletId = :walletId ORDER BY createdAt, txId LIMIT :limit")
     suspend fun jobs(walletId: Long, limit: Int): List<AutomaticAmlJob>
 
+    @Query(
+        """
+        SELECT * FROM automatic_aml_jobs
+        WHERE walletId = :walletId AND retryAt <= :now
+        ORDER BY retryAt, createdAt, txId LIMIT :limit
+        """,
+    )
+    suspend fun ready(walletId: Long, now: Long, limit: Int): List<AutomaticAmlJob>
+
+    @Query("SELECT EXISTS(SELECT 1 FROM automatic_aml_jobs WHERE walletId = :walletId)")
+    suspend fun hasPending(walletId: Long): Boolean
+
+    @Query("UPDATE automatic_aml_jobs SET retryAt = :retryAt WHERE txId = :txId")
+    suspend fun defer(txId: String, retryAt: Long)
+
     @Query("DELETE FROM automatic_aml_jobs WHERE txId = :txId")
     suspend fun remove(txId: String)
 

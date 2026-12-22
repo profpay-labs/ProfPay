@@ -57,14 +57,44 @@ class AutomaticAmlJobTest {
             }
 
             migrations.runMigrationsAndValidate(
-                name, 12, true, AUTOMATIC_AML_MIGRATION, WALLET_HISTORY_INDEX_MIGRATION,
+                name, 13, true, AUTOMATIC_AML_MIGRATION, WALLET_HISTORY_INDEX_MIGRATION,
                 WALLET_SYNC_STATUS_MIGRATION, NOTIFICATION_TARGET_MIGRATION, ACTIVE_WALLET_SELECTION_MIGRATION,
-                INCOMING_PUSH_MIGRATION, BALANCE_RETRY_MIGRATION,
+                INCOMING_PUSH_MIGRATION, BALANCE_RETRY_MIGRATION, AUTOMATIC_AML_RETRY_MIGRATION,
             ).close()
             withDatabase(Room.databaseBuilder(context, AppDatabase::class.java, name).build()) { db ->
                 assertFalse(db.getTransactionsDao().recordIncoming(transfer, enqueueAml = true))
                 assertEquals(1, db.getTransactionsDao().events(transfer.txId, 1).size)
                 assertTrue(db.getAutomaticAmlJobDao().jobs(1, 20).isEmpty())
+            }
+        } finally {
+            context.deleteDatabase(name)
+        }
+    }
+
+    @Test
+    fun migrationPreservesSubmittedJobAndMakesItDue(): Unit = runBlocking {
+        val name = "auto-aml-retry-${UUID.randomUUID()}"
+        try {
+            migrations.createDatabase(name, 12).use { sql ->
+                sql.execSQL("INSERT INTO wallet_profile VALUES (1, 'Wallet', X'01', X'02')")
+                sql.execSQL(
+                    """
+                    INSERT INTO automatic_aml_jobs (txId, walletId, userId, address, token, createdAt, submissionStarted)
+                    VALUES ('transfer', 1, 7, 'receiver', 'USDT', 100, 1)
+                    """.trimIndent(),
+                )
+            }
+
+            migrations.runMigrationsAndValidate(name, 13, true, AUTOMATIC_AML_RETRY_MIGRATION).close()
+            withDatabase(Room.databaseBuilder(context, AppDatabase::class.java, name).build()) { db ->
+                val queue = db.getAutomaticAmlJobDao()
+                assertTrue(queue.hasPending(1))
+                assertTrue(queue.ready(1, 99, 20).isEmpty())
+
+                val job = queue.ready(1, 100, 20).single()
+                assertTrue(job.submissionStarted)
+                assertEquals(100L, job.retryAt)
+                assertEquals(transfer.txId, job.txId)
             }
         } finally {
             context.deleteDatabase(name)

@@ -1,5 +1,6 @@
 package com.profpay.core.database.entities.wallet
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -25,4 +26,5 @@ data class AutomaticAmlJob(
     val token: String,
     val createdAt: Long,
     val submissionStarted: Boolean = false,
+    @ColumnInfo(defaultValue = "0") val retryAt: Long = 0,
 )

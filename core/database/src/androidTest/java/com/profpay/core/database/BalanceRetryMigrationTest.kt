@@ -26,7 +26,9 @@ class BalanceRetryMigrationTest {
             migrations.createDatabase(name, 11).use { sql ->
                 sql.execSQL("INSERT INTO balance_refresh (owner, address, token, id) VALUES ('wallet', 'address', 'TRX', 42)")
             }
-            migrations.runMigrationsAndValidate(name, 12, true, BALANCE_RETRY_MIGRATION).close()
+            migrations.runMigrationsAndValidate(
+                name, 13, true, BALANCE_RETRY_MIGRATION, AUTOMATIC_AML_RETRY_MIGRATION,
+            ).close()
 
             val db = Room.databaseBuilder(context, AppDatabase::class.java, name).build()
             try {

@@ -25,6 +25,7 @@ import io.mockk.unmockkStatic
 import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
@@ -46,6 +47,7 @@ import retrofit2.Response
 import java.io.IOException
 import java.math.BigInteger
 import java.util.concurrent.TimeUnit
+import kotlin.time.Duration.Companion.minutes
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class HistorySyncTest {
@@ -58,7 +60,8 @@ class HistorySyncTest {
     private val queue = mockk<WalletSyncDao>()
     private val profiles = mockk<ProfileLocalRepository>()
     private val balances = mockk<TronAddressApi>()
-    private val rpcHistory = mockk<TransactionSyncService>(relaxUnitFun = true)
+    private val rpcHistory = mockk<TransactionSyncService>()
+    private val fallback = mockk<TransactionSyncService.Session>(relaxUnitFun = true)
     private val trx = BalanceRefresh("owner", "first", "TRX", 1)
     private val usdt = BalanceRefresh("owner", "second", "USDT", 2)
     private val page = HistoryPage("owner", emptyList(), false)
@@ -84,6 +87,8 @@ class HistorySyncTest {
         coEvery { addresses.getGeneralAddressByWalletId(1) } returns "owner"
         coEvery { recovery.reconcile("owner") } returns true
         coEvery { api.page(any()) } returns page
+        every { rpcHistory.forWallet(1) } returns fallback
+        coEvery { fallback.refresh(any(), any(), any()) } returns 1.minutes
 
         every { store.sync } returns queue
         every { store.attempts } returns attempts
@@ -146,7 +151,7 @@ class HistorySyncTest {
         coVerify { store.recordHistory("owner", true) }
         coVerify(exactly = 0) { store.save("reserve", any(), any()) }
         coVerify(exactly = 0) { activation.resume() }
-        coVerify(exactly = 0) { rpcHistory.startSync(any()) }
+        coVerify(exactly = 0) { fallback.refresh(any(), any(), any()) }
 
         val reserve = HistoryPage("reserve", emptyList(), false)
         coEvery { api.page(match { it.after == 17L && it.reserve != null }) } returns reserve
@@ -286,7 +291,7 @@ class HistorySyncTest {
 
         coVerify { store.recordHistory("owner", false) }
         coVerify(exactly = 0) { store.save(any(), any(), any()) }
-        coVerify(exactly = 0) { rpcHistory.startSync(any()) }
+        coVerify(exactly = 0) { fallback.refresh(any(), any(), any()) }
         coVerify { store.recordBalances("owner", true) }
     }
 
@@ -297,28 +302,63 @@ class HistorySyncTest {
         runCurrent()
 
         coVerify { store.recordHistory("owner", false) }
-        coVerify(exactly = 0) { rpcHistory.startSync(any()) }
+        coVerify(exactly = 0) { fallback.refresh(any(), any(), any()) }
     }
 
     @Test
-    fun rpcFallbackRunsOnceDuringAnOutageAndDoesNotAdvanceTheApiCursor() = runTest {
+    fun rpcFallbackRepeatsDuringApiOutageAndStopsWhenTheApiRecovers() = runTest {
         coEvery { api.page(any()) } throws IOException()
         backgroundScope.launch { sync.observe(1) }
         runCurrent()
 
-        advanceTimeBy(120_000L)
+        advanceTimeBy(61_000L)
         runCurrent()
 
-        coVerify(exactly = 1) { rpcHistory.startSync(1) }
+        coVerify(exactly = 2) { fallback.refresh(true, null, any()) }
         coVerify(exactly = 0) { store.save(any(), any(), any()) }
         coVerify(exactly = 0) { activation.resume() }
 
         coEvery { api.page(any()) } returns page
-        advanceTimeBy(60_000L)
+        assertTrue(sync.requestBalanceRefresh(1))
         runCurrent()
 
         coVerify(exactly = 1) { store.save("owner", 0L, page) }
-        coVerify(exactly = 1) { rpcHistory.startSync(1) }
+        advanceTimeBy(180_000L)
+        runCurrent()
+        coVerify(exactly = 2) { fallback.refresh(true, null, any()) }
+    }
+
+    @Test
+    fun reserveOutageDoesNotScanWalletAndApiRecoveryCancelsTheFallbackRead() = runTest {
+        val unavailable = HttpException(Response.error<HistoryPage>(503, "{}".toResponseBody()))
+        val reserve = HistoryPage("reserve", emptyList(), false)
+        val readStarted = CompletableDeferred<Unit>()
+        val readStopped = CompletableDeferred<Unit>()
+        configureReserve()
+        coEvery { api.page(match { it.reserve != null }) } throws unavailable
+        coEvery { fallback.refresh(false, "reserve", any()) } coAnswers {
+            readStarted.complete(Unit)
+            try {
+                awaitCancellation()
+            } finally {
+                readStopped.complete(Unit)
+            }
+        }
+
+        backgroundScope.launch { sync.observe(1) }
+        runCurrent()
+
+        assertTrue(readStarted.isCompleted)
+        coVerify(exactly = 0) { fallback.refresh(true, any(), any()) }
+        coVerify { store.save("owner", 0L, page) }
+        coVerify(exactly = 0) { store.save("reserve", any(), any()) }
+
+        coEvery { api.page(match { it.reserve != null }) } returns reserve
+        advanceTimeBy(60_000L)
+        runCurrent()
+
+        assertTrue(readStopped.isCompleted)
+        coVerify { store.save("reserve", 17L, reserve) }
     }
 
     @Test

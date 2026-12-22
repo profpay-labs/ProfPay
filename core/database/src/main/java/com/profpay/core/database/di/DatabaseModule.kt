@@ -5,6 +5,7 @@ import androidx.room.Room
 import com.profpay.core.common.WalletSpace
 import com.profpay.core.database.ACTIVE_WALLET_SELECTION_MIGRATION
 import com.profpay.core.database.AUTOMATIC_AML_MIGRATION
+import com.profpay.core.database.AUTOMATIC_AML_RETRY_MIGRATION
 import com.profpay.core.database.AppDatabase
 import com.profpay.core.database.BALANCE_RETRY_MIGRATION
 import com.profpay.core.database.HISTORY_MIGRATION
@@ -46,5 +47,6 @@ object DatabaseModule {
         ACTIVE_WALLET_SELECTION_MIGRATION,
         INCOMING_PUSH_MIGRATION,
         BALANCE_RETRY_MIGRATION,
+        AUTOMATIC_AML_RETRY_MIGRATION,
     ).build()
 }
