@@ -14,7 +14,7 @@ import java.math.BigInteger
 
 // Создание Базы Данных
 @Database(
-    version = 10,
+    version = 11,
     entities = [
         AddressEntity::class,
         TokenEntity::class,
@@ -30,6 +30,7 @@ import java.math.BigInteger
         BalanceRefresh::class,
         WalletSync::class,
         ShownNotification::class,
+        IncomingPush::class,
         SettingsEntity::class,
         CentralAddressEntity::class,
         SmartContractEntity::class,
@@ -66,6 +67,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun getTradingInsightsDao(): TradingInsightsDao
 
     abstract fun getWalletSyncDao(): WalletSyncDao
+
+    abstract fun getIncomingPushDao(): IncomingPushDao
 
     abstract fun getTransferAttemptDao(): TransferAttemptDao
 

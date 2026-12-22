@@ -1,25 +1,15 @@
 package com.profpay.wallet.notification
 
 import android.content.Context
-import android.content.Context.MODE_PRIVATE
 import com.profpay.core.database.AppDatabase
 import com.profpay.core.database.entities.wallet.ShownNotification
-import com.profpay.core.tron.impl.ConfirmedTransferVerifier
-import com.profpay.core.tron.impl.TransferClaim
-import com.profpay.data.transfer.service.IncomingTransactionProcessor
 import com.profpay.domain.aml.repository.PendingAmlTransactionLocalRepository
 import com.profpay.domain.contract.model.local.SmartContractLocal
 import com.profpay.domain.contract.repository.SmartContractLocalRepository
 import com.profpay.domain.transfer.repository.PendingTransactionLocalRepository
 import com.profpay.domain.wallet.model.TransactionStatusCode
-import com.profpay.domain.wallet.repository.local.AddressLocalRepository
-import com.profpay.domain.wallet.repository.local.CentralAddressLocalRepository
-import com.profpay.wallet.PrefKeys
-import com.profpay.wallet.R
 import com.profpay.wallet.notification.NotificationUtils.showNotification
 import com.profpay.wallet.security.EmergencyPrivacy
-import com.profpay.wallet.workers.AutomaticAmlScheduler
-import com.profpay.wallet.workers.BalanceRefreshScheduler
 import io.sentry.Sentry
 import kotlinx.coroutines.CancellationException
 import java.util.UUID
@@ -27,15 +17,10 @@ import javax.inject.Inject
 
 class PushEventHandler @Inject constructor(
     private val db: AppDatabase,
-    private val verifier: ConfirmedTransferVerifier,
-    private val centralAddresses: CentralAddressLocalRepository,
     private val pendingAmlTransactionLocalRepository: PendingAmlTransactionLocalRepository,
     private val pendingTransactionLocalRepository: PendingTransactionLocalRepository,
-    private val addressLocalRepository: AddressLocalRepository,
     private val smartContractLocalRepository: SmartContractLocalRepository,
-    private val incomingTransactionProcessor: IncomingTransactionProcessor,
-    private val automaticAml: AutomaticAmlScheduler,
-    private val balanceRefresh: BalanceRefreshScheduler,
+    private val incomingPush: IncomingPushQueue,
 ) {
 
     suspend fun handle(context: Context, event: PushEvent) {
@@ -93,43 +78,7 @@ class PushEventHandler @Inject constructor(
 
             is PushEvent.OperationError -> notifyOnce(context, event.notice())
 
-            is PushEvent.NewTransaction -> {
-                if (event.targetAddress != event.to) return
-
-                val central = event.type == RestTransactionType.CENTRAL
-                val walletId = if (central) {
-                    if (event.token != TransactionToken.TRX || centralAddresses.get()?.address != event.to) return
-                    0L
-                } else {
-                    addressLocalRepository.getByAddress(event.to)?.walletId ?: return
-                }
-
-                val claim = TransferClaim(
-                    txId = event.txid,
-                    eventKey = event.eventKey ?: "legacy",
-                    sender = event.from,
-                    recipient = event.to,
-                    token = event.token.symbol,
-                    amount = event.amount.toBigIntegerOrNull() ?: return,
-                    timestamp = event.blockTimestamp,
-                )
-
-                val verified = verifier.verifiedKey(claim) ?: return
-
-                notifyOnce(context, event.incomeNotice(verified, walletId))
-
-                // Нейтральный push обновляет историю, но не разрешает платные действия.
-                val allowPayments = !privateMode && !EmergencyPrivacy.active(context)
-                try {
-                    if (central) {
-                        handleCentralAddressTransaction(event, verified, allowPayments)
-                    } else {
-                        handleNewTransaction(context, event, verified, allowPayments)
-                    }
-                } finally {
-                    balanceRefresh.request()
-                }
-            }
+            is PushEvent.NewTransaction -> incomingPush.enqueue(event)
         }
     }
 
@@ -158,52 +107,6 @@ class PushEventHandler @Inject constructor(
             )
         } else {
             smartContractLocalRepository.restore(event.contractAddress)
-        }
-    }
-
-    private suspend fun handleCentralAddressTransaction(
-        event: PushEvent.NewTransaction,
-        key: String,
-        allowPayments: Boolean,
-    ) {
-        incomingTransactionProcessor.processCentralAddressTransaction(
-            txid = event.txid,
-            from = event.from,
-            to = event.to,
-            amountStr = event.amount,
-            tokenSymbol = event.token.symbol,
-            blockTimestamp = event.blockTimestamp,
-            eventKey = key,
-            activateAddresses = allowPayments,
-        )
-    }
-
-    private suspend fun handleNewTransaction(
-        context: Context,
-        event: PushEvent.NewTransaction,
-        key: String,
-        allowPayments: Boolean,
-    ) {
-        val sharedPrefs = context.getSharedPreferences(
-            context.getString(R.string.preference_file_key),
-            MODE_PRIVATE
-        )
-        val autoCheckAml = allowPayments && sharedPrefs.getBoolean(PrefKeys.AUTO_CHECK_AML, true)
-
-        try {
-            incomingTransactionProcessor.processNewTransaction(
-                txid = event.txid,
-                targetAddress = event.targetAddress,
-                from = event.from,
-                to = event.to,
-                amountStr = event.amount,
-                tokenSymbol = event.token.symbol,
-                blockTimestamp = event.blockTimestamp,
-                eventKey = key,
-                autoCheckAml = autoCheckAml,
-            )
-        } finally {
-            if (autoCheckAml) automaticAml.request()
         }
     }
 }

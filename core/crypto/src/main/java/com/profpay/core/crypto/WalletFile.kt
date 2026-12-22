@@ -99,6 +99,13 @@ class WalletFile private constructor(
             return WalletFile(material.copyOf(SALT_SIZE), material.copyOfRange(SALT_SIZE, material.size))
         }
 
+        fun isIncompleteCopyOf(partial: ByteArray, complete: ByteArray): Boolean {
+            // До полного заголовка доступные байты могут совпадать у разных версий.
+            if (partial.size < headerSize || partial.size >= complete.size) return false
+
+            return partial.indices.all { partial[it] == complete[it] }
+        }
+
         fun open(file: ByteArray, password: CharArray): ByteArray {
             require(file.size in (headerSize + 17)..maxSize && file.copyOf(magic.size).contentEquals(magic))
             val salt = file.copyOfRange(magic.size, magic.size + SALT_SIZE)

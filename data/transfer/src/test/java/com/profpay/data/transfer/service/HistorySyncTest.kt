@@ -62,7 +62,7 @@ class HistorySyncTest {
     private val trx = BalanceRefresh("owner", "first", "TRX", 1)
     private val usdt = BalanceRefresh("owner", "second", "USDT", 2)
     private val page = HistoryPage("owner", emptyList(), false)
-    private val reserveTrx = BalanceRefresh("owner", "reserve", "TRX", 3)
+    private val reserveTrx = BalanceRefresh("reserve", "reserve", "TRX", 3)
     private lateinit var sync: HistorySync
 
     @Before
@@ -122,7 +122,7 @@ class HistorySyncTest {
         val observer = backgroundScope.launch { sync.observe(1) }
         runCurrent()
 
-        coVerify { store.save("reserve", 17L, reserve, balanceOwner = "owner") }
+        coVerify { store.save("reserve", 17L, reserve) }
         coVerify { store.recordHistory("owner", true) }
         coVerify { store.recordBalances("owner", true) }
         coVerify { store.recordReserve("owner", "reserve", true) }
@@ -143,7 +143,7 @@ class HistorySyncTest {
         coVerify { store.save("owner", 0L, page) }
         coVerify { queue.complete(usdt, BigInteger.ONE) }
         coVerify { store.recordHistory("owner", true) }
-        coVerify(exactly = 0) { store.save("reserve", any(), any(), any()) }
+        coVerify(exactly = 0) { store.save("reserve", any(), any()) }
         coVerify(exactly = 0) { activation.resume() }
         coVerify(exactly = 0) { rpcHistory.startSync(any()) }
 
@@ -154,7 +154,7 @@ class HistorySyncTest {
         runCurrent()
 
         coVerify { store.recordReserve("owner", "reserve", true) }
-        coVerify { store.save("reserve", 17L, reserve, balanceOwner = "owner") }
+        coVerify { store.save("reserve", 17L, reserve) }
         coVerify(exactly = 1) { activation.resume() }
         observer.cancelAndJoin()
     }
@@ -280,7 +280,7 @@ class HistorySyncTest {
         runCurrent()
 
         coVerify { store.recordHistory("owner", false) }
-        coVerify(exactly = 0) { store.save(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { store.save(any(), any(), any()) }
         coVerify(exactly = 0) { rpcHistory.startSync(any()) }
         coVerify { store.recordBalances("owner", true) }
     }
@@ -305,7 +305,7 @@ class HistorySyncTest {
         runCurrent()
 
         coVerify(exactly = 1) { rpcHistory.startSync(1) }
-        coVerify(exactly = 0) { store.save(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { store.save(any(), any(), any()) }
         coVerify(exactly = 0) { activation.resume() }
 
         coEvery { api.page(any()) } returns page

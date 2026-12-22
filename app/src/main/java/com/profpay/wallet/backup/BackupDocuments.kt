@@ -68,7 +68,10 @@ internal class BackupDocuments @Inject constructor(@ApplicationContext private v
 
         val stream = resolver.openOutputStream(uri, "wt") ?: throw IOException("Document not writable")
         stream.use { it.write(bytes) }
-        check(read(uri).contentEquals(bytes))
+        val written = read(uri)
+        if (WalletFile.isIncompleteCopyOf(written, bytes)) throw IOException("Backup write is incomplete")
+
+        check(written.contentEquals(bytes))
     }
 
     fun fingerprint(bytes: ByteArray): String = ByteUtils.toHex(MessageDigest.getInstance("SHA-256").digest(bytes))

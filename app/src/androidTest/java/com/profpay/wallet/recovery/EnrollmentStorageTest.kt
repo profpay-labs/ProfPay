@@ -20,6 +20,7 @@ import com.profpay.core.database.HISTORY_MIGRATION
 import com.profpay.core.database.TRANSFER_ATTEMPT_MIGRATION
 import com.profpay.core.database.TRANSFER_RESERVATION_MIGRATION
 import com.profpay.core.database.ACTIVE_WALLET_SELECTION_MIGRATION
+import com.profpay.core.database.INCOMING_PUSH_MIGRATION
 import com.profpay.core.database.NOTIFICATION_TARGET_MIGRATION
 import com.profpay.core.database.WALLET_HISTORY_INDEX_MIGRATION
 import com.profpay.core.database.WALLET_SYNC_STATUS_MIGRATION
@@ -463,7 +464,12 @@ class EnrollmentStorageTest {
             assertFalse(documents.isDrive(uri))
             documents.write(uri, first)
             val previous = documents.fingerprint(first)
-            documents.write(uri, updated, previous)
+            val partial = updated.copyOf(updated.size / 2)
+            documents.write(uri, partial, previous)
+            val interrupted = documents.read(uri)
+            assertTrue(WalletFile.isIncompleteCopyOf(interrupted, updated))
+
+            documents.write(uri, updated, documents.fingerprint(interrupted))
             assertArrayEquals(payload, WalletFile.open(documents.read(uri), password))
 
             val staleWrite = runCatching { documents.write(uri, first, previous) }
@@ -647,7 +653,7 @@ class EnrollmentStorageTest {
 
     @Test
     fun everySupportedUpgradePreservesWalletAndHistory() {
-        for (version in 1..9) {
+        for (version in 1..10) {
             val name = "upgrade-$version-${UUID.randomUUID()}"
             val old = tron.generateSingleAddress()
             aliases.add("profpay.reserve.v1:" + old.address)
@@ -668,10 +674,10 @@ class EnrollmentStorageTest {
             }
 
             migration.runMigrationsAndValidate(
-                name, 10, true, HISTORY_MIGRATION, TRANSFER_ATTEMPT_MIGRATION,
+                name, 11, true, HISTORY_MIGRATION, TRANSFER_ATTEMPT_MIGRATION,
                 WALLET_SYNC_MIGRATION, TRANSFER_RESERVATION_MIGRATION, AUTOMATIC_AML_MIGRATION,
                 WALLET_HISTORY_INDEX_MIGRATION, WALLET_SYNC_STATUS_MIGRATION, NOTIFICATION_TARGET_MIGRATION,
-                ACTIVE_WALLET_SELECTION_MIGRATION,
+                ACTIVE_WALLET_SELECTION_MIGRATION, INCOMING_PUSH_MIGRATION,
             ).close()
 
             val upgraded = Room.databaseBuilder(context, AppDatabase::class.java, name).build()

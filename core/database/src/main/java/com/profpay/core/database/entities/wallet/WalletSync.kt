@@ -30,6 +30,7 @@ data class WalletSync(
 data class ShownNotification(
     @PrimaryKey val eventId: String,
     @Embedded(prefix = "transfer_") val transfer: NotificationTransferHint? = null,
+    val pendingDeliveryId: String? = null,
 )
 
 data class NotificationTransferHint(

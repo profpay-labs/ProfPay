@@ -70,6 +70,7 @@ internal data class PendingDriveVersion(
     val registration: BackupRegistrationRecord,
     val revision: String,
     val digest: String,
+    val encryptedFile: String? = null,
 )
 
 @Serializable
@@ -442,15 +443,7 @@ internal class WalletBackups @Inject constructor(
     private suspend fun refresh(saved: DriveSchedule, access: WalletSession) {
         requireOwner(saved.owner, access)
 
-        val plan = if (saved.pending == null) {
-            saved
-        } else {
-            val uri = saved.versions.first().uri.toUri()
-            check(documents.isDrive(uri))
-            val digest = documents.fingerprint(documents.read(uri))
-
-            finishUpdate(saved, digest, access)
-        }
+        val plan = if (saved.pending == null) saved else finishUpdate(saved, access)
 
         val inventory = store.inventory(access)
         val selected = inventory.wallets.filter { it.address in plan.roots }
@@ -465,10 +458,6 @@ internal class WalletBackups @Inject constructor(
         val active = history.backups.filterNot { it.revoked }.map { it.id }
         check(plan.versions.all { it.backupId in active })
 
-        val oldest = plan.versions.first()
-        val target = oldest.uri.toUri()
-        check(documents.isDrive(target))
-
         val material = unseal(plan.protectedKey)
         val key = try {
             WalletFile.unwrap(material)
@@ -480,21 +469,63 @@ internal class WalletBackups @Inject constructor(
             store.snapshot(plan.roots, plan.reserve, access).use { archive -> seal(archive, it, null) }
         }
 
-        // После обрыва между записью и регистрацией можно безопасно повторить тот же запрос.
-        val update = PendingDriveVersion(file.registration, file.revision, documents.fingerprint(file.bytes))
+        // Журнал сохраняет тот же зашифрованный файл и его ID до открытия потока записи.
+        val update = PendingDriveVersion(
+            registration = file.registration,
+            revision = file.revision,
+            digest = documents.fingerprint(file.bytes),
+            encryptedFile = Base64.getEncoder().encodeToString(file.bytes),
+        )
         val pending = plan.copy(pending = update)
         requireOwner(plan.owner, access)
         saveSchedule(pending)
 
-        store.requireAccess(access)
-        documents.write(target, file.bytes, oldest.digest)
-        finishUpdate(pending, update.digest, access)
+        finishUpdate(pending, access)
     }
 
-    private suspend fun finishUpdate(plan: DriveSchedule, digest: String, access: WalletSession): DriveSchedule {
+    private suspend fun writePendingVersion(
+        plan: DriveSchedule,
+        update: PendingDriveVersion,
+        access: WalletSession,
+    ): String {
+        requireOwner(plan.owner, access)
+        val oldest = plan.versions.first()
+        val target = oldest.uri.toUri()
+
+        try {
+            if (!documents.isDrive(target) || !documents.hasAccess(target)) throw DriveBackupDestinationUnavailable()
+
+            val current = documents.read(target)
+            val digest = documents.fingerprint(current)
+            if (digest == update.digest) return digest
+
+            val stored = update.encryptedFile
+            if (stored == null) {
+                // Старый журнал с целой исходной версией можно безопасно отбросить.
+                if (digest == oldest.digest) return digest
+                throw DriveBackupDestinationUnavailable()
+            }
+
+            val bytes = Base64.getDecoder().decode(stored)
+            check(documents.fingerprint(bytes) == update.digest)
+            if (digest != oldest.digest && !WalletFile.isIncompleteCopyOf(current, bytes)) {
+                throw DriveBackupDestinationUnavailable()
+            }
+
+            requireOwner(plan.owner, access)
+            documents.write(target, bytes, previous = digest)
+
+            return update.digest
+        } catch (error: SecurityException) {
+            throw DriveBackupDestinationUnavailable(error)
+        }
+    }
+
+    private suspend fun finishUpdate(plan: DriveSchedule, access: WalletSession): DriveSchedule {
+        val update = checkNotNull(plan.pending)
+        val digest = writePendingVersion(plan, update, access)
         requireOwner(plan.owner, access)
         val next = plan.resolve(digest)
-        val update = checkNotNull(plan.pending)
         val previousId = plan.versions.first().backupId
         if (digest == update.digest) {
             register(plan.owner, update.registration, drive = true, access = access)

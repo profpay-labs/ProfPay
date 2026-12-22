@@ -1,12 +1,10 @@
 package com.profpay.data.transfer.service
 
 import android.util.Log
-import com.profpay.core.database.entities.wallet.AddressEntity
 import com.profpay.core.tron.Tron
 import com.profpay.core.tron.model.TrxTransactionData
 import com.profpay.domain.wallet.repository.local.AddressLocalRepository
 import com.profpay.domain.wallet.repository.local.CentralAddressLocalRepository
-import com.profpay.domain.wallet.repository.local.TokenLocalRepository
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.time.Duration.Companion.milliseconds
@@ -18,7 +16,6 @@ import kotlinx.coroutines.flow.first
 @Singleton
 class TransactionSyncService @Inject internal constructor(
     private val addressLocalRepository: AddressLocalRepository,
-    private val tokenLocalRepository: TokenLocalRepository,
     private val centralAddressLocalRepository: CentralAddressLocalRepository,
     private val transfers: ConfirmedTransferStore,
     private val tron: Tron,
@@ -89,21 +86,7 @@ class TransactionSyncService @Inject internal constructor(
         if (address != operation.sender && address != operation.recipient) return
         if (operation.txId.isBlank() || operation.timestamp <= 0) return
 
-        val saved = checkNotNull(transfers.save(operation))
-        if (!saved.changed) return
-
-        saved.sender?.let { updateBalance(it, operation.token) }
-        saved.recipient?.takeIf { it.address != saved.sender?.address }?.let { updateBalance(it, operation.token) }
-    }
-
-    private suspend fun updateBalance(address: AddressEntity, token: String) {
-        val id = checkNotNull(address.addressId)
-        val balance = if (token == "TRX") {
-            tron.addressUtilities.getTrxBalance(address.address)
-        } else {
-            tron.addressUtilities.getUsdtBalance(address.address)
-        }
-        tokenLocalRepository.updateBalance(id, token, balance)
+        transfers.saveFromTron(operation)
     }
 
     private suspend fun readHistory(read: suspend () -> Unit) {

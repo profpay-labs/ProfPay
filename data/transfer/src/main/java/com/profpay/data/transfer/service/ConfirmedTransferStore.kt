@@ -2,7 +2,6 @@ package com.profpay.data.transfer.service
 
 import androidx.room.withTransaction
 import com.profpay.core.database.AppDatabase
-import com.profpay.core.database.entities.wallet.AddressEntity
 import com.profpay.core.database.entities.wallet.BalanceRefresh
 import com.profpay.core.database.entities.wallet.TransactionEntity
 import com.profpay.domain.wallet.model.TransactionStatusCode
@@ -28,11 +27,9 @@ internal class ConfirmedTransferStore @Inject constructor(private val db: AppDat
     }
 
     data class Saved(
-        val sender: AddressEntity?,
-        val recipient: AddressEntity?,
         val reserveAddress: String?,
-        val changed: Boolean,
         val pushClaimed: Boolean,
+        val balanceTargets: Set<BalanceRefresh>,
     )
 
     suspend fun save(operation: ConfirmedOperation, push: PushReceipt? = null): Saved? = db.withTransaction {
@@ -83,8 +80,8 @@ internal class ConfirmedTransferStore @Inject constructor(private val db: AppDat
             db.getPendingTransactionDao().deleteUntracked(operation.txId)
         }
 
-        if (claimed) {
-            val balances = buildSet {
+        val balances = if (claimed || (push == null && changed)) {
+            buildSet {
                 for (address in listOfNotNull(sender, recipient)) {
                     val owner = addresses.findWalletRootAddress(address.walletId) ?: continue
                     add(BalanceRefresh(owner, address.address, operation.token))
@@ -95,11 +92,20 @@ internal class ConfirmedTransferStore @Inject constructor(private val db: AppDat
                     add(BalanceRefresh(reserveAddress, reserveAddress, "TRX"))
                 }
             }
-
-            db.getWalletSyncDao().enqueue(balances.toList())
+        } else {
+            emptySet()
         }
 
-        Saved(sender, recipient, reserveAddress, changed, claimed)
+        if (claimed) db.getWalletSyncDao().enqueue(balances.toList())
+
+        Saved(reserveAddress, claimed, balances)
+    }
+
+    suspend fun saveFromTron(operation: ConfirmedOperation) = db.withTransaction {
+        val saved = checkNotNull(save(operation))
+        if (saved.balanceTargets.isEmpty()) return@withTransaction
+
+        db.getWalletSyncDao().enqueue(saved.balanceTargets.toList())
     }
 
     private fun ConfirmedOperation.isAmlEligible(): Boolean {

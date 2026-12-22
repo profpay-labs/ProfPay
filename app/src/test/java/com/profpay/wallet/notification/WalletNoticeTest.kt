@@ -56,7 +56,8 @@ class WalletNoticeTest {
         val income = event("__json" to payload) as PushEvent.NewTransaction
 
         assertEquals("log:3", income.eventKey)
-        assertEquals("Получено 5 USDT", income.incomeNotice("log:3", 1L).title)
+        assertEquals("recipient", income.targetAddress)
+        assertEquals("5000000", income.amount)
     }
 
     @Test

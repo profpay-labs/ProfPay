@@ -140,14 +140,14 @@ class HistorySync @Inject internal constructor(
 
                 val balances = runPhase("Балансы") {
                     val probe = BalanceRefresh(owner, owner, if (owner == reserve) "USDT" else "TRX")
-                    refreshBalances(probe) { store.sync.pendingWalletBalances(owner, reserve) }
+                    refreshBalances(owner, probe) { store.sync.pendingWalletBalances(owner, reserve) }
                 }
                 if (!isCurrent(owner)) return@collect
                 store.recordBalances(owner, queued == SyncResult.Complete && balances == SyncResult.Complete)
 
                 if (reserve != null) {
                     val reserveBalance = runPhase("Баланс Системного TRX") {
-                        refreshBalances(BalanceRefresh(owner, reserve, "TRX")) {
+                        refreshBalances(owner, BalanceRefresh(reserve, reserve, "TRX")) {
                             store.sync.pendingReserveBalance(owner, reserve)
                         }
                     }
@@ -248,16 +248,16 @@ class HistorySync @Inject internal constructor(
             check(isCurrent(owner) && store.sync.central() == address)
             check(page.address == address)
 
-            store.save(address, after, page, balanceOwner = owner)
+            store.save(address, after, page)
             after = page.transfers.lastOrNull()?.id ?: after
         } while (page.hasMore)
     }
 
     private suspend fun refreshBalances(
+        owner: String,
         probe: BalanceRefresh,
         pending: suspend () -> List<BalanceRefresh>,
     ) {
-        val owner = probe.owner
         var targets = pending()
         if (targets.isEmpty()) {
             store.sync.enqueue(listOf(probe))

@@ -40,7 +40,6 @@ import com.profpay.domain.wallet.model.local.CentralAddressSummary
 import com.profpay.domain.wallet.model.local.WalletAddressLocal
 import com.profpay.domain.wallet.repository.local.AddressLocalRepository
 import com.profpay.domain.wallet.repository.local.CentralAddressLocalRepository
-import com.profpay.domain.wallet.repository.local.TokenLocalRepository
 import java.io.IOException
 import java.math.BigInteger
 import java.util.UUID
@@ -53,6 +52,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -63,7 +63,6 @@ class ConfirmedTransferSourcesTest {
 
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private val addresses = Mockito.mock(AddressLocalRepository::class.java)
-    private val tokens = Mockito.mock(TokenLocalRepository::class.java)
     private val reserves = Mockito.mock(CentralAddressLocalRepository::class.java)
     private val activation = Mockito.mock(ActivateSots::class.java)
     private val node = Mockito.mock(TronAddressApi::class.java)
@@ -93,7 +92,7 @@ class ConfirmedTransferSourcesTest {
         val transfers = ConfirmedTransferStore(db)
         history = HistoryStore(db, transfers)
         push = IncomingTransactionProcessor(transfers, activation)
-        fallback = TransactionSyncService(addresses, tokens, reserves, transfers, tron)
+        fallback = TransactionSyncService(addresses, reserves, transfers, tron)
     }
 
     @After
@@ -264,6 +263,111 @@ class ConfirmedTransferSourcesTest {
         assertTrue(db.getAutomaticAmlJobDao().jobs(WALLET_ID, 100).isEmpty())
         assertEquals(1, db.getTransactionsDao().events(betweenWallets.txId, own.walletId).size)
         assertEquals(1, db.getTransactionsDao().events(betweenWallets.txId, WALLET_ID).size)
+    }
+
+    @Test
+    fun tronBalanceFailureSurvivesRestartAndWalletApiReplayWithTheSameHistoryIds(): Unit = runTest {
+        val name = "tron-balance-${UUID.randomUUID()}"
+        db.close()
+
+        try {
+            db = Room.databaseBuilder(context, AppDatabase::class.java, name).build()
+            connectServices()
+            seedWallet()
+            val events = listOf(event(1), event(2))
+            val addressId = checkNotNull(db.getAddressDao().getAddressEntityByAddress(RECIPIENT)?.addressId)
+            db.getTokenDao().insert(TokenEntity(addressId = addressId, tokenName = "USDT", balance = BigInteger.ONE))
+            Mockito.`when`(node.getUsdtBalance(RECIPIENT)).thenAnswer {
+                throw TronUnavailableException(IOException())
+            }
+
+            fallbackUsdt(*events.toTypedArray())
+            Mockito.verify(node, Mockito.never()).getUsdtBalance(RECIPIENT)
+            val ids = events.map { db.getTransactionsDao().events(it.txId, WALLET_ID).single().transactionId }
+            val pending = db.getWalletSyncDao().pending(RECIPIENT).single()
+            assertEquals(BalanceRefresh(RECIPIENT, RECIPIENT, "USDT", pending.id), pending)
+            assertNull(db.getTransactionsDao().historyPosition(RECIPIENT))
+
+            val failure = runCatching { BalanceRefreshSync(db, node).drain() }.exceptionOrNull()
+            assertTrue(failure is TronUnavailableException)
+            assertEquals(pending, db.getWalletSyncDao().pending(RECIPIENT).single())
+
+            db.close()
+            db = Room.databaseBuilder(context, AppDatabase::class.java, name).build()
+            connectServices()
+            fallbackUsdt(*events.toTypedArray())
+            assertEquals(pending, db.getWalletSyncDao().pending(RECIPIENT).single())
+
+            Mockito.doReturn(BigInteger.TEN).`when`(node).getUsdtBalance(RECIPIENT)
+            val recovered = BalanceRefreshSync(db, node)
+            assertFalse(recovered.drain())
+            assertTrue(db.getWalletSyncDao().pending(RECIPIENT).isEmpty())
+
+            savePage(*events.toTypedArray())
+            assertEquals(2L, db.getTransactionsDao().historyPosition(RECIPIENT))
+            val updated = db.getWalletSyncDao().pending(RECIPIENT).single()
+            assertEquals(pending.copy(id = updated.id), updated)
+            assertFalse(recovered.drain())
+
+            savePage(*events.toTypedArray())
+
+            val rows = events.map { db.getTransactionsDao().events(it.txId, WALLET_ID).single() }
+            assertEquals(ids, rows.map { it.transactionId })
+            assertEquals(events.map { it.eventKey }, rows.map { it.eventKey })
+            assertEquals(events.map { it.amount.toBigInteger() }, rows.map { it.amount })
+            val tokens = checkNotNull(db.getAddressDao().findAddressWithTokens(addressId, "Tron")).tokens
+            assertEquals(BigInteger.TEN, tokens.single().token.balance)
+            assertTrue(db.getWalletSyncDao().pending(RECIPIENT).isEmpty())
+            assertTrue(db.getAutomaticAmlJobDao().jobs(WALLET_ID, 100).isEmpty())
+        } finally {
+            db.close()
+            context.deleteDatabase(name)
+        }
+    }
+
+    @Test
+    fun reserveOnlyTronTransferUsesTheSharedReserveQueueAndPreservesHistoryOnApiReplay() = runTest {
+        seedWallet()
+        val reserve = "reserve"
+        db.getCentralAddressDao().insertNewCentralAddress(CentralAddressEntity(reserve, "public-reserve", ""))
+        Mockito.`when`(reserves.observeSummary()).thenReturn(flowOf(CentralAddressSummary(reserve, BigInteger.ZERO, false)))
+
+        val event = event(1).copy(token = "TRX", eventKey = "trx", recipient = reserve, amount = "6000000")
+        Mockito.`when`(node.hexToBase58CheckAddress(event.sender)).thenReturn(event.sender)
+        Mockito.`when`(node.hexToBase58CheckAddress(reserve)).thenReturn(reserve)
+        val value = TrxContractValue(amount = event.amount.toLong(), ownerAddress = event.sender, toAddress = reserve)
+        val contract = TrxContract(TrxContractParameter(value), "TransferContract")
+        http.trx[reserve] = listOf(
+            TrxTransactionData(
+                ret = listOf(TrxTransactionRet("SUCCESS")),
+                txId = event.txId,
+                blockTimestamp = event.timestamp,
+                rawData = TrxRawData(listOf(contract)),
+            ),
+        )
+
+        fallback.startSync(WALLET_ID)
+        Mockito.verify(node, Mockito.never()).getTrxBalance(reserve)
+
+        val before = db.getTransactionsDao().events(event.txId, 0).single()
+        val queue = db.getWalletSyncDao()
+        val pending = queue.pendingReserveBalance(RECIPIENT, reserve).single()
+        assertEquals(BalanceRefresh(reserve, reserve, "TRX", pending.id), pending)
+        assertTrue(queue.pending(RECIPIENT).isEmpty())
+        assertNull(db.getTransactionsDao().historyPosition(reserve))
+
+        history.save(reserve, 0, HistoryPage(reserve, listOf(event), hasMore = false))
+        assertEquals(pending, queue.pendingReserveBalance(RECIPIENT, reserve).single())
+        assertEquals(event.id, db.getTransactionsDao().historyPosition(reserve))
+
+        Mockito.`when`(node.getTrxBalance(reserve)).thenReturn(BigInteger.TEN)
+        assertFalse(BalanceRefreshSync(db, node).drain())
+
+        assertEquals(BigInteger.TEN, db.getCentralAddressDao().getCentralAddress()?.balance)
+        assertEquals(before, db.getTransactionsDao().events(event.txId, 0).single())
+        assertTrue(db.getTransactionsDao().events(event.txId, WALLET_ID).isEmpty())
+        Mockito.verify(node).getTrxBalance(reserve)
+        Mockito.verifyNoInteractions(activation)
     }
 
     @Test

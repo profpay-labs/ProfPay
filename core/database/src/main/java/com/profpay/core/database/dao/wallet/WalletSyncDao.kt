@@ -107,6 +107,9 @@ interface WalletSyncDao {
     @Query("SELECT * FROM shown_notifications WHERE eventId = :key")
     suspend fun shownNotification(key: String): ShownNotification?
 
+    @Query("UPDATE shown_notifications SET pendingDeliveryId = NULL WHERE eventId = :key")
+    suspend fun acknowledgeNotification(key: String)
+
     @Query("DELETE FROM shown_notifications WHERE eventId = :key")
     suspend fun release(key: String)
 }

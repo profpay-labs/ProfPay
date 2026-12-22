@@ -40,7 +40,7 @@ internal class HistoryStore @Inject constructor(
                 add(BalanceRefresh(owner, address, "TRX"))
                 add(BalanceRefresh(owner, address, "USDT"))
             }
-            sync.central()?.let { add(BalanceRefresh(owner, it, "TRX")) }
+            sync.central()?.let { add(BalanceRefresh(it, it, "TRX")) }
         }
         sync.enqueue(targets)
     }
@@ -85,11 +85,11 @@ internal class HistoryStore @Inject constructor(
 
     suspend fun position(address: String): Long = dao.historyPosition(address) ?: 0L
 
-    suspend fun save(address: String, after: Long, page: HistoryPage, balanceOwner: String = address) {
+    suspend fun save(address: String, after: Long, page: HistoryPage) {
         page.validate(address, after)
         if (page.transfers.isEmpty()) return
 
-        val changed = mutableSetOf<BalanceRefresh>()
+        val balanceTargets = mutableSetOf<BalanceRefresh>()
         // При отмене синхронизации и записи, и позиция страницы откатятся вместе.
         db.withTransaction {
             check(position(address) == after)
@@ -105,17 +105,10 @@ internal class HistoryStore @Inject constructor(
                     timestamp = event.timestamp,
                 )
                 val saved = checkNotNull(transfers.save(operation))
-
-                if (saved.sender != null || saved.reserveAddress == event.sender) {
-                    changed.add(BalanceRefresh(balanceOwner, event.sender, event.token))
-                }
-
-                if (saved.recipient != null || saved.reserveAddress == event.recipient) {
-                    changed.add(BalanceRefresh(balanceOwner, event.recipient, event.token))
-                }
+                balanceTargets.addAll(saved.balanceTargets)
             }
 
-            sync.enqueue(changed.toList())
+            sync.enqueue(balanceTargets.toList())
             dao.saveHistoryPosition(HistoryCursor(address, page.transfers.last().id))
         }
     }

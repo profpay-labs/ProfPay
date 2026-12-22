@@ -1,14 +1,17 @@
 package com.profpay.core.tron.impl
 
 import com.google.protobuf.ByteString
+import com.profpay.core.tron.api.TronAddressApi
 import com.profpay.core.tron.network.TronNodeManager
+import io.grpc.Status
+import io.grpc.StatusRuntimeException
 import io.grpc.ManagedChannelBuilder
 import java.math.BigInteger
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.runInterruptible
 import org.tron.trident.api.GrpcAPI
 import org.tron.trident.api.WalletSolidityGrpc
 import org.tron.trident.core.ApiWrapper
@@ -26,10 +29,18 @@ data class TransferClaim(
     val timestamp: Long,
 )
 
-class ConfirmedTransferVerifier @Inject constructor() {
-    // Для проверки входящего push не нужен приватный ключ, в том числе при заблокированном кошельке.
-    suspend fun verifiedKey(claim: TransferClaim): String? = withContext(Dispatchers.IO) {
-        if (claim.amount.signum() <= 0 || !TX_ID.matches(claim.txId)) return@withContext null
+sealed interface TransferVerification {
+    data class Confirmed(val eventKey: String) : TransferVerification
+    data object AwaitingReceipt : TransferVerification
+    data object Rejected : TransferVerification
+}
+
+class ConfirmedTransferVerifier @Inject constructor(private val addresses: TronAddressApi) {
+    // Проверка через solidity RPC не требует ключа кошелька.
+    suspend fun verify(claim: TransferClaim): TransferVerification = runInterruptible(Dispatchers.IO) {
+        if (claim.amount.signum() <= 0 || !TX_ID.matches(claim.txId) ||
+            !addresses.isValidTronAddress(claim.sender) || !addresses.isValidTronAddress(claim.recipient)
+        ) return@runInterruptible TransferVerification.Rejected
 
         val request = GrpcAPI.BytesMessage
             .newBuilder()
@@ -40,22 +51,34 @@ class ConfirmedTransferVerifier @Inject constructor() {
             val channel = ManagedChannelBuilder.forTarget(node.solidityGrpc).usePlaintext().build()
 
             try {
-                val stub = WalletSolidityGrpc.newBlockingStub(channel).withDeadlineAfter(5, TimeUnit.SECONDS)
-                val info = stub.getTransactionInfoById(request)
+                val stub = WalletSolidityGrpc.newBlockingStub(channel)
+                val info = stub.withDeadlineAfter(5, TimeUnit.SECONDS).getTransactionInfoById(request)
 
-                if (info.id != request.value ||
-                    info.blockNumber <= 0 ||
-                    info.blockTimeStamp != claim.timestamp ||
-                    info.resultValue != 0
-                ) return@executeWithFailover null
+                if (info.id.isEmpty || info.blockNumber <= 0) {
+                    return@executeWithFailover TransferVerification.AwaitingReceipt
+                }
 
-                when (claim.token) {
+                if (info.id != request.value || info.blockTimeStamp != claim.timestamp || info.resultValue != 0) {
+                    return@executeWithFailover TransferVerification.Rejected
+                }
+
+                val key = when (claim.token) {
                     "USDT" -> verifyUsdt(claim, info)
-                    "TRX" -> if (verifyTrx(claim, info, stub.getTransactionById(request))) {
-                        if (claim.eventKey == "legacy") "trx" else claim.eventKey
-                    } else null
+                    "TRX" -> {
+                        val tx = stub.withDeadlineAfter(5, TimeUnit.SECONDS).getTransactionById(request)
+                        if (!tx.hasRawData()) return@executeWithFailover TransferVerification.AwaitingReceipt
+
+                        val verified = verifyTrx(claim, info, tx)
+                        if (verified && claim.eventKey == "legacy") "trx" else claim.eventKey.takeIf { verified }
+                    }
                     else -> null
                 }
+
+                key?.let { TransferVerification.Confirmed(it) } ?: TransferVerification.Rejected
+            } catch (error: StatusRuntimeException) {
+                if (error.status.code != Status.Code.NOT_FOUND) throw error
+
+                TransferVerification.AwaitingReceipt
             } finally {
                 channel.shutdownNow()
             }

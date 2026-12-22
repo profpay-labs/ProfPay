@@ -114,6 +114,7 @@ object NotificationUtils {
         text: String,
         kind: NoticeKind = NoticeKind.Wallet,
         notificationKey: String? = null,
+        deliveryId: String? = null,
     ): Boolean = synchronized(EmergencyPrivacy) {
         // Включение второго PIN удаляет старые уведомления под той же блокировкой.
         if (WalletSpace.current != WalletSpace.Primary) return false
@@ -133,7 +134,7 @@ object NotificationUtils {
         val privateMode = EmergencyPrivacy.active(context)
         if (privateMode && notificationKey == null) return false
 
-        val identity = UUID.randomUUID().toString()
+        val identity = deliveryId ?: UUID.randomUUID().toString()
         val open = Intent(context, MainActivity::class.java).apply {
             // Extras не участвуют в сравнении PendingIntent. Не кладём хеши или адреса в URI.
             identifier = identity
