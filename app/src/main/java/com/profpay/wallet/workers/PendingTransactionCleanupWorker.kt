@@ -1,6 +1,7 @@
 package com.profpay.wallet.workers
 
 import android.content.Context
+import android.util.Log
 import androidx.hilt.work.HiltWorker
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -11,13 +12,8 @@ import com.profpay.data.transfer.service.PendingTransactionCleanup
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
 
-/**
- * Worker для периодической очистки просроченных pending транзакций.
- *
- * Запускается каждые 15 минут (минимальный интервал WorkManager).
- * Правильно работает с Doze mode и battery optimizations.
- */
 @HiltWorker
 class PendingTransactionCleanupWorker @AssistedInject constructor(
     @Assisted context: Context,
@@ -29,7 +25,10 @@ class PendingTransactionCleanupWorker @AssistedInject constructor(
         return try {
             pendingTransactionCleanup.cleanupExpiredTransactions()
             Result.success()
-        } catch (e: Exception) {
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Log.w("PendingTransactionCleanup", "Очистка отложена (${error.javaClass.simpleName})")
             Result.retry()
         }
     }

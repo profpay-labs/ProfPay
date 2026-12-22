@@ -89,8 +89,4 @@ class TransactionLocalRepositoryImpl @Inject constructor(
     override suspend fun markAsUnprocessedByTxId(txId: String) {
         transactionsDao.transactionSetProcessedUpdateFalseByTxId(txId)
     }
-
-    override suspend fun deleteByTxId(txId: String) {
-        transactionsDao.deleteTransactionByTxId(txId)
-    }
 }

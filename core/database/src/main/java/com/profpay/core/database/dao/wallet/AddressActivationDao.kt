@@ -12,6 +12,26 @@ interface AddressActivationDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun enqueue(requests: List<AddressActivationRequest>)
 
+    @Query(
+        """
+        INSERT OR IGNORE INTO address_activation_requests (payer, recipient)
+        SELECT :payer, a.address FROM addresses a
+        JOIN wallet_profile w ON w.id = a.wallet_id
+        WHERE a.blockchain_name = 'Tron' AND a.sot_index > 0
+        """,
+    )
+    suspend fun enqueueWalletCells(payer: String)
+
+    @Query(
+        """
+        SELECT EXISTS (
+            SELECT 1 FROM addresses a JOIN wallet_profile w ON w.id = a.wallet_id
+            WHERE a.address = :recipient AND a.blockchain_name = 'Tron' AND a.sot_index > 0
+        )
+        """,
+    )
+    suspend fun isWalletCell(recipient: String): Boolean
+
     @Query("SELECT recipient FROM address_activation_requests WHERE payer = :payer ORDER BY recipient")
     suspend fun queued(payer: String): List<String>
 

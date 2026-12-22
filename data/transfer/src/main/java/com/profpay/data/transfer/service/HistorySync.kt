@@ -146,9 +146,13 @@ class HistorySync @Inject internal constructor(
                 store.recordBalances(owner, queued == SyncResult.Complete && balances == SyncResult.Complete)
 
                 if (reserve != null) {
-                    val reserveBalance = runPhase("Баланс Системного TRX") {
-                        refreshBalances(owner, BalanceRefresh(reserve, reserve, "TRX")) {
-                            store.sync.pendingReserveBalance(owner, reserve)
+                    val reserveBalance = if (balances == SyncResult.TronUnavailable) {
+                        balances
+                    } else {
+                        runPhase("Баланс Системного TRX") {
+                            refreshBalances(owner, BalanceRefresh(reserve, reserve, "TRX")) {
+                                store.sync.pendingReserveBalance(owner, reserve)
+                            }
                         }
                     }
                     if (!isCurrent(owner)) return@collect
@@ -181,7 +185,7 @@ class HistorySync @Inject internal constructor(
         }
     }
 
-    private enum class SyncResult { Complete, ServerUnavailable, Failed }
+    private enum class SyncResult { Complete, ServerUnavailable, TronUnavailable, Failed }
 
     private suspend fun runPhase(name: String, action: suspend () -> Unit): SyncResult {
         return try {
@@ -192,7 +196,11 @@ class HistorySync @Inject internal constructor(
         } catch (error: Exception) {
             currentCoroutineContext().ensureActive()
             Log.w("HistorySync", "$name: обновление отложено (${error.javaClass.simpleName})")
-            if (error is HistoryApiUnavailable) SyncResult.ServerUnavailable else SyncResult.Failed
+            when (error) {
+                is HistoryApiUnavailable -> SyncResult.ServerUnavailable
+                is TronUnavailableException -> SyncResult.TronUnavailable
+                else -> SyncResult.Failed
+            }
         }
     }
 
@@ -268,16 +276,7 @@ class HistorySync @Inject internal constructor(
         var complete = true
         for (target in targets) {
             if (!isCurrent(owner)) return
-            try {
-                balanceRefresh.refresh(target) { isCurrent(owner) }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                if (error is TronUnavailableException) throw error
-
-                Log.w("HistorySync", "Баланс адреса не обновлён (${error.javaClass.simpleName})")
-                complete = false
-            }
+            if (!balanceRefresh.refresh(target) { isCurrent(owner) }) complete = false
         }
 
         check(complete)

@@ -12,6 +12,7 @@ data class BalanceRefresh(
     val address: String,
     val token: String,
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    @ColumnInfo(defaultValue = "0") val retryAt: Long = 0,
 )
 
 @Entity(tableName = "wallet_sync")

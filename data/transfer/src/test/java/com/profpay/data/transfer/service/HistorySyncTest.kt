@@ -97,7 +97,8 @@ class HistorySyncTest {
         coEvery { queue.complete(any(), any()) } returns true
 
         every { db.getWalletSyncDao() } returns queue
-        coEvery { queue.isPending(any()) } returns true
+        coEvery { queue.isReady(any(), any()) } returns true
+        coEvery { queue.deferBalanceRequest(any(), any(), any(), any()) } returns Unit
         val balanceRefresh = BalanceRefreshSync(db, balances)
         every { balances.getTrxBalance("first") } returns BigInteger.TEN
         every { balances.getUsdtBalance("second") } returns BigInteger.ONE
@@ -218,17 +219,21 @@ class HistorySyncTest {
     }
 
     @Test
-    fun walletRpcFailureStillRefreshesReserveAndHistory() = runTest {
+    fun unavailableTronStopsTheForegroundBalancePassBeforeTheReserve() = runTest {
         configureReserve()
         coEvery { api.page(match { it.reserve != null }) } returns HistoryPage("reserve", emptyList(), false)
         every { balances.getTrxBalance("first") } throws TronUnavailableException(IOException())
 
-        backgroundScope.launch { sync.observe(1) }
+        val observer = backgroundScope.launch { sync.observe(1) }
         runCurrent()
 
+        verify(exactly = 0) { balances.getUsdtBalance(any()) }
+        verify(exactly = 0) { balances.getTrxBalance("reserve") }
+        coVerify(exactly = 0) { queue.deferBalanceRequest(any(), any(), any(), any()) }
         coVerify { store.recordHistory("owner", true) }
         coVerify { store.recordBalances("owner", false) }
-        coVerify { store.recordReserve("owner", "reserve", true) }
+        coVerify { store.recordReserve("owner", "reserve", false) }
+        observer.cancelAndJoin()
     }
 
     @Test
@@ -377,6 +382,23 @@ class HistorySyncTest {
         coVerify(exactly = 0) { queue.complete(any(), any()) }
         coVerify { store.recordHistory("owner", true) }
         coVerify(exactly = 0) { store.recordBalances(any(), any()) }
+    }
+
+    @Test
+    fun addressFailureDefersOnlyItsTaskAndRefreshesTheWalletAndReserve() = runTest {
+        configureReserve()
+        coEvery { api.page(match { it.reserve != null }) } returns HistoryPage("reserve", emptyList(), false)
+        every { balances.getTrxBalance("first") } throws IllegalArgumentException()
+
+        val observer = backgroundScope.launch { sync.observe(1) }
+        runCurrent()
+
+        coVerify(exactly = 1) { queue.deferBalanceRequest("owner", "first", "TRX", any()) }
+        coVerify { queue.complete(usdt, BigInteger.ONE) }
+        coVerify { queue.complete(reserveTrx, BigInteger.TEN) }
+        coVerify { store.recordBalances("owner", false) }
+        coVerify { store.recordReserve("owner", "reserve", true) }
+        observer.cancelAndJoin()
     }
 
     private fun configureReserve() {

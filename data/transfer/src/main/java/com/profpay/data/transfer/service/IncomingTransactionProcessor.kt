@@ -61,14 +61,14 @@ class IncomingTransactionProcessor @Inject internal constructor(
     ): CentralAddressResult {
         val amount = amountStr.toBigInteger()
         val operation = ConfirmedOperation(txid, eventKey, from, to, tokenSymbol, amount, blockTimestamp)
-        val saved = transfers.save(operation, PushReceipt.Reserve)
+        val saved = transfers.save(operation, PushReceipt.Reserve(activateAddresses))
         if (saved?.pushClaimed != true) return CentralAddressResult.Skipped
 
         val reserve = checkNotNull(saved.reserveAddress)
 
         if (reserve != to) return CentralAddressResult.Processed
 
-        if (activateAddresses) activation.activate()
+        if (activateAddresses) activation.resume()
 
         return CentralAddressResult.Deposited(amount, tokenSymbol, from)
     }

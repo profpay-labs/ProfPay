@@ -7,7 +7,6 @@ import com.profpay.core.common.di.IoDispatcher
 import com.profpay.core.crypto.util.ByteUtils
 import com.profpay.core.database.AppDatabase
 import com.profpay.core.database.entities.wallet.AddressActivation
-import com.profpay.core.database.entities.wallet.AddressActivationRequest
 import com.profpay.core.network.auth.WalletAuthProvider
 import com.profpay.core.network.client.RetrofitFactory
 import com.profpay.core.tron.Tron
@@ -17,7 +16,6 @@ import com.profpay.data.transfer.api.ReserveAccess
 import com.profpay.data.transfer.api.ReserveApi
 import com.profpay.domain.transfer.usecase.ActivateSots
 import com.profpay.domain.user.repository.local.ProfileLocalRepository
-import com.profpay.domain.wallet.repository.local.AddressLocalRepository
 import com.profpay.domain.wallet.repository.local.CentralAddressLocalRepository
 import java.math.BigInteger
 import javax.inject.Inject
@@ -33,7 +31,6 @@ import kotlinx.coroutines.withContext
 class SotActivation @Inject constructor(
     private val db: AppDatabase,
     private val auth: WalletAuthProvider,
-    private val addresses: AddressLocalRepository,
     private val centralAddress: CentralAddressLocalRepository,
     private val tron: Tron,
     private val profiles: ProfileLocalRepository,
@@ -44,16 +41,7 @@ class SotActivation @Inject constructor(
     private val mutex = Mutex()
     private var nextSweepAt = 0L
 
-    override suspend fun activate(targets: List<String>?) = withContext(dispatcher) {
-        val central = centralAddress.get() ?: return@withContext
-        if (!auth.hasWallet()) return@withContext
-
-        val recipients = targets ?: addresses.getAllSotsWithTokensByBlockchain("Tron").map { it.address.address }
-        db.getAddressActivationDao().enqueue(recipients.map { AddressActivationRequest(central.address, it) })
-        resume()
-    }
-
-    suspend fun resume() = withContext(dispatcher) {
+    override suspend fun resume(): Unit = withContext(dispatcher) {
         mutex.withLock {
             val owner = auth.getWalletAddress() ?: return@withLock
             val central = centralAddress.get() ?: return@withLock
@@ -64,13 +52,7 @@ class SotActivation @Inject constructor(
 
             try {
                 val local = dao.find(central.address)
-                local?.let { pending ->
-                    val settled = runInterruptible {
-                        tron.transactions.activationCanBeReleased(pending.txId, pending.expiresAt)
-                    }
-                    if (!settled) return@withLock
-                    dao.remove(central.address, pending.txId)
-                }
+                if (local != null && !settleLocalPayment(local)) return@withLock
 
                 val candidates = dao.queued(central.address)
                 if (candidates.isEmpty()) return@withLock
@@ -90,8 +72,7 @@ class SotActivation @Inject constructor(
                 // Отсутствие аккаунта на отставшей ноде не даёт права заплатить повторно.
                 val after = maxOf(local?.expiresAt ?: 0L, previous?.expiresAt ?: 0L)
                 val address = candidates.firstOrNull { candidate ->
-                    val existing = addresses.getByAddress(candidate)
-                    if (existing == null || existing.sotIndex <= 0) {
+                    if (!dao.isWalletCell(candidate)) {
                         dao.finishRequest(central.address, candidate)
                         return@firstOrNull false
                     }
@@ -116,7 +97,9 @@ class SotActivation @Inject constructor(
                 }
 
                 val claimed = db.withTransaction {
-                    if (auth.getWalletAddress() != owner) return@withTransaction false
+                    if (auth.getWalletAddress() != owner || db.getWalletSyncDao().central() != central.address ||
+                        !dao.isWalletCell(address)
+                    ) return@withTransaction false
 
                     val reserved = db.getTransferAttemptDao().reservedCommissions(central.address).sumOf { it.toBigInteger() }
                     if (balance - reserved < cost) return@withTransaction false
@@ -133,7 +116,9 @@ class SotActivation @Inject constructor(
                     dao.remove(central.address, signed.txid)
                     return@withLock
                 }
-                if (auth.getWalletAddress() != owner || centralAddress.get()?.address != central.address) return@withLock
+                if (auth.getWalletAddress() != owner || centralAddress.get()?.address != central.address ||
+                    !dao.isWalletCell(address)
+                ) return@withLock
 
                 // После таймаута не повторяем broadcast до сверки в Solidity.
                 runInterruptible { tron.transactions.broadcastSignedTrx(signed) }
@@ -143,6 +128,25 @@ class SotActivation @Inject constructor(
                 Log.w("SotActivation", "Activation deferred: ${error.javaClass.simpleName}")
             }
         }
+    }
+
+    private suspend fun settleLocalPayment(pending: AddressActivation): Boolean {
+        val settled = runInterruptible {
+            tron.transactions.activationCanBeReleased(pending.txId, pending.expiresAt)
+        }
+        if (!settled) return false
+
+        // Нода должна дойти до срока действия подписи, прежде чем можно убрать сохранённую блокировку.
+        val activated = tron.addressUtilities.isAddressActivatedOnSolidChain(pending.recipient, pending.expiresAt)
+            ?: return false
+
+        val dao = db.getAddressActivationDao()
+        db.withTransaction {
+            if (activated) dao.finishRequest(pending.payer, pending.recipient)
+            dao.remove(pending.payer, pending.txId)
+        }
+
+        return true
     }
 
     private companion object {

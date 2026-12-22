@@ -23,7 +23,7 @@ internal class ConfirmedTransferStore @Inject constructor(private val db: AppDat
     sealed interface PushReceipt {
         data class Wallet(val targetAddress: String, val autoCheckAml: Boolean) : PushReceipt
 
-        data object Reserve : PushReceipt
+        data class Reserve(val activateAddresses: Boolean) : PushReceipt
     }
 
     data class Saved(
@@ -49,7 +49,7 @@ internal class ConfirmedTransferStore @Inject constructor(private val db: AppDat
                 }
                 target?.walletId ?: return@withTransaction null
             }
-            PushReceipt.Reserve -> if (reserveAddress != null) 0L else return@withTransaction null
+            is PushReceipt.Reserve -> if (reserveAddress != null) 0L else return@withTransaction null
             null -> null
         }
         val enqueueAml = push is PushReceipt.Wallet && push.autoCheckAml && sender == null &&
@@ -76,7 +76,7 @@ internal class ConfirmedTransferStore @Inject constructor(private val db: AppDat
             }
         }
 
-        if (sender != null || reserveAddress == operation.sender || push == PushReceipt.Reserve) {
+        if (sender != null || reserveAddress == operation.sender || push is PushReceipt.Reserve) {
             db.getPendingTransactionDao().deleteUntracked(operation.txId)
         }
 
@@ -96,7 +96,13 @@ internal class ConfirmedTransferStore @Inject constructor(private val db: AppDat
             emptySet()
         }
 
-        if (claimed) db.getWalletSyncDao().enqueue(balances.toList())
+        if (claimed) {
+            db.getWalletSyncDao().enqueue(balances.toList())
+
+            if (push is PushReceipt.Reserve && push.activateAddresses && reserveAddress == operation.recipient) {
+                db.getAddressActivationDao().enqueueWalletCells(operation.recipient)
+            }
+        }
 
         Saved(reserveAddress, claimed, balances)
     }

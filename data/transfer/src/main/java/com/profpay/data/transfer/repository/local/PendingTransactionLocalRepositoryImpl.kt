@@ -2,7 +2,6 @@ package com.profpay.data.transfer.repository.local
 
 import com.profpay.core.database.dao.wallet.PendingTransactionDao
 import com.profpay.data.transfer.mapper.PendingTransactionMapper.toEntity
-import com.profpay.data.transfer.mapper.PendingTransactionMapper.toLocal
 import com.profpay.domain.transfer.model.local.PendingTransactionLocal
 import com.profpay.domain.transfer.repository.PendingTransactionLocalRepository
 import javax.inject.Inject
@@ -25,7 +24,7 @@ class PendingTransactionLocalRepositoryImpl @Inject constructor(
         pendingTransactionDao.deleteUntracked(txId)
     }
 
-    override suspend fun getExpired(currentTime: Long): List<PendingTransactionLocal> {
-        return pendingTransactionDao.getExpiredTransactions(currentTime).map { it.toLocal() }
+    override suspend fun cleanupExpired(currentTime: Long) {
+        pendingTransactionDao.cleanupExpired(currentTime)
     }
 }

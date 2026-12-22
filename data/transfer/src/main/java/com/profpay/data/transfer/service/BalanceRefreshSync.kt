@@ -7,57 +7,75 @@ import com.profpay.core.tron.api.TronAddressApi
 import com.profpay.core.tron.network.TronUnavailableException
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 @Singleton
-class BalanceRefreshSync @Inject constructor(
+class BalanceRefreshSync internal constructor(
     private val db: AppDatabase,
     private val addresses: TronAddressApi,
+    private val nowMillis: () -> Long,
 ) {
+    @Inject
+    constructor(db: AppDatabase, addresses: TronAddressApi) : this(db, addresses, System::currentTimeMillis)
+
     private val sync get() = db.getWalletSyncDao()
     private val refreshes = Mutex()
 
-    /** Возвращает true, пока для следующего прохода остались задания. */
+    /** Отложенные задачи подберёт следующий периодический или ручной проход. */
     suspend fun drain(): Boolean {
-        val batch = sync.pendingForBackground(BATCH_SIZE)
-
+        val batch = sync.pendingForBackground(nowMillis(), BATCH_SIZE)
         for (target in batch) {
-            try {
-                refresh(target)
+            refresh(target)
+        }
+
+        return sync.pendingForBackground(nowMillis(), 1).isNotEmpty()
+    }
+
+    internal suspend fun refresh(target: BalanceRefresh, isCurrent: suspend () -> Boolean = { true }): Boolean =
+        refreshes.withLock {
+            // Другой проход мог завершить, заменить или отложить задачу после чтения очереди.
+            if (!isCurrent() || !sync.isReady(target.id, nowMillis())) return@withLock true
+
+            val balance = try {
+                val value = runInterruptible {
+                    when (target.token) {
+                        "TRX" -> addresses.getTrxBalance(target.address)
+                        "USDT" -> addresses.getUsdtBalance(target.address)
+                        else -> error("Unsupported balance asset")
+                    }
+                }
+                check(value.signum() >= 0)
+
+                value
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (unavailable: TronUnavailableException) {
-                // При общем сбое RPC оставляем остаток очереди до следующего прохода.
                 throw unavailable
             } catch (error: Exception) {
-                Log.w("BalanceRefresh", "Баланс адреса не обновлён (${error.javaClass.simpleName})")
-            }
-        }
-
-        return sync.pendingForBackground(1).isNotEmpty()
-    }
-
-    internal suspend fun refresh(target: BalanceRefresh, isCurrent: suspend () -> Boolean = { true }) {
-        refreshes.withLock {
-            // Фоновый worker и синхронизация открытого кошелька читают одну очередь.
-            if (!isCurrent() || !sync.isPending(target.id)) return
-
-            val balance = runInterruptible {
-                when (target.token) {
-                    "TRX" -> addresses.getTrxBalance(target.address)
-                    "USDT" -> addresses.getUsdtBalance(target.address)
-                    else -> error("Unsupported balance asset")
+                currentCoroutineContext().ensureActive()
+                if (isCurrent()) {
+                    sync.deferBalanceRequest(
+                        target.owner, target.address, target.token, nowMillis() + RETRY_DELAY,
+                    )
                 }
+                Log.w("BalanceRefresh", "Баланс адреса не обновлён (${error.javaClass.simpleName})")
+
+                return@withLock false
             }
 
             if (isCurrent()) sync.complete(target, balance)
+
+            true
         }
-    }
 
     private companion object {
         const val BATCH_SIZE = 24
+        val RETRY_DELAY = 1.minutes.inWholeMilliseconds
     }
 }

@@ -23,9 +23,5 @@ interface PendingTransactionLocalRepository {
      */
     suspend fun deleteByTxId(txId: String)
 
-    /**
-     * Получить истёкшие транзакции.
-     * @param currentTime текущее время в миллисекундах
-     */
-    suspend fun getExpired(currentTime: Long): List<PendingTransactionLocal>
+    suspend fun cleanupExpired(currentTime: Long)
 }

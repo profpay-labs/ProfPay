@@ -5,15 +5,6 @@ import com.profpay.domain.transfer.model.local.PendingTransactionLocal
 
 object PendingTransactionMapper {
 
-    fun PendingTransactionEntity.toLocal(): PendingTransactionLocal = PendingTransactionLocal(
-        id = id,
-        tokenId = tokenId,
-        txId = txid,
-        amount = amount,
-        timestamp = timestamp,
-        ttlMillis = ttlMillis,
-    )
-
     fun PendingTransactionLocal.toEntity(): PendingTransactionEntity = PendingTransactionEntity(
         id = id,
         tokenId = tokenId,

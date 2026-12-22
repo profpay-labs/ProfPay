@@ -39,6 +39,4 @@ interface TransactionLocalRepository {
     suspend fun markAsUnprocessed(transactionId: Long)
 
     suspend fun markAsUnprocessedByTxId(txId: String)
-
-    suspend fun deleteByTxId(txId: String)
 }

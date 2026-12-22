@@ -39,7 +39,9 @@ class IncomingPushStorageTest {
             migrations.createDatabase(name, 10).use { sql ->
                 sql.execSQL("INSERT INTO shown_notifications (eventId) VALUES (?)", arrayOf(oldKey))
             }
-            migrations.runMigrationsAndValidate(name, 11, true, INCOMING_PUSH_MIGRATION).close()
+            migrations.runMigrationsAndValidate(
+                name, 12, true, INCOMING_PUSH_MIGRATION, BALANCE_RETRY_MIGRATION,
+            ).close()
 
             val id = withDatabase(name) { db ->
                 val pushes = db.getIncomingPushDao()

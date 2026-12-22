@@ -183,6 +183,7 @@ class ConfirmedTransferSourcesTest {
     @Test
     fun reserveAndWalletHistoryBothKeepTheirIdsOnTronConfirmation() = runTest {
         seedWallet()
+        db.getAddressDao().insert(AddressEntity(null, WALLET_ID, "Tron", "cell", "public-cell", false, 1, 1))
         val other = addWallet(8, "second-wallet")
         db.getCentralAddressDao().insertNewCentralAddress(CentralAddressEntity("reserve", "public-reserve", ""))
         Mockito.`when`(reserves.observeSummary()).thenReturn(flowOf(CentralAddressSummary("reserve", BigInteger.ZERO, false)))
@@ -241,7 +242,8 @@ class ConfirmedTransferSourcesTest {
         assertEquals(reserveId, dao.events(event.txId, 0).single().transactionId)
         assertTrue(db.getPendingTransactionDao().pendingTransactionIsExistsByTxId(event.txId))
         assertTrue(db.getAutomaticAmlJobDao().jobs(WALLET_ID, 100).isEmpty())
-        Mockito.verify(activation).activate(null)
+        assertEquals(listOf("cell"), db.getAddressActivationDao().queued("reserve"))
+        Mockito.verify(activation).resume()
     }
 
     @Test

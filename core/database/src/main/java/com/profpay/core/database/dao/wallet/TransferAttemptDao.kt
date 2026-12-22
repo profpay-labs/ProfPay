@@ -65,7 +65,12 @@ interface TransferAttemptDao {
               )""")
     suspend fun recordPartial(requestId: String, code: Int, outcome: String)
 
-    @Query("""UPDATE transactions SET status_code = :code, status = :label
-              WHERE tx_id = :txId AND status_code = 0 AND event_key = ''""")
+    @Query(
+        """
+        UPDATE transactions SET status_code = :code, status = :label
+        WHERE tx_id = :txId AND event_key = ''
+            AND (status_code = 0 OR (status_code = 3 AND status = 'Unknown'))
+        """,
+    )
     suspend fun finishPending(txId: String, code: Int, label: String)
 }

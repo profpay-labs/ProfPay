@@ -14,8 +14,6 @@ import com.profpay.data.transfer.api.ActivationResult
 import com.profpay.data.transfer.api.ReserveApi
 import com.profpay.domain.user.repository.local.ProfileLocalRepository
 import com.profpay.domain.wallet.model.local.CentralAddressLocal
-import com.profpay.domain.wallet.model.local.WalletAddressLocal
-import com.profpay.domain.wallet.repository.local.AddressLocalRepository
 import com.profpay.domain.wallet.repository.local.CentralAddressLocalRepository
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -59,6 +57,7 @@ class SotActivationTest {
         every { db.getAddressActivationDao() } returns dao
         coEvery { dao.find("reserve") } returns null
         coEvery { dao.queued("reserve") } returns listOf("cell")
+        coEvery { dao.isWalletCell("cell") } returns true
         every { factory.createAuthenticatedApi(ReserveApi::class.java) } returns api
         every { tron.transactions } returns transactions
     }
@@ -75,7 +74,7 @@ class SotActivationTest {
         every { transactions.activationCanBeReleased("other", 120_000L) } returns false
 
         val activation = SotActivation(
-            db, auth, mockk(), central, tron, profiles, factory, StandardTestDispatcher(testScheduler),
+            db, auth, central, tron, profiles, factory, StandardTestDispatcher(testScheduler),
         )
         activation.resume()
 
@@ -94,17 +93,15 @@ class SotActivationTest {
         every { tron.addressUtilities } returns chain
         every { chain.getTrxBalance("reserve") } returns BigInteger.valueOf(10_000_000)
         coEvery { chain.isAddressActivatedOnSolidChain("cell", pending.expiresAt) } returnsMany listOf(null, true)
-        val addresses = mockk<AddressLocalRepository>()
-        coEvery { addresses.getByAddress("cell") } returns WalletAddressLocal(2, 1, "Tron", "cell", "public", false, 1, 7)
         coEvery { dao.finishRequest("reserve", "cell") } returns Unit
         val dispatcher = StandardTestDispatcher(testScheduler)
 
-        SotActivation(db, auth, addresses, central, tron, profiles, factory, dispatcher).resume()
+        SotActivation(db, auth, central, tron, profiles, factory, dispatcher).resume()
 
         coVerify(exactly = 0) { dao.finishRequest(any(), any()) }
         verify(exactly = 0) { transactions.broadcastSignedTrx(any()) }
 
-        SotActivation(db, auth, addresses, central, tron, profiles, factory, dispatcher).resume()
+        SotActivation(db, auth, central, tron, profiles, factory, dispatcher).resume()
 
         coVerify(exactly = 1) { dao.finishRequest("reserve", "cell") }
         coVerify(exactly = 0) { api.activation(match { it.next != null }) }
@@ -117,7 +114,7 @@ class SotActivationTest {
         coEvery { api.activation(any()) } throws IOException()
 
         val activation = SotActivation(
-            db, auth, mockk(), central, tron, profiles, factory, StandardTestDispatcher(testScheduler),
+            db, auth, central, tron, profiles, factory, StandardTestDispatcher(testScheduler),
         )
         activation.resume()
 
