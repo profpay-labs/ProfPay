@@ -17,6 +17,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
@@ -33,30 +34,35 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.toRoute
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.RGBLuminanceSource
 import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
 import com.profpay.core.tron.impl.AddressUtilitiesImpl
+import com.profpay.core.ui.components.layout.CustomScaffoldWallet
 import com.profpay.domain.wallet.model.local.WalletAddressLocal
 import com.profpay.domain.wallet.repository.local.AddressLocalRepository
 import com.profpay.domain.wallet.repository.local.WalletProfileLocalRepository
+import com.profpay.feature.wallet.presentation.components.share.receiveShareIntent
+import com.profpay.feature.wallet.presentation.navigation.WalletReceive
+import com.profpay.feature.wallet.presentation.receive.ReceiveScreen
+import com.profpay.feature.wallet.presentation.receive.ReceiveState
+import com.profpay.feature.wallet.presentation.receive.ReceiveViewModel
+import com.profpay.feature.wallet.presentation.receive.WalletReceiveRoute
 import com.profpay.wallet.R
+import com.profpay.wallet.presentation.navigation.BottomBarTab
+import com.profpay.wallet.presentation.navigation.WalletBottomBar
 import com.profpay.wallet.presentation.ui.components.custom.LocalBottomPadding
-import com.profpay.wallet.presentation.ui.feature.wallet.receiveFromWalletSots.ReceiveContent
-import com.profpay.wallet.presentation.ui.navigation.BottomBarTab
-import com.profpay.wallet.presentation.ui.navigation.Route
-import com.profpay.wallet.presentation.ui.navigation.WalletBottomBar
 import com.profpay.wallet.presentation.ui.theme.WalletNavigationBottomBarTheme
-import com.profpay.wallet.presentation.viewmodel.wallet.ReceiveState
-import com.profpay.wallet.presentation.viewmodel.wallet.ReceiveViewModel
+import java.io.File
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -64,7 +70,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.mockito.Mockito
-import java.io.File
 
 class ReceiveTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
@@ -160,7 +165,7 @@ class ReceiveTest {
     @Test
     fun narrowScreenKeepsCodeReadableAndActionsReachable() {
         state = ReceiveState.Ready(cell, "Кошелёк с очень длинным названием в одну строку", "USDT")
-        show(Modifier.size(320.dp, 600.dp))
+        show(Modifier.size(320.dp, 600.dp), fontScale = 1.3f)
         waitForCode()
 
         assertCode(compose.onNodeWithContentDescription("QR-код адреса"), cell.address)
@@ -235,29 +240,44 @@ class ReceiveTest {
         compose.setContent {
             WalletNavigationBottomBarTheme(compose.activity, dark) {
                 val controller = rememberNavController()
-                NavHost(controller, startDestination = Route.WalletReceive(cell.id, "USDT")) {
-                    composable<Route.WalletReceive> {
+                NavHost(controller, startDestination = WalletReceive(cell.id, "USDT")) {
+                    composable<WalletReceive> { entry ->
+                        val route = entry.toRoute<WalletReceive>()
                         val model = viewModel {
-                            ReceiveViewModel(createSavedStateHandle(), addresses, wallets, AddressUtilitiesImpl())
+                            ReceiveViewModel(route.addressId, route.tokenName, addresses, wallets, AddressUtilitiesImpl())
                         }
-                        ReceiveFromWalletSotsScreen(goToBack = {}, viewModel = model)
+
+                        WalletReceiveRoute(
+                            addressId = route.addressId,
+                            tokenName = route.tokenName,
+                            onBack = { controller.navigateUp() },
+                            viewModel = model,
+                        )
                     }
                 }
             }
         }
     }
 
-    private fun show(modifier: Modifier = Modifier) {
+    private fun show(modifier: Modifier = Modifier, fontScale: Float = 1f) {
         compose.setContent {
             WalletNavigationBottomBarTheme(compose.activity, dark) {
+                val density = Density(LocalDensity.current.density, fontScale)
+
                 Scaffold(modifier.testTag("wallet"), bottomBar = { WalletBottomBar(BottomBarTab.Profile) {} }) { padding ->
-                    CompositionLocalProvider(LocalBottomPadding provides padding.calculateBottomPadding().value) {
-                        ReceiveContent(
-                            state = state,
-                            onBack = { back = true },
-                            onCopy = { copied = it },
-                            onShare = { address, token -> shared = receiveShareIntent(address, token) },
-                        )
+                    CompositionLocalProvider(
+                        LocalBottomPadding provides padding.calculateBottomPadding().value,
+                        LocalDensity provides density,
+                    ) {
+                        CustomScaffoldWallet(headerHeight = 560.dp) { bottomPadding ->
+                            ReceiveScreen(
+                                state = state,
+                                bottomPadding = bottomPadding.dp,
+                                onBack = { back = true },
+                                onCopy = { copied = it },
+                                onShare = { address, token -> shared = receiveShareIntent(address, token) },
+                            )
+                        }
                     }
                 }
             }

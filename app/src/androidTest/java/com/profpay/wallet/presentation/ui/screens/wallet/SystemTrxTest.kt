@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.captureToImage
@@ -37,12 +38,14 @@ import com.google.zxing.BinaryBitmap
 import com.google.zxing.RGBLuminanceSource
 import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
+import com.profpay.core.ui.components.layout.CustomScaffoldWallet
+import com.profpay.core.ui.components.navigation.CustomTopAppBar
+import com.profpay.feature.wallet.R
+import com.profpay.feature.wallet.presentation.systemtrx.SystemTrxBackupMode
+import com.profpay.feature.wallet.presentation.systemtrx.SystemTrxScreen
+import com.profpay.wallet.presentation.navigation.BottomBarTab
+import com.profpay.wallet.presentation.navigation.WalletBottomBar
 import com.profpay.wallet.presentation.ui.components.custom.LocalBottomPadding
-import com.profpay.wallet.presentation.ui.feature.wallet.walletSystemTRX.BackupMode
-import com.profpay.wallet.presentation.ui.feature.wallet.walletSystemTRX.SystemTrxBackup
-import com.profpay.wallet.presentation.ui.feature.wallet.walletSystemTRX.SystemTrxContent
-import com.profpay.wallet.presentation.ui.navigation.BottomBarTab
-import com.profpay.wallet.presentation.ui.navigation.WalletBottomBar
 import com.profpay.wallet.presentation.ui.theme.WalletNavigationBottomBarTheme
 import java.io.File
 import org.junit.Assert.assertEquals
@@ -56,7 +59,7 @@ class SystemTrxTest {
     private var address by mutableStateOf("TDemoXgZpXTPkJYmaRRVKPeaYUV91cGyzY")
     private var balance by mutableStateOf(24_006_486.toBigInteger())
     private var dark by mutableStateOf(false)
-    private var backupMode by mutableStateOf<BackupMode?>(null)
+    private var backupMode by mutableStateOf<SystemTrxBackupMode?>(null)
     private var busy by mutableStateOf(false)
     private val events = mutableListOf<String>()
 
@@ -169,7 +172,7 @@ class SystemTrxTest {
 
     @Test
     fun backupActionsKeepTheirPositionsAndRespectBusyState() {
-        backupMode = BackupMode.Available
+        backupMode = SystemTrxBackupMode.Available
         show()
         compose.onNodeWithTag("wallet").performTouchInput { swipeUp() }
 
@@ -201,7 +204,7 @@ class SystemTrxTest {
 
     @Test
     fun missingKeyKeepsHistoryAndRestoreAvailableAndNeverOffersReplacement() {
-        backupMode = BackupMode.KeyUnavailable
+        backupMode = SystemTrxBackupMode.KeyUnavailable
         show(Modifier.size(320.dp, 600.dp), fontScale = 1.3f)
 
         tapAboveNavigation("История операций")
@@ -218,7 +221,7 @@ class SystemTrxTest {
     fun creatingReserveNeedsConfirmationAndClosesIfAnAddressAppears() {
         val original = address
         address = ""
-        backupMode = BackupMode.Missing
+        backupMode = SystemTrxBackupMode.Missing
         show()
 
         val create = compose.onNodeWithText("Создать новый адрес")
@@ -230,14 +233,14 @@ class SystemTrxTest {
         create.performClick()
         compose.runOnIdle {
             address = original
-            backupMode = BackupMode.Available
+            backupMode = SystemTrxBackupMode.Available
         }
         compose.onNodeWithText("Создать").assertDoesNotExist()
 
         compose.runOnIdle {
             assertTrue(events.isEmpty())
             address = ""
-            backupMode = BackupMode.Missing
+            backupMode = SystemTrxBackupMode.Missing
         }
         create.performClick()
         compose.onNodeWithText("Создать").performClick()
@@ -253,27 +256,33 @@ class SystemTrxTest {
                         LocalBottomPadding provides padding.calculateBottomPadding().value,
                         LocalDensity provides Density(LocalDensity.current.density, fontScale),
                     ) {
-                        SystemTrxContent(
-                            address = address,
-                            balanceSun = balance,
-                            backupActions = backupMode?.let { mode ->
-                                @Composable {
-                                    SystemTrxBackup(
-                                        mode = mode,
-                                        enabled = !busy,
-                                        onSave = { events += "save" },
-                                        onOpen = { events += "open" },
-                                        onCreate = { events += "create" },
+                        CustomScaffoldWallet { bottomPadding ->
+                            SystemTrxScreen(
+                                address = address,
+                                balanceSun = balance,
+                                bottomPadding = bottomPadding.dp,
+                                backupMode = backupMode,
+                                backupEnabled = !busy,
+                                onSaveBackup = { events += "save" },
+                                onOpenBackup = { events += "open" },
+                                onCreate = { events += "create" },
+                                onHistory = { events += "history" },
+                                onReissue = if (backupMode == SystemTrxBackupMode.KeyUnavailable) {
+                                    null
+                                } else {
+                                    { events += "reissue" }
+                                },
+                                onCopy = { events += "copy:$it" },
+                                onShare = { events += "share:$it" },
+                                header = { actions ->
+                                    CustomTopAppBar(
+                                        title = stringResource(R.string.system_trx_title),
+                                        goToBack = { events += "back" },
+                                        actions = actions,
                                     )
-                                }
-                            },
-                            onBack = { events += "back" },
-                            onHistory = { events += "history" },
-                            canReissue = backupMode != BackupMode.KeyUnavailable,
-                            onReissue = { events += "reissue" },
-                            onCopy = { events += "copy:$it" },
-                            onShare = { events += "share:$it" },
-                        )
+                                },
+                            )
+                        }
                     }
                 }
             }

@@ -3,7 +3,7 @@ package com.profpay.wallet.notification
 import android.content.Intent
 import androidx.lifecycle.ViewModel
 import com.profpay.core.security.lock.AppLockManager
-import com.profpay.wallet.presentation.ui.navigation.Route
+import com.profpay.domain.transfer.repository.NotificationOperationLookup
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -12,7 +12,7 @@ import kotlinx.coroutines.flow.combine
 
 @HiltViewModel
 class NotificationOpenViewModel @Inject internal constructor(
-    private val notifications: NotificationRepository,
+    private val notifications: NotificationOperationLookup,
     private val lock: AppLockManager,
 ) : ViewModel() {
     private class Tap(val key: String)
@@ -34,7 +34,7 @@ class NotificationOpenViewModel @Inject internal constructor(
         pending.value = null
     }
 
-    suspend fun openWhenUnlocked(open: (Route) -> Unit) {
+    internal suspend fun openWhenUnlocked(open: (NotificationTarget) -> Unit) {
         // При блокировке отменяем ожидание Room. Нажатие остаётся в памяти до успешного входа.
         combine(pending, lock.unlockedSession, ::Pair).collectLatest { (tap, session) ->
             if (tap == null || session == null) return@collectLatest
@@ -47,21 +47,21 @@ class NotificationOpenViewModel @Inject internal constructor(
         }
     }
 
-    private suspend fun resolve(key: String): Route? {
+    private suspend fun resolve(key: String): NotificationTarget? {
         // MainActivity экспортирована. Разрешаем только события, зарегистрированные этим профилем.
-        if (!notifications.wasShown(key)) return null
+        if (!notifications.isRecorded(key)) return null
 
         val type = key.substringBefore(':')
         val value = key.substringAfter(':')
 
         return when (type) {
-            "login" -> Route.SettingsDevices()
-            "deal" -> Route.SmartContractList(value.substringBefore(':').toLongOrNull())
-            "contract", "contract-error" -> Route.SmartContractList()
+            "login" -> NotificationTarget.Devices
+            "deal" -> NotificationTarget.Contract(value.substringBefore(':').toLongOrNull())
+            "contract", "contract-error" -> NotificationTarget.Contract()
             "aml-ok", "aml-error", "aml-auto" -> transfer(key, value.substringBefore(':'), aml = true)
             "transfer-ok", "transfer-error" -> transfer(key, value)
             "operation" -> when (value.substringBefore(':')) {
-                "CONTRACT_DEPLOY", "CONTRACT_CALL" -> Route.SmartContractList()
+                "CONTRACT_DEPLOY", "CONTRACT_CALL" -> NotificationTarget.Contract()
                 "AML_CHECK" -> transfer(key, value.substringAfterLast(':'), aml = true)
                 else -> transfer(key, value.substringAfterLast(':'))
             }
@@ -70,14 +70,19 @@ class NotificationOpenViewModel @Inject internal constructor(
         }
     }
 
-    private suspend fun transfer(key: String, txId: String, eventKey: String? = null, aml: Boolean = false): Route {
+    private suspend fun transfer(
+        key: String,
+        txId: String,
+        eventKey: String? = null,
+        aml: Boolean = false,
+    ): NotificationTarget {
         val operation = notifications.awaitTransfer(key, txId, incoming = eventKey != null || aml, eventKey = eventKey)
-            ?: return Route.WalletDetails
+            ?: return NotificationTarget.WalletHistory
 
         return if (operation.systemTrx) {
-            Route.CentralAddressTransactionHistory(operation.id)
+            NotificationTarget.SystemTrxTransfer(operation.id)
         } else {
-            Route.TransactionDetails(operation.id, focusAml = aml)
+            NotificationTarget.Transfer(operation.id, focusAml = aml)
         }
     }
 }

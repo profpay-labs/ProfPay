@@ -1,7 +1,6 @@
 package com.profpay.wallet.workers
 
 import android.content.Context
-import android.util.Log
 import androidx.hilt.work.HiltWorker
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
@@ -12,33 +11,23 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
-import com.profpay.core.common.WalletSpace
-import com.profpay.wallet.notification.IncomingPushQueue
+import com.profpay.domain.transfer.usecase.ProcessIncomingPushes
 import dagger.Lazy
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
-import kotlinx.coroutines.CancellationException
 
 @HiltWorker
 class IncomingPushWorker @AssistedInject constructor(
     @Assisted context: Context,
     @Assisted parameters: WorkerParameters,
-    private val queue: IncomingPushQueue,
+    private val processPushes: ProcessIncomingPushes,
 ) : CoroutineWorker(context, parameters) {
-    override suspend fun doWork(): Result {
-        if (WalletSpace.current != WalletSpace.Primary) return Result.success()
-
-        return try {
-            if (queue.drain()) Result.retry() else Result.success()
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: Exception) {
-            Log.w("IncomingPush", "Очередь временно недоступна (${error.javaClass.simpleName})")
-            Result.retry()
+    override suspend fun doWork(): Result =
+        runWorkerPass("IncomingPush", "Очередь временно недоступна") {
+            processPushes()
         }
-    }
 }
 
 class IncomingPushScheduler @Inject constructor(private val work: Lazy<WorkManager>) {

@@ -10,6 +10,7 @@ import com.profpay.core.database.entities.wallet.TransactionType
 import com.profpay.core.security.KeystoreCryptoManager
 import com.profpay.core.tron.impl.AddressUtilitiesImpl
 import com.profpay.data.user.repository.local.ProfileRepositoryImpl
+import com.profpay.data.wallet.operation.ReplaceSotOperation
 import com.profpay.data.wallet.repository.WalletCreationRepositoryImpl
 import com.profpay.data.wallet.repository.local.AddressLocalRepositoryImpl
 import com.profpay.data.wallet.repository.local.WalletProfileLocalRepositoryImpl
@@ -23,7 +24,10 @@ import com.profpay.domain.wallet.model.WalletDataResult
 import com.profpay.domain.wallet.model.local.WalletAddressLocal
 import com.profpay.domain.wallet.repository.WalletCreationRepository
 import com.profpay.domain.wallet.repository.WalletRepository
-import com.profpay.wallet.wallet.ReplaceSot
+import com.profpay.domain.wallet.usecase.ReplaceSot
+import java.math.BigInteger
+import java.net.SocketTimeoutException
+import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -32,9 +36,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.mockito.Mockito
-import java.math.BigInteger
-import java.net.SocketTimeoutException
-import java.util.UUID
 
 class SotReplacementStorageTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
@@ -112,7 +113,7 @@ class SotReplacementStorageTest {
         val selection = Mockito.mock(ActiveWalletManager::class.java)
         Mockito.`when`(selection.activeWalletId).thenReturn(wallet.old.walletId)
 
-        return ReplaceSot(
+        return ReplaceSotOperation(
             addresses, profiles, WalletProfileLocalRepositoryImpl(db.getWalletProfileDao()),
             selection, remote, creation, history, crypto, tron, Dispatchers.IO,
         )

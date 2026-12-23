@@ -11,25 +11,32 @@ import com.profpay.core.database.dao.wallet.WalletSyncDao
 import com.profpay.core.database.entities.ProfileEntity
 import com.profpay.core.database.entities.wallet.AddressEntity
 import com.profpay.core.database.entities.wallet.AutomaticAmlJob
+import com.profpay.core.database.entities.wallet.ShownNotification
+import com.profpay.core.database.notification.NotificationDelivery
 import com.profpay.core.network.auth.WalletAuthProvider
 import com.profpay.core.security.lock.AppLockManager
+import com.profpay.core.security.privacy.EmergencyPrivacy
+import com.profpay.data.aml.service.AutomaticAmlQueue
+import com.profpay.data.config.repository.AutoAmlPreferences
+import com.profpay.data.config.repository.AutoAmlSettingsRepositoryImpl
 import com.profpay.domain.aml.exception.AmlError
 import com.profpay.domain.aml.model.AmlReport
 import com.profpay.domain.aml.model.AmlStatus
 import com.profpay.domain.aml.usecase.AmlPaymentOutcome
 import com.profpay.domain.aml.usecase.GetAmlReportUseCase
 import com.profpay.domain.aml.usecase.PayAmlReport
+import com.profpay.domain.security.repository.WalletPrivacy
 import com.profpay.domain.wallet.ActiveWalletManager
-import com.profpay.wallet.PrefKeys
-import com.profpay.wallet.R
 import com.profpay.wallet.notification.NotificationUtils
-import com.profpay.wallet.security.EmergencyPrivacy
+import com.profpay.wallet.notification.WalletQueueNotifications
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkObject
 import io.mockk.unmockkObject
+import io.mockk.verify
+import java.io.IOException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.AfterEach
@@ -68,9 +75,8 @@ class AutomaticAmlQueueTest {
     fun setUp() {
         mockkObject(EmergencyPrivacy, NotificationUtils)
         every { EmergencyPrivacy.active(context) } returns false
-        every { context.getString(R.string.preference_file_key) } returns "wallet-settings"
-        every { context.getSharedPreferences("wallet-settings", Context.MODE_PRIVATE) } returns preferences
-        every { preferences.getBoolean(PrefKeys.AUTO_CHECK_AML, true) } returns true
+        every { preferences.registerOnSharedPreferenceChangeListener(any()) } returns Unit
+        every { preferences.getBoolean(AutoAmlPreferences.ENABLED_KEY, true) } returns true
         every { database.getAutomaticAmlJobDao() } returns jobs
         every { database.getProfileDao() } returns profiles
         every { database.getAddressDao() } returns addresses
@@ -78,6 +84,7 @@ class AutomaticAmlQueueTest {
         every { database.getWalletSyncDao() } returns sync
         every { NotificationUtils.showNotification(any(), any(), any(), any(), any(), any()) } returns true
         coEvery { sync.claim(any()) } returns 1L
+        coEvery { sync.acknowledgeNotification(any()) } returns Unit
         coEvery { pendingPayments.blockingPayment(job.txId, job.address, job.token) } returns null
         coEvery { pendingPayments.markAutomaticSubmissionStarted(job.txId, job.address, job.token) } answers {
             stored = stored?.copy(submissionStarted = true)
@@ -156,13 +163,49 @@ class AutomaticAmlQueueTest {
     }
 
     @Test
+    fun readyReportReusesTheNotificationTagAfterTheDeliveryAcknowledgementFails() = runTest {
+        val key = "aml-ok:${job.txId}:${job.address}:${job.token}"
+        var savedNotice: ShownNotification? = null
+        var loseAcknowledgement = true
+        stored = job.copy(submissionStarted = true)
+        coEvery { reports(job.userId, job.address, job.txId, job.token, any(), any(), any()) } returns
+            Result.success(AmlReport(1L, "report", 11.0, AmlStatus.SUCCESS, emptyList(), 1L))
+        coEvery { sync.claim(any()) } answers {
+            if (savedNotice == null) {
+                savedNotice = firstArg()
+                1L
+            } else {
+                -1L
+            }
+        }
+        coEvery { sync.shownNotification(key) } answers { savedNotice }
+        coEvery { sync.acknowledgeNotification(key) } answers {
+            if (loseAcknowledgement) throw IOException("Delivery acknowledgement failed")
+
+            savedNotice = savedNotice?.copy(pendingDeliveryId = null)
+        }
+
+        assertTrue(runCatching { drain() }.exceptionOrNull() is IOException)
+        val firstTag = checkNotNull(savedNotice?.pendingDeliveryId)
+        loseAcknowledgement = false
+        assertFalse(drain())
+
+        assertNull(stored)
+        assertNull(savedNotice?.pendingDeliveryId)
+        verify(exactly = 2) {
+            NotificationUtils.showNotification(context, any(), any(), any(), key, firstTag)
+        }
+        coVerify(exactly = 0) { payments.pay(any(), any(), any(), any(), any(), any(), any()) }
+    }
+
+    @Test
     fun observedRemotePaymentRemainsStatusOnlyAcrossNotFoundAndOptOut() = runTest {
         val requestPending = Result.success(AmlReport(0L, "", 0.0, AmlStatus.PENDING, emptyList(), 0L))
         coEvery { reports(job.userId, job.address, job.txId, job.token, any(), any(), any()) } returns requestPending
         assertTrue(drain())
         assertTrue(checkNotNull(stored).submissionStarted)
 
-        every { preferences.getBoolean(PrefKeys.AUTO_CHECK_AML, true) } returns false
+        every { preferences.getBoolean(AutoAmlPreferences.ENABLED_KEY, true) } returns false
         coEvery { reports(job.userId, job.address, job.txId, job.token, any(), any(), any()) } returns
             Result.failure(AmlError.ReportNotFound(job.txId))
         now += 60_000
@@ -213,7 +256,7 @@ class AutomaticAmlQueueTest {
         assertFalse(drain())
 
         every { EmergencyPrivacy.active(context) } returns false
-        every { preferences.getBoolean(PrefKeys.AUTO_CHECK_AML, true) } returns false
+        every { preferences.getBoolean(AutoAmlPreferences.ENABLED_KEY, true) } returns false
         assertFalse(drain())
 
         assertNull(stored)
@@ -248,6 +291,10 @@ class AutomaticAmlQueueTest {
         coVerify(exactly = 0) { payments.pay(any(), any(), any(), any(), any(), any(), any()) }
     }
 
-    private suspend fun drain(): Boolean = AutomaticAmlQueue(context, database, wallets, lock, auth, reports, payments)
-        .drain { now }
+    private suspend fun drain(): Boolean = AutomaticAmlQueue(
+        database, wallets, lock, auth, reports, payments,
+        WalletPrivacy { EmergencyPrivacy.active(context) }, AutoAmlSettingsRepositoryImpl(preferences),
+        NotificationDelivery(database),
+        WalletQueueNotifications(context, mockk(), mockk()),
+    ).drain { now }
 }

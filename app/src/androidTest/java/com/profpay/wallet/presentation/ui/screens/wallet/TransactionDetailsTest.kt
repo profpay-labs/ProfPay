@@ -1,10 +1,9 @@
 package com.profpay.wallet.presentation.ui.screens.wallet
 
 import android.graphics.Bitmap
-import android.graphics.pdf.PdfDocument
-import android.provider.MediaStore
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -26,44 +25,59 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavHostController
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.toRoute
 import androidx.test.platform.app.InstrumentationRegistry
 import com.profpay.core.network.monitor.ConnectionState
+import com.profpay.core.ui.components.connection.ConnectionCapsule
+import com.profpay.core.ui.components.layout.CustomScaffoldWallet
 import com.profpay.domain.aml.model.AmlPaymentQuote
 import com.profpay.domain.aml.model.AmlReport
 import com.profpay.domain.aml.model.AmlSignal
 import com.profpay.domain.aml.model.AmlStatus
 import com.profpay.domain.aml.model.RiskLevel
+import com.profpay.domain.market.model.BinanceSymbol
+import com.profpay.domain.market.repository.ExchangeRatesLocalRepository
 import com.profpay.domain.transfer.model.TransferOutcome
 import com.profpay.domain.wallet.model.Transaction
 import com.profpay.domain.wallet.model.TransactionStatusCode
 import com.profpay.domain.wallet.model.TransactionType
-import com.profpay.wallet.presentation.ui.components.custom.CustomScaffoldWallet
+import com.profpay.domain.wallet.repository.local.TransactionLocalRepository
+import com.profpay.domain.wallet.repository.local.WalletProfileLocalRepository
+import com.profpay.feature.transfer.presentation.details.TXDetailsViewModel
+import com.profpay.feature.transfer.presentation.details.TransactionDetailsRoute
+import com.profpay.feature.transfer.presentation.details.TransactionDetailsScreen
+import com.profpay.feature.transfer.presentation.details.aml.AmlFeeState
+import com.profpay.feature.transfer.presentation.details.aml.AmlSection
+import com.profpay.feature.transfer.presentation.details.aml.AmlUiState
+import com.profpay.feature.transfer.presentation.navigation.TransactionDetails
+import com.profpay.wallet.notification.NotificationTarget
+import com.profpay.wallet.presentation.connection.ConnectionHost
+import com.profpay.wallet.presentation.navigation.BottomBarTab
+import com.profpay.wallet.presentation.navigation.Route
+import com.profpay.wallet.presentation.navigation.WalletBottomBar
+import com.profpay.wallet.presentation.navigation.navigateToNotification
 import com.profpay.wallet.presentation.ui.components.custom.LocalBottomPadding
 import com.profpay.wallet.presentation.ui.components.custom.SuccessCapsuleSpace
 import com.profpay.wallet.presentation.ui.components.custom.WalletMessages
 import com.profpay.wallet.presentation.ui.components.custom.rememberWalletMessages
-import com.profpay.wallet.presentation.ui.connection.ConnectionHost
-import com.profpay.wallet.presentation.ui.feature.wallet.txdetails.TransactionTitle
-import com.profpay.wallet.presentation.ui.feature.wallet.txdetails.aml.AmlSection
-import com.profpay.wallet.presentation.ui.navigation.BottomBarTab
-import com.profpay.wallet.presentation.ui.navigation.WalletBottomBar
-import com.profpay.wallet.presentation.ui.screens.wallet.aml.savePdfToDownloads
 import com.profpay.wallet.presentation.ui.theme.WalletNavigationBottomBarTheme
-import com.profpay.wallet.presentation.viewmodel.wallet.aml.AmlFeeState
-import com.profpay.wallet.presentation.viewmodel.wallet.aml.AmlUiState
-import kotlinx.coroutines.runBlocking
-import org.junit.Assert.assertArrayEquals
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
-import org.junit.Rule
-import org.junit.Test
-import java.io.ByteArrayOutputStream
-import java.util.UUID
 import java.io.File
 import java.math.BigInteger
 import java.time.LocalDateTime
 import java.time.ZoneId
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.mockito.Mockito
 
 class TransactionDetailsTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
@@ -339,53 +353,6 @@ class TransactionDetailsTest {
     }
 
     @Test
-    fun savedPdfMatchesDownloadedBytes() = runBlocking {
-        val context = compose.activity
-        val resolver = context.contentResolver
-        val document = PdfDocument()
-        val bytes = try {
-            val info = PdfDocument.PageInfo.Builder(100, 100, 1).create()
-            document.finishPage(document.startPage(info))
-            ByteArrayOutputStream().also { document.writeTo(it) }.toByteArray()
-        } finally {
-            document.close()
-        }
-
-        assertNull(savePdfToDownloads(context, byteArrayOf(), "empty-test"))
-        val uri = requireNotNull(savePdfToDownloads(context, bytes, "receipt-test"))
-        try {
-            assertEquals("application/pdf", resolver.getType(uri))
-            assertArrayEquals(bytes, resolver.openInputStream(uri)?.use { it.readBytes() })
-        } finally {
-            resolver.delete(uri, null, null)
-        }
-    }
-
-    @Test
-    fun pdfIsDiscardedWhenTheSessionEndsDuringSaving() = runBlocking {
-        val context = compose.activity
-        val id = UUID.randomUUID().toString()
-        var checks = 0
-
-        val uri = savePdfToDownloads(context, byteArrayOf(1, 2, 3), id) {
-            ++checks == 1
-        }
-
-        assertNull(uri)
-        assertEquals(2, checks)
-        val name = MediaStore.Downloads.DISPLAY_NAME
-        context.contentResolver.query(
-            MediaStore.Downloads.EXTERNAL_CONTENT_URI,
-            arrayOf(name),
-            "$name = ?",
-            arrayOf("aml_$id.pdf"),
-            null,
-        ).use { cursor ->
-            assertEquals(0, checkNotNull(cursor).count)
-        }
-    }
-
-    @Test
     fun outgoingTransferKeepsCommissionAndPartialResults() {
         tx = tx.copy(
             type = TransactionType.SEND,
@@ -407,7 +374,65 @@ class TransactionDetailsTest {
         compose.onNodeWithText("Отправлено").assertDoesNotExist()
     }
 
-    private fun render(dark: Boolean = false) {
+    @Test
+    fun focusedEntryRevealsTheAmlReportWithoutManualScrolling() {
+        render(focusAml = true)
+
+        compose.onNodeWithText("Расшифровка").assertIsDisplayed()
+    }
+
+    @Test
+    fun notificationReplacesOpenTransferWithAnotherRecordOfTheSameHash() {
+        val first = tx.copy(receiverAddressId = null)
+        val second = first.copy(id = 2L, amount = BigInteger.valueOf(9))
+        val transactions = Mockito.mock(TransactionLocalRepository::class.java)
+        val wallets = Mockito.mock(WalletProfileLocalRepository::class.java)
+        val rates = Mockito.mock(ExchangeRatesLocalRepository::class.java)
+        Mockito.`when`(transactions.observeById(first.id)).thenReturn(flowOf(first))
+        Mockito.`when`(transactions.observeById(second.id)).thenReturn(flowOf(second))
+        runBlocking {
+            Mockito.`when`(rates.getRate(BinanceSymbol.TRX_USDT.symbol)).thenReturn(0.27)
+        }
+
+        lateinit var navigation: NavHostController
+        compose.setContent {
+            WalletNavigationBottomBarTheme(compose.activity, false) {
+                val controller = rememberNavController()
+                SideEffect { navigation = controller }
+
+                NavHost(controller, startDestination = Route.WalletDetails) {
+                    composable<Route.WalletDetails> { Text("Кошелёк") }
+
+                    composable<TransactionDetails> { entry ->
+                        val route = entry.toRoute<TransactionDetails>()
+                        val details = viewModel {
+                            TXDetailsViewModel(
+                                wallets, transactions, rates, Dispatchers.IO, route.transactionId, route.focusAml,
+                            )
+                        }
+
+                        TransactionDetailsRoute(
+                            transactionId = route.transactionId,
+                            focusAml = route.focusAml,
+                            goToBack = { controller.navigateUp() },
+                            viewModel = details,
+                        )
+                    }
+                }
+            }
+        }
+
+        compose.runOnIdle { navigation.navigate(TransactionDetails(first.id)) }
+        compose.waitUntil(5_000) { compose.onNodeWithText("+0,000001 TRX").isDisplayed() }
+
+        compose.runOnIdle { navigation.navigateToNotification(NotificationTarget.Transfer(second.id)) }
+        compose.waitUntil(5_000) { compose.onNodeWithText("+0,000009 TRX").isDisplayed() }
+
+        compose.runOnIdle { assertTrue(navigation.popBackStack()) }
+        compose.onNodeWithText("Кошелёк").assertIsDisplayed()
+    }
+
+    private fun render(dark: Boolean = false, focusAml: Boolean = false) {
         compose.setContent {
             WalletNavigationBottomBarTheme(compose.activity, dark) {
                 ConnectionHost(connection, {}) {
@@ -417,12 +442,15 @@ class TransactionDetailsTest {
                             SideEffect { messages = host }
 
                             CustomScaffoldWallet(headerHeight = 310.dp, messages = host) { bottom ->
-                                TransactionTitle {}
-                                SuccessCapsuleSpace()
-                                TransactionDetailsContent(
+                                TransactionDetailsScreen(
                                     tx = tx,
                                     walletName = "Wallet 1",
                                     trxRate = 0.27,
+                                    onBack = {},
+                                    focusAml = focusAml,
+                                    hasConnectionIssue = connection.issue != null,
+                                    connectionIndicator = { ConnectionCapsule(it, compact = true) },
+                                    notice = { SuccessCapsuleSpace() },
                                     onCopy = { copied = it },
                                     onExplore = { url = it },
                                     bottomPadding = bottom.dp,

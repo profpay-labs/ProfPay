@@ -1,0 +1,36 @@
+<resources>
+    <string name="home_send">Отправить</string>
+    <string name="home_select_asset">Выберите актив</string>
+    <string name="home_empty_assets">Нет доступных средств</string>
+    <string name="home_empty_assets_hint">Пополните кошелёк, чтобы отправить TRX или USDT.</string>
+    <string name="home_refresh_balances">Обновить балансы</string>
+    <string name="home_transaction_time">%1$s, %2$s</string>
+    <string name="home_today">Сегодня</string>
+    <string name="home_yesterday">Вчера</string>
+    <string name="home_empty_history">Операций пока нет</string>
+    <string name="home_retry_history">Повторить загрузку истории</string>
+    <string name="home_pending">В обработке</string>
+    <string name="home_failed">Ошибка</string>
+    <string name="home_unknown_status">Статус неизвестен</string>
+    <string name="home_received">Получено</string>
+    <string name="home_sent">Отправлено</string>
+    <string name="home_between_cells">Между сотами</string>
+    <string name="home_central_address">Центральный адрес</string>
+    <string name="home_contract">Вызов контракта</string>
+    <string name="home_transaction">Операция</string>
+    <string name="home_balance">Общий баланс</string>
+    <string name="home_show_balance">Показать баланс</string>
+    <string name="home_hide_balance">Скрыть баланс</string>
+    <string name="home_change_period">за 24 ч</string>
+    <string name="home_system_trx">Системный TRX</string>
+    <string name="home_sync_history">История</string>
+    <string name="home_sync_balances">Балансы</string>
+    <string name="home_sync_failed_with_time">%1$s · Не обновлено · %2$s</string>
+    <string name="home_sync_failed">%1$s · Не обновлено</string>
+    <string name="home_sync_with_time">%1$s · %2$s</string>
+    <string name="home_sync_pending">%1$s · Ожидает обновления</string>
+    <string name="home_assets">Активы</string>
+    <string name="home_recent_transactions">Последние операции</string>
+    <string name="home_all">Все</string>
+    <string name="home_history_title">История операций</string>
+</resources>

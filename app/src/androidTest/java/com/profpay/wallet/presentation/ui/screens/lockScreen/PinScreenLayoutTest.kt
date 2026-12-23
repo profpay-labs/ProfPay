@@ -13,6 +13,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.asAndroidBitmap
@@ -32,20 +33,21 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.profpay.core.security.lock.AppLockManager
 import com.profpay.domain.security.repository.PinManager
 import com.profpay.domain.security.repository.PinMatch
-import com.profpay.wallet.presentation.ui.navigation.SessionGate
+import com.profpay.feature.auth.presentation.SessionGate
+import com.profpay.feature.auth.presentation.components.PinScreenLayout
+import com.profpay.feature.auth.presentation.model.LockState
+import com.profpay.feature.auth.presentation.setup.CreateLockScreen
+import com.profpay.feature.auth.presentation.unlock.LockScreen
 import com.profpay.wallet.presentation.ui.theme.WalletNavigationBottomBarTheme
-import com.profpay.wallet.presentation.viewmodel.pinlock.LockState
-import com.profpay.wallet.presentation.viewmodel.pinlock.PinLockViewModel
-import kotlinx.coroutines.Dispatchers
+import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.random.Random
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
-import java.io.File
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
-import kotlin.random.Random
 
 class PinScreenLayoutTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
@@ -139,7 +141,7 @@ class PinScreenLayoutTest {
     fun creationAllowsEditingFirstEntryAndRetryingConfirmation() {
         val store = MemoryPinManager()
         val lock = AppLockManager(store)
-        val viewModel = PinLockViewModel(store, lock, Dispatchers.Main.immediate)
+        val viewModel = testPinLockViewModel(store, lock)
         compose.runOnIdle { viewModel.onForeground(0L, deviceUnlocked = true) }
         var completed = 0
 
@@ -183,11 +185,70 @@ class PinScreenLayoutTest {
     }
 
     @Test
+    fun changingPinRequiresTheCurrentPinAndOnlyTheNewPinUnlocksAfterRelock() {
+        val original = List(4) { Random.nextInt(10) }
+        val replacement = original.dropLast(1) + (original.last() + 1) % 10
+        val store = MemoryPinManager(original.joinToString(""))
+        val lock = AppLockManager(store)
+        val currentPin = testPinLockViewModel(store, lock)
+        val newPin = testPinLockViewModel(store, lock)
+        val unlock = testPinLockViewModel(store, lock)
+        var verified by mutableStateOf(false)
+        var changed by mutableStateOf(false)
+        var relocked by mutableStateOf(false)
+        var unlocked = false
+
+        compose.runOnIdle { lock.unlock() }
+        compose.setContent {
+            WalletNavigationBottomBarTheme(compose.activity, true) {
+                when {
+                    relocked -> LockScreen(toNavigate = { unlocked = true }, viewModel = unlock)
+                    changed -> Text("PIN-код изменён")
+                    verified -> CreateLockScreen(toNavigate = { changed = true }, viewModel = newPin, goingBack = true)
+                    else -> LockScreen(toNavigate = { verified = true }, viewModel = currentPin, goingBack = true)
+                }
+            }
+        }
+
+        compose.onNodeWithText("Текущий\nPIN-код").assertIsDisplayed()
+        enter(replacement)
+        compose.mainClock.advanceTimeBy(320)
+        compose.onNodeWithContentDescription("Ошибка ввода PIN-кода").assertIsDisplayed()
+
+        enter(original)
+        compose.mainClock.advanceTimeBy(320)
+        compose.onNodeWithText("Новый\nPIN-код").assertIsDisplayed()
+
+        enter(replacement)
+        enter(replacement)
+        compose.mainClock.advanceTimeBy(320)
+        compose.onNodeWithText("PIN-код изменён").assertIsDisplayed()
+        compose.runOnIdle {
+            assertFalse(lock.isLocked.value)
+            unlock.onBackground(screenOff = true)
+            unlock.onForeground(0L, deviceUnlocked = true)
+            relocked = true
+        }
+
+        enter(original)
+        compose.mainClock.advanceTimeBy(320)
+        compose.onNodeWithContentDescription("Ошибка ввода PIN-кода").assertIsDisplayed()
+        compose.runOnIdle { assertTrue(lock.isLocked.value) }
+
+        enter(replacement)
+        compose.mainClock.advanceTimeBy(320)
+        compose.runOnIdle {
+            assertTrue(unlocked)
+            assertFalse(lock.isLocked.value)
+        }
+    }
+
+    @Test
     fun incorrectPinStaysLockedAndRetrySucceedsOnce() {
         val digits = List(4) { Random.nextInt(10) }
         val store = MemoryPinManager(digits.joinToString(""))
         val lock = AppLockManager(store)
-        val viewModel = PinLockViewModel(store, lock, Dispatchers.Main.immediate)
+        val viewModel = testPinLockViewModel(store, lock)
         compose.runOnIdle { viewModel.onForeground(0L, deviceUnlocked = true) }
         var completed = 0
 
@@ -218,7 +279,7 @@ class PinScreenLayoutTest {
         val digits = List(4) { Random.nextInt(10) }
         val store = MemoryPinManager(digits.joinToString(""))
         val lock = AppLockManager(store)
-        val model = PinLockViewModel(store, lock, Dispatchers.Main.immediate)
+        val model = testPinLockViewModel(store, lock)
         var mounted = 0
 
         compose.setContent {

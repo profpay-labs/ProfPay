@@ -12,6 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
@@ -27,22 +28,25 @@ import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
+import com.profpay.core.ui.components.layout.CustomScaffoldWallet
+import com.profpay.core.ui.components.navigation.CustomTopAppBar
 import com.profpay.domain.wallet.model.TransactionStatusCode
 import com.profpay.domain.wallet.model.TransactionSummary
 import com.profpay.domain.wallet.model.TransactionType
+import com.profpay.feature.wallet.R
+import com.profpay.feature.wallet.presentation.systemtrx.history.CentralHistory
+import com.profpay.feature.wallet.presentation.systemtrx.history.CentralHistoryScreen
+import com.profpay.wallet.presentation.navigation.BottomBarTab
+import com.profpay.wallet.presentation.navigation.WalletBottomBar
 import com.profpay.wallet.presentation.ui.components.custom.LocalBottomPadding
-import com.profpay.wallet.presentation.ui.navigation.BottomBarTab
-import com.profpay.wallet.presentation.ui.navigation.WalletBottomBar
 import com.profpay.wallet.presentation.ui.theme.WalletNavigationBottomBarTheme
-import com.profpay.wallet.presentation.viewmodel.wallet.transaction.CentralHistory
-import com.profpay.wallet.presentation.viewmodel.wallet.transaction.centralDays
+import java.io.File
+import java.time.LocalDate
+import java.time.ZoneId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
-import java.io.File
-import java.time.LocalDate
-import java.time.ZoneId
 
 class CentralAddressHistoryTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
@@ -58,7 +62,7 @@ class CentralAddressHistoryTest {
         tx(6, 7, 7, 1, "TMFdPExampleOtherwPDyN"),
     )
     private var history by mutableStateOf(
-        CentralHistory("central", 4_919_770.toBigInteger(), centralDays("central", emptyList(), transfers)),
+        CentralHistory.from("central", 4_919_770.toBigInteger(), emptyList(), transfers),
     )
 
     @Test
@@ -94,7 +98,7 @@ class CentralAddressHistoryTest {
 
         compose.runOnIdle {
             val updates = listOf(tx(7, 12, 18, 123)) + transfers
-            history = history.copy(balanceSun = 9.toBigInteger(), days = centralDays("central", emptyList(), updates))
+            history = CentralHistory.from(history.address, 9.toBigInteger(), emptyList(), updates)
         }
         compose.onNodeWithText("4,91977").assertDoesNotExist()
         compose.onNodeWithText("0,000009").assertDoesNotExist()
@@ -138,7 +142,7 @@ class CentralAddressHistoryTest {
     fun outgoingAndFailedTransfersHaveTheirOwnDirectionAndStatus() {
         val sent = tx(10, 12, 17, 3_000_000).copy(senderAddress = "central", receiverAddress = "TOtherExampleAddress12345")
         val failed = tx(11, 12, 17, 12).copy(statusCode = TransactionStatusCode.FAILED)
-        history = history.copy(days = centralDays("central", listOf(sent), listOf(transfers.first(), failed)))
+        history = CentralHistory.from(history.address, history.balanceSun, listOf(sent), listOf(transfers.first(), failed))
 
         show()
         compose.onNodeWithText("−0,04 TRX").assertIsDisplayed()
@@ -148,12 +152,41 @@ class CentralAddressHistoryTest {
         compose.onNodeWithText("Получатель").assertIsDisplayed()
     }
 
+    @Test
+    fun notificationWaitsForItsLocalIdWhenAnotherTransferHasTheSameHash() {
+        val target = transfers.last()
+        val other = target.copy(
+            transactionId = target.transactionId + 1,
+            senderAddress = "TOtherExampleAddress12345",
+            timestamp = target.timestamp + 1,
+        )
+        val received = transfers.dropLast(1) + other
+        history = CentralHistory.from(history.address, history.balanceSun, emptyList(), received)
+
+        show(initialTransactionId = target.transactionId)
+        compose.onNodeWithText("Детали операции").assertDoesNotExist()
+
+        compose.runOnIdle {
+            history = CentralHistory.from(history.address, history.balanceSun, emptyList(), received + target)
+        }
+
+        compose.onNodeWithText("Детали операции").assertIsDisplayed()
+        compose.onNodeWithText("TMFdP...wPDyN").assertIsDisplayed()
+        compose.onNodeWithText("TOthe...12345").assertDoesNotExist()
+        compose.onNodeWithText("К истории").performClick()
+        compose.onNodeWithText("Детали операции").assertDoesNotExist()
+    }
+
     private fun dates() = listOf("17 декабря", "24 ноября", "21 октября", "7 июля")
         .map { day(it).assertIsDisplayed().fetchSemanticsNode().boundsInRoot }
 
     private fun day(value: String) = compose.onNodeWithContentDescription(value, substring = true)
 
-    private fun show(modifier: Modifier = Modifier, fontScale: Float = 1f) {
+    private fun show(
+        modifier: Modifier = Modifier,
+        fontScale: Float = 1f,
+        initialTransactionId: Long? = null,
+    ) {
         compose.setContent {
             WalletNavigationBottomBarTheme(compose.activity, dark) {
                 Scaffold(modifier.testTag("wallet"), bottomBar = { WalletBottomBar(BottomBarTab.Profile) {} }) { padding ->
@@ -161,7 +194,20 @@ class CentralAddressHistoryTest {
                         LocalBottomPadding provides padding.calculateBottomPadding().value,
                         LocalDensity provides Density(LocalDensity.current.density, fontScale),
                     ) {
-                        CentralAddressContent(history, onBack = { back = true })
+                        CustomScaffoldWallet(headerHeight = 250.dp) { bottomPadding ->
+                            CentralHistoryScreen(
+                                history = history,
+                                bottomPadding = bottomPadding.dp,
+                                initialTransactionId = initialTransactionId,
+                                header = { showNetwork ->
+                                    CustomTopAppBar(
+                                        title = stringResource(R.string.central_history_title),
+                                        goToBack = { back = true },
+                                        showNetwork = showNetwork,
+                                    )
+                                },
+                            )
+                        }
                     }
                 }
             }

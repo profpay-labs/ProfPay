@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.MaterialTheme
@@ -14,10 +13,8 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.toArgb
@@ -47,45 +44,50 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.paging.PagingData
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.test.platform.app.InstrumentationRegistry
+import com.profpay.core.ui.components.layout.CustomScaffoldWallet
 import com.profpay.data.config.repository.ThemeRepositoryImpl
 import com.profpay.domain.transfer.model.SyncFreshness
 import com.profpay.domain.transfer.model.WalletHistoryStatus
 import com.profpay.domain.user.model.DeviceStatus
 import com.profpay.domain.user.model.LoginAlert
 import com.profpay.domain.user.model.PendingProfileDevice
+import com.profpay.domain.wallet.model.TokenType
 import com.profpay.domain.wallet.model.TransactionStatusCode
 import com.profpay.domain.wallet.model.TransactionSummary
 import com.profpay.domain.wallet.model.TransactionType
 import com.profpay.domain.wallet.model.local.TokenLocal
-import com.profpay.wallet.presentation.ui.components.custom.CustomScaffoldWallet
+import com.profpay.feature.home.presentation.HomeContent
+import com.profpay.feature.home.presentation.HomeUiState
+import com.profpay.feature.home.presentation.WalletPortfolio
+import com.profpay.feature.home.presentation.components.WalletHistory
+import com.profpay.feature.settings.presentation.main.SettingsScreen
+import com.profpay.feature.settings.presentation.main.ThemeViewModel
+import com.profpay.feature.settings.presentation.model.ProfileState
+import com.profpay.feature.settings.presentation.model.SettingsTheme
+import com.profpay.feature.settings.presentation.security.devices.notices.LoginWarningContent
+import com.profpay.feature.transfer.presentation.send.SendForm
+import com.profpay.wallet.presentation.navigation.BottomBarTab
+import com.profpay.wallet.presentation.navigation.WalletBottomBar
+import com.profpay.wallet.presentation.navigation.homeConnection
+import com.profpay.wallet.presentation.navigation.settingsFrame
+import com.profpay.wallet.presentation.startup.WalletAppTheme
 import com.profpay.wallet.presentation.ui.components.custom.LocalBottomPadding
-import com.profpay.wallet.presentation.ui.navigation.BottomBarTab
-import com.profpay.wallet.presentation.ui.navigation.WalletBottomBar
-import com.profpay.wallet.presentation.ui.screens.settings.LoginWarningContent
-import com.profpay.wallet.presentation.ui.screens.settings.SettingsContent
-import com.profpay.wallet.presentation.ui.screens.settings.SettingsSecurityScreen
-import com.profpay.wallet.presentation.ui.screens.wallet.SendForm
+import com.profpay.wallet.presentation.ui.screens.settings.TestSettingsSecurityRoute
 import com.profpay.wallet.presentation.ui.theme.WalletNavigationBottomBarTheme
-import com.profpay.wallet.presentation.viewmodel.dto.TokenName
-import com.profpay.wallet.presentation.viewmodel.settings.ProfileState
-import com.profpay.wallet.presentation.viewmodel.settings.ThemeState
-import com.profpay.wallet.presentation.viewmodel.settings.ThemeViewModel
-import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.launch
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotEquals
-import org.junit.Assert.assertTrue
-import org.junit.Rule
-import org.junit.Test
 import java.io.File
 import java.math.BigDecimal
 import java.math.BigInteger
 import java.time.LocalDate
 import java.time.ZoneId
+import kotlinx.coroutines.flow.flowOf
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
 
 class WalletDesignTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
@@ -114,62 +116,42 @@ class WalletDesignTest {
 
         compose.setContent {
             WalletNavigationBottomBarTheme(compose.activity, darkTheme) {
-                val pager = rememberPagerState { 2 }
-                val scope = rememberCoroutineScope()
-                var hidden by remember { mutableStateOf(false) }
-                var showSendAssets by remember { mutableStateOf(false) }
-                val rate = BigDecimal("0.28")
+                val pages = remember(groups) { flowOf(PagingData.from(groups.flatten())) }
                 val tokens = listOf(
                     TokenLocal(addressId = 1, tokenName = "TRX", balance = BigInteger.valueOf(450_000_000)),
                     TokenLocal(addressId = 2, tokenName = "USDT", balance = BigInteger.valueOf(1_158_600_000)),
                 )
-
-                if (showSendAssets) {
-                    SendAssetSheet(
-                        tokens = tokens,
-                        rate = rate,
-                        hidden = hidden,
-                        onDismiss = { showSendAssets = false },
-                        onSelect = { addressId, token -> opened = "$addressId:$token" },
-                    )
-                }
+                val portfolio = WalletPortfolio(
+                    walletName = "Кошелёк 1",
+                    tokens = tokens,
+                    rate = BigDecimal("0.28"),
+                    changes = mapOf("TRX" to 1.84, "USDT" to 0.02),
+                    totalBalance = BigInteger.valueOf(1_284_600_000),
+                    change24h = 0.19,
+                )
 
                 Scaffold(bottomBar = { WalletBottomBar(BottomBarTab.Profile) { opened = it.title } }) { padding ->
                     CompositionLocalProvider(LocalBottomPadding provides padding.calculateBottomPadding().value) {
-                        HorizontalPagerWalletInfoFeature(
-                            modifier = if (showSendAssets) Modifier.blur(1.7.dp) else Modifier,
-                            pagerState = pager,
-                            walletName = "Кошелёк 1",
-                            tokens = tokens,
-                            changes = mapOf("TRX" to 1.84, "USDT" to 0.02),
-                            rate = rate,
-                            recentTransactions = groups.flatten().take(3),
-                            hidden = hidden,
-                            refreshing = false,
+                        HomeContent(
+                            connection = homeConnection(),
+                            pagerState = rememberPagerState { 2 },
+                            state = HomeUiState(
+                                walletId = 1,
+                                portfolio = portfolio,
+                                recentTransactions = groups.first(),
+                                syncStatus = syncStatus,
+                            ),
+                            historyPages = pages,
                             onRefresh = {
                                 refreshes++
                                 true
                             },
-                            onWalletClick = { opened = "wallet" },
-                            onBack = { scope.launch { pager.animateScrollToPage(0) } },
-                            onShowHistory = { scope.launch { pager.animateScrollToPage(1) } },
+                            onSend = { addressId, token -> opened = "$addressId:$token" },
+                            onWallets = { opened = "wallet" },
+                            onSystemTrx = { opened = "system" },
                             onTokenClick = { opened = it },
                             onTransactionClick = { opened = it.toString() },
-                            history = {
-                                val pages = remember(groups) { flowOf(PagingData.from(groups.flatten())) }
-                                WalletHistory(pages.collectAsLazyPagingItems(), 1, rate, hidden) { opened = it.toString() }
-                            },
-                        ) {
-                            WalletInfoCardInfoFeature(
-                                syncStatus,
-                                BigInteger.valueOf(1_284_600_000),
-                                0.19,
-                                { showSendAssets = true },
-                                { opened = "system" },
-                                hidden,
-                                { hidden = !hidden },
-                            )
-                        }
+                        )
                     }
                 }
             }
@@ -295,7 +277,7 @@ class WalletDesignTest {
                     CompositionLocalProvider(LocalBottomPadding provides padding.calculateBottomPadding().value) {
                         CustomScaffoldWallet { bottom ->
                             SendForm(
-                                token = TokenName.USDT,
+                                token = TokenType.USDT,
                                 balance = balance,
                                 address = recipient,
                                 amount = amount,
@@ -368,7 +350,8 @@ class WalletDesignTest {
     fun settingsSwitchThemeAndOpenSecurity() {
         val preferences = compose.activity.getSharedPreferences("wallet-theme-test", Context.MODE_PRIVATE)
         val repository = ThemeRepositoryImpl(preferences)
-        compose.runOnIdle { repository.setTheme(ThemeViewModel.THEME_LIGHT) }
+        val settingsTheme = ThemeViewModel(repository)
+        compose.runOnIdle { settingsTheme.setTheme(SettingsTheme.LIGHT) }
 
         var security by mutableStateOf(false)
         var pinRequested = false
@@ -376,14 +359,9 @@ class WalletDesignTest {
         var barHeight = 0
 
         compose.setContent {
-            val appTheme = viewModel(key = "app") { ThemeViewModel(repository) }
-            val settingsTheme = viewModel(key = "settings") { ThemeViewModel(repository) }
-            val appState by appTheme.state.collectAsStateWithLifecycle()
-            val settingsState by settingsTheme.state.collectAsStateWithLifecycle()
-            val mode = (appState as? ThemeState.Success)?.themeStateResult ?: ThemeViewModel.THEME_SYSTEM
-            val selected = (settingsState as? ThemeState.Success)?.themeStateResult ?: ThemeViewModel.THEME_SYSTEM
+            val storedTheme by repository.themeValue.collectAsStateWithLifecycle()
 
-            WalletNavigationBottomBarTheme(compose.activity, appTheme.isDarkTheme(mode, isSystemInDarkTheme())) {
+            WalletAppTheme(compose.activity, storedTheme) {
                 val color = MaterialTheme.colorScheme.background
                 Scaffold(bottomBar = { WalletBottomBar(BottomBarTab.Settings) {} }) { padding ->
                     val bottom = with(LocalDensity.current) { padding.calculateBottomPadding().roundToPx() }
@@ -394,10 +372,10 @@ class WalletDesignTest {
 
                     CompositionLocalProvider(LocalBottomPadding provides padding.calculateBottomPadding().value) {
                         if (security) {
-                            SettingsSecurityScreen(goToBack = { security = false }, goToLock = { pinRequested = true })
+                            TestSettingsSecurityRoute(goToBack = { security = false }, goToLock = { pinRequested = true })
                         } else {
-                            SettingsContent(
-                                currentTheme = selected,
+                            SettingsScreen(
+                                currentTheme = SettingsTheme.fromStoredValue(storedTheme),
                                 onThemeSelected = settingsTheme::setTheme,
                                 onAccount = {},
                                 onAml = {},
@@ -406,6 +384,9 @@ class WalletDesignTest {
                                 profileState = ProfileState.Loading,
                                 appNotifications = false,
                                 telegramNotifications = false,
+                                autoAml = true,
+                                biometric = true,
+                                frame = settingsFrame(),
                             )
                         }
                     }
@@ -426,8 +407,8 @@ class WalletDesignTest {
         compose.onNodeWithText("Тёмная").performClick()
         compose.onNodeWithText("Тёмная").assertIsDisplayed()
         compose.runOnIdle {
-            assertEquals(ThemeViewModel.THEME_DARK, ThemeRepositoryImpl(preferences).themeValue.value)
-            assertEquals(ThemeViewModel.THEME_DARK, repository.themeValue.value)
+            assertEquals(SettingsTheme.DARK, SettingsTheme.fromStoredValue(ThemeRepositoryImpl(preferences).themeValue.value))
+            assertEquals(SettingsTheme.DARK, SettingsTheme.fromStoredValue(repository.themeValue.value))
             assertNotEquals(lightBackground, background)
         }
         val darkBackground = background
@@ -447,7 +428,7 @@ class WalletDesignTest {
         compose.runOnIdle {
             val nightMode = compose.activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
             val expected = if (nightMode == Configuration.UI_MODE_NIGHT_YES) darkBackground else lightBackground
-            assertEquals(ThemeViewModel.THEME_SYSTEM, repository.themeValue.value)
+            assertEquals(SettingsTheme.SYSTEM, SettingsTheme.fromStoredValue(repository.themeValue.value))
             assertEquals(expected, background)
         }
     }
@@ -476,30 +457,31 @@ class WalletDesignTest {
                 Scaffold(bottomBar = { WalletBottomBar(BottomBarTab.Profile) {} }) { padding ->
                     CompositionLocalProvider(LocalBottomPadding provides padding.calculateBottomPadding().value) {
                         Box {
-                            HorizontalPagerWalletInfoFeature(
+                            val pages = remember(receipts) { flowOf(PagingData.from(receipts)) }
+                            HomeContent(
+                                connection = homeConnection(),
                                 pagerState = rememberPagerState { 2 },
-                                walletName = "Кошелёк 1",
-                                tokens = tokens,
-                                changes = mapOf("TRX" to 1.84, "USDT" to 0.02),
-                                rate = BigDecimal("0.28"),
-                                recentTransactions = receipts.take(3),
-                                hidden = false,
-                                refreshing = false,
+                                state = HomeUiState(
+                                    walletId = 1,
+                                    portfolio = WalletPortfolio(
+                                        walletName = "Кошелёк 1",
+                                        tokens = tokens,
+                                        rate = BigDecimal("0.28"),
+                                        changes = mapOf("TRX" to 1.84, "USDT" to 0.02),
+                                        totalBalance = BigInteger.valueOf(1_284_600_000),
+                                        change24h = 0.19,
+                                    ),
+                                    recentTransactions = receipts,
+                                    syncStatus = WalletHistoryStatus(balances = SyncFreshness(time)),
+                                ),
+                                historyPages = pages,
                                 onRefresh = { false },
-                                onWalletClick = { opened = "wallet" },
-                                onBack = {},
-                                onShowHistory = {},
+                                onSend = { _, _ -> opened = "send" },
+                                onWallets = { opened = "wallet" },
+                                onSystemTrx = { opened = "system" },
                                 onTokenClick = { opened = it },
                                 onTransactionClick = {},
-                            ) {
-                                WalletInfoCardInfoFeature(
-                                    WalletHistoryStatus(balances = SyncFreshness(time)),
-                                    BigInteger.valueOf(1_284_600_000),
-                                    0.19,
-                                    { opened = "send" },
-                                    { opened = "system" },
-                                )
-                            }
+                            )
 
                             LoginWarningContent(
                                 status = status,
@@ -570,6 +552,49 @@ class WalletDesignTest {
         compose.onNodeWithText("Ошибка").assertIsDisplayed()
         compose.onNodeWithText("Получено").assertDoesNotExist()
         compose.onNodeWithText("+250 USDT").assertDoesNotExist()
+    }
+
+    @Test
+    fun switchingWalletClearsThePreviousHistoryBeforeTheNewPageArrives() {
+        val today = LocalDate.now()
+        val previous = transaction(1, today, TransactionType.RECEIVE, "USDT", 250)
+        val current = transaction(2, today, TransactionType.RECEIVE, "USDT", 37).copy(walletId = 2L)
+        var walletId by mutableStateOf(1L)
+        var rows by mutableStateOf(listOf(previous))
+        var opened: Long? = null
+
+        compose.setContent {
+            WalletNavigationBottomBarTheme(compose.activity, false) {
+                val pages = remember(rows) { flowOf(PagingData.from(rows)) }
+
+                HomeContent(
+                    connection = homeConnection(),
+                    pagerState = rememberPagerState { 2 },
+                    state = HomeUiState(
+                        walletId = walletId,
+                        portfolio = WalletPortfolio(walletName = "Кошелёк $walletId"),
+                        recentTransactions = rows,
+                    ),
+                    historyPages = pages,
+                    onRefresh = { false },
+                    onSend = { _, _ -> },
+                    onWallets = {},
+                    onSystemTrx = {},
+                    onTokenClick = {},
+                    onTransactionClick = { opened = it },
+                )
+            }
+        }
+
+        compose.onNodeWithText("Все").performClick()
+        compose.onNodeWithText("+250 USDT").assertIsDisplayed()
+
+        compose.runOnIdle { walletId = 2L }
+        compose.onNodeWithText("+250 USDT").assertDoesNotExist()
+        compose.runOnIdle { rows = listOf(current) }
+
+        compose.onNodeWithText("+37 USDT").assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals(current.transactionId, opened) }
     }
 
     private fun transaction(id: Long, date: LocalDate, type: TransactionType, token: String, units: Long) =

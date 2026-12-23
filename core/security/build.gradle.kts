@@ -32,6 +32,7 @@ dependencies {
     implementation(project(":core:common"))
     // Domain
     implementation(project(":domain:security"))
+    implementation(project(":domain:wallet"))
 
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)
@@ -43,4 +44,7 @@ dependencies {
     // Для тестирования
     testImplementation(libs.junit)
     testImplementation(libs.mockk)
+
+    androidTestImplementation(libs.androidx.junit)
+    androidTestImplementation(libs.androidx.test.runner)
 }

@@ -10,9 +10,12 @@ import com.profpay.core.common.WalletSpace
 import com.profpay.core.security.CryptoManager
 import com.profpay.core.security.KeystoreCryptoManager
 import com.profpay.core.security.pin.PinManagerImpl
+import com.profpay.core.security.profile.ProfileHandoff
 import com.profpay.domain.security.repository.PinMatch
 import com.profpay.domain.security.repository.PinRetryAfter
-import com.profpay.wallet.security.ProfileHandoff
+import java.io.File
+import java.util.UUID
+import kotlin.random.Random
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
@@ -21,9 +24,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.io.File
-import java.util.UUID
-import kotlin.random.Random
 
 class PinStorageTest {
     @Test
@@ -40,6 +40,10 @@ class PinStorageTest {
             assertFalse(handoff.consume(WalletSpace.Secondary, UUID.randomUUID().toString()))
             assertTrue(handoff.consume(WalletSpace.Secondary, token))
             assertFalse(handoff.consume(WalletSpace.Secondary, token))
+
+            val missingTime = handoff.issue(WalletSpace.Primary)
+            store.edit { it.remove(longPreferencesKey("profile_handoff_time")) }
+            assertFalse(handoff.consume(WalletSpace.Primary, missingTime))
 
             val expired = handoff.issue(WalletSpace.Primary)
             store.edit { it[longPreferencesKey("profile_handoff_time")] = -60_000L }

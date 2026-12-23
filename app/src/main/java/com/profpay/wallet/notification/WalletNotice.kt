@@ -1,8 +1,8 @@
 package com.profpay.wallet.notification
 
 import com.profpay.core.common.converter.toTokenAmount
-import com.profpay.core.database.entities.wallet.IncomingPush
 import com.profpay.core.database.entities.wallet.NotificationTransferHint
+import com.profpay.data.transfer.service.IncomingTransferNotice
 import com.profpay.wallet.presentation.ui.shared.utils.tokenAmount
 
 internal data class WalletNotice(
@@ -15,16 +15,15 @@ internal data class WalletNotice(
 
 private fun String.shortAddress(): String = if (length > 12) take(6) + "…" + takeLast(4) else this
 
-internal fun IncomingPush.incomeNotice(eventKey: String): WalletNotice {
+internal fun IncomingTransferNotice.incomeNotice(): WalletNotice {
     val value = amount.toBigInteger().toTokenAmount().tokenAmount()
-    val source = if (walletId == 0L) "Системный адрес · от" else "Отправитель ·"
+    val source = if (systemTrx) "Системный адрес · от" else "Отправитель ·"
 
     return WalletNotice(
-        "$txId:$eventKey",
+        key,
         "Получено $value $token",
         "$source ${sender.shortAddress()}",
         NoticeKind.Income,
-        NotificationTransferHint(walletId = walletId, recipient = recipient, token = token),
     )
 }
 

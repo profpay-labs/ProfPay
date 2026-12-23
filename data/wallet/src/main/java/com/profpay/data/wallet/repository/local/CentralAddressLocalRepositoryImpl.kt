@@ -60,6 +60,25 @@ class CentralAddressLocalRepositoryImpl @Inject constructor(
         return id
     }
 
+    override suspend fun restoreFromWalletBackup(reserve: CentralAddressLocal) {
+        val stored = dao.getCentralAddress()
+        if (stored != null) {
+            check(stored.address == reserve.address)
+            val readable = stored.open()
+            if (readable != null) {
+                check(reserve.privateKey.equals(readable.privateKey, ignoreCase = true))
+                return
+            }
+        }
+
+        val sealed = keys.encrypt(reserve.address, reserve.privateKey)
+        if (stored == null) {
+            check(dao.insertNewCentralAddress(reserve.toEntity(sealed)) > 0)
+        } else {
+            check(dao.encryptIfUnchanged(stored.centralId, stored.privateKey, sealed) == 1)
+        }
+    }
+
     override suspend fun get(): CentralAddressLocal? = withContext(Dispatchers.IO) { dao.getCentralAddress()?.open() }
 
     override fun observeSummary(): Flow<CentralAddressSummary?> =

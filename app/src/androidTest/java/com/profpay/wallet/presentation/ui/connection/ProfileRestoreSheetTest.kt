@@ -13,27 +13,35 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.paging.PagingData
 import androidx.test.platform.app.InstrumentationRegistry
 import com.profpay.core.network.monitor.ConnectionState
-import com.profpay.domain.transfer.model.WalletHistoryStatus
+import com.profpay.core.ui.components.navigation.CustomTopAppBar
+import com.profpay.domain.user.model.ProfileRestoreState
+import com.profpay.domain.wallet.model.TransactionSummary
 import com.profpay.domain.wallet.model.local.TokenLocal
-import com.profpay.wallet.initializer.ProfileRestoreState
-import com.profpay.wallet.presentation.ui.components.custom.CustomTopAppBar
-import com.profpay.wallet.presentation.ui.feature.wallet.walletInfo.HorizontalPagerWalletInfoFeature
-import com.profpay.wallet.presentation.ui.feature.wallet.walletInfo.WalletInfoCardInfoFeature
+import com.profpay.feature.home.presentation.HomeContent
+import com.profpay.feature.home.presentation.HomeUiState
+import com.profpay.feature.home.presentation.WalletPortfolio
+import com.profpay.wallet.presentation.connection.ConnectionHost
+import com.profpay.wallet.presentation.navigation.homeConnection
 import com.profpay.wallet.presentation.ui.theme.WalletNavigationBottomBarTheme
 import com.profpay.wallet.presentation.ui.theme.walletBackdrop
-import org.junit.Assert.assertEquals
-import org.junit.Rule
-import org.junit.Test
 import java.io.File
 import java.math.BigDecimal
 import java.math.BigInteger
+import kotlinx.coroutines.flow.flowOf
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
 
 class ProfileRestoreSheetTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
@@ -88,7 +96,10 @@ class ProfileRestoreSheetTest {
         compose.onNodeWithText("Сид-фраза не нужна").assertDoesNotExist()
         compose.onNodeWithText("Профиль восстановлен").assertIsDisplayed()
         compose.runOnIdle { assertEquals(0, sends) }
+        compose.onNodeWithText("Выберите актив").assertDoesNotExist()
         compose.onNodeWithText("Отправить").performClick()
+        compose.onNodeWithText("Выберите актив").assertIsDisplayed()
+        compose.onNode(hasText("3,190174 TRX") and hasAnyAncestor(isPopup())).performClick()
         compose.runOnIdle { assertEquals(1, sends) }
     }
 
@@ -145,33 +156,31 @@ class ProfileRestoreSheetTest {
                             TextField(name, { name = it }, label = { Text("Название") })
                         }
                     } else {
-                        HorizontalPagerWalletInfoFeature(
+                        val pages = remember { flowOf(PagingData.empty<TransactionSummary>()) }
+
+                        HomeContent(
+                            connection = homeConnection(),
                             pagerState = rememberPagerState { 2 },
-                            walletName = "Wallet 1",
-                            tokens = listOf(
-                                TokenLocal(addressId = 1, tokenName = "TRX", balance = BigInteger.valueOf(3_190_174)),
-                                TokenLocal(addressId = 1, tokenName = "USDT", balance = BigInteger.valueOf(3_750_000)),
+                            state = HomeUiState(
+                                walletId = 1,
+                                portfolio = WalletPortfolio(
+                                    walletName = "Wallet 1",
+                                    tokens = listOf(
+                                        TokenLocal(addressId = 1, tokenName = "TRX", balance = BigInteger.valueOf(3_190_174)),
+                                        TokenLocal(addressId = 1, tokenName = "USDT", balance = BigInteger.valueOf(3_750_000)),
+                                    ),
+                                    rate = BigDecimal("0.28"),
+                                    totalBalance = BigInteger.valueOf(4_640_000),
+                                ),
                             ),
-                            changes = emptyMap(),
-                            rate = BigDecimal("0.28"),
-                            recentTransactions = emptyList(),
-                            hidden = false,
-                            refreshing = false,
+                            historyPages = pages,
                             onRefresh = { false },
-                            onWalletClick = {},
-                            onBack = {},
-                            onShowHistory = {},
+                            onSend = { _, _ -> sends++ },
+                            onWallets = {},
+                            onSystemTrx = {},
                             onTokenClick = {},
                             onTransactionClick = {},
-                        ) {
-                            WalletInfoCardInfoFeature(
-                                syncStatus = WalletHistoryStatus(),
-                                totalBalance = BigInteger.valueOf(4_640_000),
-                                pricePercentage24h = null,
-                                setIsOpenSheetChoiceTokenToSend = { sends++ },
-                                goToWalletSystemTRX = {},
-                            )
-                        }
+                        )
                     }
                 }
             }

@@ -21,6 +21,7 @@ import com.profpay.domain.transfer.exception.TransferError
 import com.profpay.domain.transfer.model.EstimateCommissionResult
 import com.profpay.domain.transfer.model.RecipientStatus
 import com.profpay.domain.transfer.model.TransferAuthorization
+import com.profpay.domain.transfer.model.TransferOutcome
 import com.profpay.domain.transfer.model.TransferUiResult
 import com.profpay.domain.transfer.usecase.WalletTransfers
 import com.profpay.domain.wallet.model.TokenType
@@ -140,6 +141,12 @@ class TransactionProcessorTest {
         releasePost.complete(Unit)
         assertEquals(pending, sending.await())
 
+        val saved = TransferUiResult.Previous(pending.requestId, TransferOutcome.PENDING)
+        coEvery { recovery.previous("root", "sender", "recipient", "TRX", debit) } returns saved
+        val reopened = trxProcessor(recovery, api, StandardTestDispatcher(testScheduler))
+
+        assertEquals(saved, submit(reopened, TransferAuthorization(1) { true }))
+        coVerify(exactly = 1) { recovery.begin(any(), received, fee, debit, any()) }
         coVerifyOrder {
             recovery.begin(any(), received, fee, debit, any())
             api.createTransfer(any(), any())

@@ -28,8 +28,9 @@ import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import cash.z.ecc.android.bip39.Mnemonics
+import com.profpay.feature.onboarding.presentation.recovery.input.RecoverWalletScreen
+import com.profpay.feature.onboarding.presentation.recovery.input.RecoveryPhrase
 import com.profpay.wallet.presentation.ui.components.custom.LocalBottomPadding
-import com.profpay.wallet.presentation.ui.feature.createOrRecoveryWallet.RecoveryPhrase
 import com.profpay.wallet.presentation.ui.theme.WalletNavigationBottomBarTheme
 import java.io.File
 import org.junit.Assert.assertEquals
@@ -190,7 +191,7 @@ class RecoverWalletScreenTest {
         compose.setContent {
             WalletNavigationBottomBarTheme(compose.activity, dark) {
                 CompositionLocalProvider(LocalBottomPadding provides bottomPadding) {
-                    RecoveryContent(
+                    RecoverWalletScreen(
                         phrase = phrase,
                         checking = checking,
                         onPaste = {

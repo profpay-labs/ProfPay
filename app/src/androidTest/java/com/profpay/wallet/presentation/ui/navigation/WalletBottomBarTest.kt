@@ -38,6 +38,8 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
+import com.profpay.wallet.presentation.navigation.BottomBarTab
+import com.profpay.wallet.presentation.navigation.WalletBottomBar
 import com.profpay.wallet.presentation.ui.theme.WalletNavigationBottomBarTheme
 import java.io.File
 import org.junit.Assert.assertEquals

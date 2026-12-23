@@ -18,6 +18,8 @@ interface CentralAddressLocalRepository {
 
     suspend fun restoreBackup(walletId: Long, backup: ByteArray)
 
+    suspend fun restoreFromWalletBackup(reserve: CentralAddressLocal)
+
     suspend fun create()
 
     /**

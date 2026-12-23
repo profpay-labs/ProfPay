@@ -14,17 +14,20 @@ import com.profpay.core.database.entities.wallet.AddressEntity
 import com.profpay.core.database.entities.wallet.IncomingPush
 import com.profpay.core.database.entities.wallet.ShownNotification
 import com.profpay.core.database.entities.wallet.TransactionEntity
+import com.profpay.core.database.notification.NotificationDelivery
+import com.profpay.core.security.privacy.EmergencyPrivacy
 import com.profpay.core.tron.impl.ConfirmedTransferVerifier
 import com.profpay.core.tron.impl.TransferVerification
 import com.profpay.core.tron.network.TronUnavailableException
+import com.profpay.data.config.repository.AutoAmlPreferences
+import com.profpay.data.config.repository.AutoAmlSettingsRepositoryImpl
+import com.profpay.data.transfer.service.IncomingPushQueue
 import com.profpay.data.transfer.service.IncomingTransactionProcessor
+import com.profpay.domain.security.repository.WalletPrivacy
 import com.profpay.domain.wallet.model.local.CentralAddressSummary
 import com.profpay.domain.wallet.repository.local.CentralAddressLocalRepository
-import com.profpay.wallet.PrefKeys
-import com.profpay.wallet.security.EmergencyPrivacy
 import com.profpay.wallet.workers.AutomaticAmlScheduler
 import com.profpay.wallet.workers.BalanceRefreshScheduler
-import com.profpay.wallet.workers.IncomingPushScheduler
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.coVerifyOrder
@@ -62,7 +65,6 @@ class IncomingPushQueueTest {
     private val verifier = mockk<ConfirmedTransferVerifier>()
     private val reserve = mockk<CentralAddressLocalRepository>()
     private val processor = mockk<IncomingTransactionProcessor>()
-    private val scheduler = mockk<IncomingPushScheduler>(relaxUnitFun = true)
     private val autoAml = mockk<AutomaticAmlScheduler>(relaxUnitFun = true)
     private val balances = mockk<BalanceRefreshScheduler>(relaxUnitFun = true)
 
@@ -73,7 +75,11 @@ class IncomingPushQueueTest {
         "5000000", TransactionToken.USDT, RestTransactionType.DEFAULT, 1L,
     )
 
-    private fun queue() = IncomingPushQueue(context, db, verifier, reserve, processor, scheduler, autoAml, balances)
+    private fun queue() = IncomingPushQueue(
+        db, verifier, reserve, processor, WalletPrivacy { EmergencyPrivacy.active(context) },
+        AutoAmlSettingsRepositoryImpl(preferences), NotificationDelivery(db),
+        WalletQueueNotifications(context, autoAml, balances),
+    )
 
     @BeforeEach
     fun setUp() {
@@ -89,9 +95,8 @@ class IncomingPushQueueTest {
         every { db.getProfileDao() } returns profiles
         every { db.getTransactionsDao() } returns transactions
         every { db.getWalletSyncDao() } returns sync
-        every { context.getString(any()) } returns "prefs"
-        every { context.getSharedPreferences("prefs", Context.MODE_PRIVATE) } returns preferences
-        every { preferences.getBoolean(PrefKeys.AUTO_CHECK_AML, true) } returns true
+        every { preferences.registerOnSharedPreferenceChangeListener(any()) } returns Unit
+        every { preferences.getBoolean(AutoAmlPreferences.ENABLED_KEY, true) } returns true
         coEvery { profiles.getSavedAppId() } returns "test-installation"
         coEvery { wallets.getWalletNameById(1L) } returns "Wallet"
         coEvery { addresses.getAddressEntityByAddress(event.to) } returns
@@ -145,7 +150,7 @@ class IncomingPushQueueTest {
     fun rpcFailureAndMissingReceiptKeepPushUntilARecreatedQueueCanConfirm() = runBlocking {
         val first = queue()
         val key = "log:2"
-        first.enqueue(event.copy(eventKey = key))
+        first.enqueue(event.copy(eventKey = key).toIncomingTransferPush())
 
         assertEquals(key, stored.values.single().eventKey)
         coVerify(exactly = 0) { verifier.verify(any()) }
@@ -189,13 +194,13 @@ class IncomingPushQueueTest {
         }
         coEvery { transactions.events(event.txid, 1L) } returns keys.map { historyRow(it) }
 
-        queue.enqueue(event)
-        queue.enqueue(event)
-        keys.forEach { queue.enqueue(event.copy(eventKey = it)) }
+        queue.enqueue(event.toIncomingTransferPush())
+        queue.enqueue(event.toIncomingTransferPush())
+        keys.forEach { queue.enqueue(event.copy(eventKey = it).toIncomingTransferPush()) }
         assertEquals(3, stored.size)
 
         List(2) { async { queue.drain() } }.awaitAll()
-        queue.enqueue(event.copy(eventKey = keys.first()))
+        queue.enqueue(event.copy(eventKey = keys.first()).toIncomingTransferPush())
         assertFalse(queue.drain())
 
         for (key in keys) {
@@ -215,7 +220,7 @@ class IncomingPushQueueTest {
         every { NotificationUtils.showNotification(context, any(), any(), any(), noticeKey, any()) } throws
             CancellationExceptionForTest()
 
-        queue.enqueue(event)
+        queue.enqueue(event.toIncomingTransferPush())
         val stopped = runCatching { queue.drain() }
         assertTrue(stopped.exceptionOrNull() is CancellationExceptionForTest)
         val tag = checkNotNull(shown.getValue(noticeKey).pendingDeliveryId)
@@ -232,11 +237,11 @@ class IncomingPushQueueTest {
     fun rejectedPushAndRemovedWalletHaveNoEffects() = runBlocking {
         val queue = queue()
         coEvery { verifier.verify(any()) } returns TransferVerification.Rejected
-        queue.enqueue(event)
+        queue.enqueue(event.toIncomingTransferPush())
         assertFalse(queue.drain())
         assertNoEffects()
 
-        queue.enqueue(event)
+        queue.enqueue(event.toIncomingTransferPush())
         coEvery { wallets.getWalletNameById(1L) } returns null
         assertFalse(queue.drain())
 
@@ -252,13 +257,13 @@ class IncomingPushQueueTest {
         coEvery { transactions.events(any(), 1L) } returns listOf(historyRow(key))
 
         every { EmergencyPrivacy.active(context) } returns true
-        queue.enqueue(event)
+        queue.enqueue(event.toIncomingTransferPush())
         every { EmergencyPrivacy.active(context) } returns false
         assertFalse(queue.drain())
 
         val second = event.copy(txid = "b".repeat(64))
-        queue.enqueue(second)
-        every { preferences.getBoolean(PrefKeys.AUTO_CHECK_AML, true) } returns false
+        queue.enqueue(second.toIncomingTransferPush())
+        every { preferences.getBoolean(AutoAmlPreferences.ENABLED_KEY, true) } returns false
         assertFalse(queue.drain())
 
         coVerify(exactly = 2) {
@@ -278,7 +283,8 @@ class IncomingPushQueueTest {
         coEvery { processor.processCentralAddressTransaction(any(), any(), any(), any(), any(), any(), any(), any()) } returns
             IncomingTransactionProcessor.CentralAddressResult.Skipped
 
-        queue.enqueue(event.copy(type = RestTransactionType.CENTRAL, token = TransactionToken.TRX, eventKey = "trx"))
+        val reservePush = event.copy(type = RestTransactionType.CENTRAL, token = TransactionToken.TRX, eventKey = "trx")
+        queue.enqueue(reservePush.toIncomingTransferPush())
         assertFalse(queue.drain())
 
         coVerify(exactly = 1) {

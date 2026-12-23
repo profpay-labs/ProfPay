@@ -36,10 +36,15 @@ dependencies {
     implementation(project(":core:common"))
     implementation(project(":core:crypto"))
     implementation(project(":core:tron"))
+    implementation(project(":core:security"))
 
     implementation(project(":domain:aml"))
+    implementation(project(":domain:config"))
+    implementation(project(":domain:security"))
     implementation(project(":domain:wallet"))
     implementation(project(":domain:user"))
+
+    implementation(libs.room.runtime)
 
     // Hilt
     implementation(libs.hilt.android)

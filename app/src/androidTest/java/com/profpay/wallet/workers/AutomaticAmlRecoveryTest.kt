@@ -1,6 +1,7 @@
 package com.profpay.wallet.workers
 
-import android.content.ContextWrapper
+import android.content.Context
+import androidx.core.content.edit
 import androidx.room.Room
 import androidx.test.platform.app.InstrumentationRegistry
 import com.profpay.core.database.AppDatabase
@@ -10,8 +11,12 @@ import com.profpay.core.database.entities.wallet.PendingAmlTransactionEntity
 import com.profpay.core.database.entities.wallet.TransactionEntity
 import com.profpay.core.database.entities.wallet.TransactionType
 import com.profpay.core.database.entities.wallet.WalletProfileEntity
+import com.profpay.core.database.notification.NotificationDelivery
 import com.profpay.core.network.auth.WalletAuthProvider
 import com.profpay.core.security.lock.AppLockManager
+import com.profpay.data.aml.service.AutomaticAmlQueue
+import com.profpay.data.config.repository.AutoAmlPreferences
+import com.profpay.data.config.repository.AutoAmlSettingsRepositoryImpl
 import com.profpay.domain.aml.exception.AmlError
 import com.profpay.domain.aml.model.AmlPaymentQuote
 import com.profpay.domain.aml.model.AmlReport
@@ -22,8 +27,8 @@ import com.profpay.domain.aml.usecase.AmlPaymentOutcome
 import com.profpay.domain.aml.usecase.GetAmlReportUseCase
 import com.profpay.domain.aml.usecase.PayAmlReport
 import com.profpay.domain.security.repository.PinManager
+import com.profpay.domain.security.repository.WalletPrivacy
 import com.profpay.domain.wallet.ActiveWalletManager
-import com.profpay.wallet.PrefKeys
 import java.math.BigInteger
 import java.util.UUID
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -39,10 +44,7 @@ import org.mockito.Mockito
 class AutomaticAmlRecoveryTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private val name = "auto-aml-recovery-${UUID.randomUUID()}"
-    private val settingsContext = object : ContextWrapper(context) {
-        override fun getSharedPreferences(name: String, mode: Int) =
-            context.getSharedPreferences(this@AutomaticAmlRecoveryTest.name, mode)
-    }
+    private val preferences = context.getSharedPreferences(name, Context.MODE_PRIVATE)
 
     private lateinit var db: AppDatabase
     private lateinit var lock: AppLockManager
@@ -132,7 +134,7 @@ class AutomaticAmlRecoveryTest {
     @After
     fun tearDown() {
         db.close()
-        settingsContext.deleteSharedPreferences(name)
+        context.deleteSharedPreferences(name)
         context.deleteDatabase(name)
     }
 
@@ -150,7 +152,7 @@ class AutomaticAmlRecoveryTest {
 
         now += 2 * 24 * 60 * 60 * 1_000L
         reopen()
-        settingsContext.getSharedPreferences(name, 0).edit().putBoolean(PrefKeys.AUTO_CHECK_AML, false).commit()
+        preferences.edit(commit = true) { putBoolean(AutoAmlPreferences.ENABLED_KEY, false) }
         report = Result.failure(AmlError.ReportNotFound(TRANSFER))
         assertTrue(runQueue())
 
@@ -179,7 +181,11 @@ class AutomaticAmlRecoveryTest {
     }
 
     private suspend fun runQueue(): Boolean =
-        AutomaticAmlQueue(settingsContext, db, wallets, lock, auth, reports, payments).drain { now }
+        AutomaticAmlQueue(
+            db, wallets, lock, auth, reports, payments, WalletPrivacy { false },
+            AutoAmlSettingsRepositoryImpl(preferences),
+            NotificationDelivery(db), AutomaticAmlQueue.Notifications { _, _ -> true },
+        ).drain { now }
 
     private companion object {
         const val TRANSFER = "test-incoming"

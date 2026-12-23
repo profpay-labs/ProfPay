@@ -20,10 +20,12 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.test.platform.app.InstrumentationRegistry
-import com.profpay.wallet.PrefKeys
-import com.profpay.wallet.presentation.ui.feature.createOrRecoveryWallet.agreementSections
+import com.profpay.data.user.local.UserAgreementPreferences
+import com.profpay.data.user.local.UserAgreementPreferences.Companion.ACCEPTED_RULES
+import com.profpay.feature.onboarding.presentation.welcome.WelcomeRoute
+import com.profpay.feature.onboarding.presentation.welcome.WelcomeScreen
+import com.profpay.feature.onboarding.presentation.welcome.WelcomingViewModel
 import com.profpay.wallet.presentation.ui.theme.WalletNavigationBottomBarTheme
-import com.profpay.wallet.presentation.viewmodel.welcoming.WelcomingViewModel
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
@@ -32,6 +34,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import com.profpay.feature.onboarding.R as OnboardingR
 
 class WelcomingScreenTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
@@ -50,14 +53,14 @@ class WelcomingScreenTest {
         val file = "welcome-test-$theme"
         val context = compose.activity.applicationContext
         val preferences = context.getSharedPreferences(file, Context.MODE_PRIVATE)
-        val viewModel = WelcomingViewModel(preferences, Dispatchers.IO)
+        val viewModel = WelcomingViewModel(UserAgreementPreferences(preferences, Dispatchers.IO))
         val transitions = AtomicInteger()
 
         try {
             compose.setContent {
                 WalletNavigationBottomBarTheme(compose.activity, dark) {
-                    WelcomingScreen(viewModel) {
-                        assertTrue(preferences.getBoolean(PrefKeys.ACCEPTED_RULES, false))
+                    WelcomeRoute(viewModel) {
+                        assertTrue(preferences.getBoolean(ACCEPTED_RULES, false))
                         transitions.incrementAndGet()
                     }
                 }
@@ -78,7 +81,7 @@ class WelcomingScreenTest {
             compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
             compose.onNodeWithText("Пользовательское соглашение").assertExists()
             consent.assertIsOff()
-            assertFalse(preferences.contains(PrefKeys.ACCEPTED_RULES))
+            assertFalse(preferences.contains(ACCEPTED_RULES))
 
             consent.performClick()
             proceed.assertIsEnabled()
@@ -90,7 +93,7 @@ class WelcomingScreenTest {
             proceed.assertIsNotEnabled()
             compose.onNodeWithContentDescription("Назад к приветствию").performClick()
             consent.assertIsOff()
-            assertFalse(preferences.contains(PrefKeys.ACCEPTED_RULES))
+            assertFalse(preferences.contains(ACCEPTED_RULES))
             assertEquals(0, transitions.get())
 
             if (dark) openAgreement()
@@ -108,7 +111,7 @@ class WelcomingScreenTest {
     fun agreementSlidesInWithoutMovingTheControls() {
         compose.setContent {
             WalletNavigationBottomBarTheme(compose.activity, false) {
-                WelcomeContent(saving = false) { error("Открытие документа не должно сохранять согласие") }
+                WelcomeScreen(saving = false) { error("Открытие документа не должно сохранять согласие") }
             }
         }
 
@@ -142,12 +145,21 @@ class WelcomingScreenTest {
     fun allSectionsCanBeOpenedAndCollapsed() {
         compose.setContent {
             WalletNavigationBottomBarTheme(compose.activity, false) {
-                WelcomeContent(saving = false) { error("Просмотр не должен принимать соглашение") }
+                WelcomeScreen(saving = false) { error("Просмотр не должен принимать соглашение") }
             }
         }
 
         openAgreement()
-        assertEquals(8, agreementSections.size)
+        val agreementSections = listOf(
+            OnboardingR.array.agreement_general,
+            OnboardingR.array.agreement_restrictions,
+            OnboardingR.array.agreement_responsibility,
+            OnboardingR.array.agreement_disclaimer,
+            OnboardingR.array.agreement_privacy,
+            OnboardingR.array.agreement_termination,
+            OnboardingR.array.agreement_disputes,
+            OnboardingR.array.agreement_final,
+        )
         val list = compose.onNode(hasScrollToIndexAction())
         agreementSections.forEachIndexed { index, id ->
             val text = compose.activity.resources.getStringArray(id)
@@ -168,7 +180,7 @@ class WelcomingScreenTest {
         val restore = StateRestorationTester(compose)
         restore.setContent {
             WalletNavigationBottomBarTheme(compose.activity, false) {
-                WelcomeContent(saving = false) { error("Восстановление не должно подтверждать согласие") }
+                WelcomeScreen(saving = false) { error("Восстановление не должно подтверждать согласие") }
             }
         }
 

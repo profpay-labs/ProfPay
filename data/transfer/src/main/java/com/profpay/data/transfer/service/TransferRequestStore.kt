@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.withTransaction
 import com.profpay.core.common.WalletSpace
 import com.profpay.core.common.di.IoDispatcher
+import com.profpay.core.common.ext.editAndCommit
 import com.profpay.core.database.AppDatabase
 import com.profpay.core.database.entities.wallet.TransferAttempt
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -59,9 +60,7 @@ internal class TransferRequestStore @Inject constructor(
 
             // После сбоя между commit Room и очисткой повторный импорт сверит обе записи.
             if (migrated.isNotEmpty()) {
-                val editor = preferences.edit()
-                migrated.forEach { editor.remove(it) }
-                check(editor.commit())
+                check(preferences.editAndCommit { migrated.forEach { remove(it) } })
             }
         }
     }

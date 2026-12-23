@@ -4,6 +4,8 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import com.profpay.domain.wallet.model.GeneratedWalletData
 import com.profpay.domain.wallet.repository.WalletGenerationRepository
+import com.profpay.feature.onboarding.presentation.seed.CreateNewWalletState
+import com.profpay.feature.onboarding.presentation.seed.CreateNewWalletViewModel
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk

@@ -17,6 +17,8 @@ dependencies {
 
     implementation(project(":domain:wallet"))
 
+    implementation(project(":domain:security"))
+
     implementation(libs.kotlinx.coroutines.core)
     // Для @Inject аннотации (легковесная зависимость, без Android)
     implementation(libs.javax.inject)

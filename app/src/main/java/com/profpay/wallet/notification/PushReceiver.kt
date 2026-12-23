@@ -4,16 +4,16 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import com.profpay.core.common.WalletSpace
-import com.profpay.wallet.security.EmergencyPrivacy
+import com.profpay.core.security.privacy.EmergencyPrivacy
 import dagger.hilt.android.AndroidEntryPoint
 import io.sentry.Sentry
+import javax.inject.Inject
+import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import javax.inject.Inject
-import kotlin.coroutines.CoroutineContext
 
 @AndroidEntryPoint
 class PushReceiver : BroadcastReceiver(), CoroutineScope {

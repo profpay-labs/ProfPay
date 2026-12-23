@@ -1,9 +1,12 @@
 package com.profpay.wallet.presentation.ui.feature.wallet.send.bottomsheet
 
+import com.profpay.core.ui.components.sot.PrismIcon
 import com.profpay.domain.transfer.model.TransferOutcome
 import com.profpay.domain.transfer.model.TransferUiResult
-import com.profpay.wallet.presentation.viewmodel.dto.transfer.TransferErrorMapper
-import com.profpay.wallet.presentation.viewmodel.dto.transfer.TransferUiEvent
+import com.profpay.feature.transfer.R
+import com.profpay.feature.transfer.presentation.model.TransferUiEvent
+import com.profpay.feature.transfer.presentation.send.review.resultForSheet
+import com.profpay.feature.transfer.presentation.model.TransferErrorMapper
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
@@ -41,8 +44,8 @@ class TransferResultTest {
             val event = TransferErrorMapper.toPendingEvent(TransferUiResult.Partial("partial", mainConfirmed))
             val result = requireNotNull(event.resultForSheet())
 
-            assertEquals("Частичное выполнение", result.title)
-            assertEquals("Понятно", result.action)
+            assertEquals(R.string.transfer_partial, result.title)
+            assertEquals(R.string.transfer_understood, result.action)
             assertEquals(event.message, result.message)
             assertEquals(if (mainConfirmed) TransferOutcome.ONLY_MAIN else TransferOutcome.ONLY_COMMISSION, event.outcome)
             assertNull(event.acknowledgementId)

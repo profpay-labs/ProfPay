@@ -12,6 +12,7 @@ import com.profpay.core.database.entities.wallet.TransactionEntity
 import com.profpay.core.database.entities.wallet.TransferAttempt
 import com.profpay.core.database.entities.wallet.WalletProfileEntity
 import com.profpay.data.transfer.repository.local.PendingTransactionLocalRepositoryImpl
+import com.profpay.domain.transfer.usecase.CleanupExpiredTransactions
 import com.profpay.domain.wallet.model.TransactionStatusCode
 import com.profpay.domain.wallet.model.TransactionType
 import java.math.BigInteger
@@ -28,7 +29,8 @@ import org.junit.Test
 
 class PendingTransactionCleanupTest {
     private lateinit var db: AppDatabase
-    private lateinit var cleanup: PendingTransactionCleanup
+    private lateinit var cleanup: CleanupExpiredTransactions
+    private lateinit var pushFailure: TransferPushFailure
     private lateinit var transfers: ConfirmedTransferStore
 
     private val pending get() = db.getPendingTransactionDao()
@@ -40,7 +42,9 @@ class PendingTransactionCleanupTest {
     fun setUp() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
-        cleanup = PendingTransactionCleanup(PendingTransactionLocalRepositoryImpl(pending))
+        val pendingTransactions = PendingTransactionLocalRepositoryImpl(pending)
+        cleanup = CleanupExpiredTransactions(pendingTransactions)
+        pushFailure = TransferPushFailure(db, pendingTransactions)
         transfers = ConfirmedTransferStore(db)
 
         db.getWalletProfileDao().insert(WalletProfileEntity(1, "Wallet", byteArrayOf(), byteArrayOf()))
@@ -61,7 +65,7 @@ class PendingTransactionCleanupTest {
 
             suspend fun complete(clean: Boolean) {
                 if (clean) {
-                    cleanup.cleanupExpiredTransactions()
+                    cleanup()
                     if (cleanupFirst) {
                         val expired = history.events(txId, 1).single()
                         assertEquals(original.transactionId, expired.transactionId)
@@ -92,6 +96,7 @@ class PendingTransactionCleanupTest {
 
             first.await()
             second.await()
+            assertFalse(pushFailure.record(txId))
 
             val confirmed = history.events(txId, 1).single()
             assertEquals(original.transactionId, confirmed.transactionId)
@@ -123,7 +128,7 @@ class PendingTransactionCleanupTest {
         val fresh = reserve("fresh")
         pending.insert(reservation(fresh.txId).copy(timestamp = System.currentTimeMillis(), amount = BigInteger.TWO))
 
-        cleanup.cleanupExpiredTransactions()
+        cleanup()
 
         val rows = history.events(expired.txId, 1)
         assertEquals(2, rows.size)
@@ -141,7 +146,7 @@ class PendingTransactionCleanupTest {
     }
 
     @Test
-    fun failedReservationDeleteRollsBackTheHistoryStatus() = runBlocking {
+    fun failedReservationDeleteRollsBackAndCanBeRetried() = runBlocking {
         val original = reserve("delete-failed")
         db.openHelper.writableDatabase.execSQL(
             """
@@ -152,19 +157,27 @@ class PendingTransactionCleanupTest {
             """.trimIndent(),
         )
 
-        val error = runCatching { cleanup.cleanupExpiredTransactions() }.exceptionOrNull()
+        val error = runCatching { cleanup() }.exceptionOrNull()
 
         assertTrue(error is SQLiteConstraintException)
         assertEquals(original, history.events(original.txId, 1).single())
         assertTrue(pending.pendingTransactionIsExistsByTxId(original.txId))
+
+        db.openHelper.writableDatabase.execSQL("DROP TRIGGER reject_reservation_delete")
+        cleanup()
+
+        val expired = history.events(original.txId, 1).single()
+        assertEquals(original.transactionId, expired.transactionId)
+        assertEquals(TransactionStatusCode.UNKNOWN.code, expired.statusCode)
+        assertFalse(pending.pendingTransactionIsExistsByTxId(original.txId))
     }
 
     @Test
     fun lateFailureResolvesTheSameExpiredHistoryRow() = runBlocking {
         val original = reserve("late-failure")
-        cleanup.cleanupExpiredTransactions()
+        cleanup()
 
-        db.getTransferAttemptDao().finishPending(original.txId, TransactionStatusCode.FAILED.code, "Failed")
+        assertTrue(pushFailure.record(original.txId))
 
         val failed = history.events(original.txId, 1).single()
         assertEquals(original.transactionId, failed.transactionId)

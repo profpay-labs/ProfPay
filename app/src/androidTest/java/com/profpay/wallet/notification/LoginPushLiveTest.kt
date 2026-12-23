@@ -6,7 +6,8 @@ import android.os.Bundle
 import android.os.SystemClock
 import androidx.test.platform.app.InstrumentationRegistry
 import com.profpay.core.crypto.EcdsaSigner
-import com.profpay.wallet.security.EmergencyPrivacy
+import com.profpay.core.security.privacy.EmergencyPrivacy
+import com.profpay.core.tron.impl.AddressUtilitiesImpl
 import java.io.File
 import java.security.MessageDigest
 import java.util.UUID
@@ -23,7 +24,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assume.assumeTrue
 import org.junit.Test
-import com.profpay.core.tron.impl.AddressUtilitiesImpl
 
 /** Только явный ручной прогон. Создаёт отдельный профиль без средств и отправляет один push. */
 class LoginPushLiveTest {

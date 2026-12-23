@@ -13,6 +13,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
@@ -40,25 +41,28 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.test.platform.app.InstrumentationRegistry
 import com.profpay.core.network.monitor.ConnectionState
 import com.profpay.core.security.lock.AppLockManager
+import com.profpay.core.ui.components.layout.CustomScaffoldWallet
+import com.profpay.core.ui.components.navigation.CustomTopAppBar
 import com.profpay.domain.security.repository.PinManager
 import com.profpay.domain.wallet.ActiveWalletManager
 import com.profpay.domain.wallet.model.local.WalletProfileSummary
+import com.profpay.feature.onboarding.presentation.model.WalletCreationState
+import com.profpay.feature.onboarding.presentation.recovery.RecoveryConfirmationScreen
+import com.profpay.feature.wallet.R
+import com.profpay.feature.wallet.presentation.management.WalletManagementScreen
+import com.profpay.wallet.presentation.connection.ConnectionHost
+import com.profpay.wallet.presentation.navigation.BottomBarTab
+import com.profpay.wallet.presentation.navigation.WalletBottomBar
 import com.profpay.wallet.presentation.ui.components.custom.LocalBottomPadding
-import com.profpay.wallet.presentation.ui.connection.ConnectionHost
-import com.profpay.wallet.presentation.ui.navigation.BottomBarTab
-import com.profpay.wallet.presentation.ui.navigation.WalletBottomBar
 import com.profpay.wallet.presentation.ui.screens.createOrRecoveryWallet.BottomButtonsForCoRFeature
-import com.profpay.wallet.presentation.ui.screens.createOrRecoveryWallet.RecoveryConfirmation
 import com.profpay.wallet.presentation.ui.screens.createOrRecoveryWallet.TitleCreateOrRecoveryWalletFeature
 import com.profpay.wallet.presentation.ui.theme.WalletNavigationBottomBarTheme
-import com.profpay.wallet.presentation.viewmodel.createorrecovery.WalletCreationState
-import com.profpay.wallet.wallet.RevealWalletSeed
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.mockito.Mockito
-import java.io.File
 
 class WalletSystemTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
@@ -318,7 +322,7 @@ class WalletSystemTest {
                 ) { padding ->
                     CompositionLocalProvider(LocalBottomPadding provides padding.calculateBottomPadding().value) {
                         if (confirming) {
-                            RecoveryConfirmation(
+                            RecoveryConfirmationScreen(
                                 local = true,
                                 addresses = mapOf(0 to "TDMcW3UC977JVo1UzgCQWEADiFjkiFJU97"),
                                 state = WalletCreationState.Ready,
@@ -362,6 +366,13 @@ class WalletSystemTest {
         compose.onNodeWithText("Переименовать").assertIsDisplayed()
     }
 
+    private data class SeedAccess(
+        val selection: ActiveWalletManager.Selection,
+        val session: AppLockManager.UnlockedSession,
+    ) {
+        val walletId get() = selection.walletId
+    }
+
     private fun show(
         modifier: Modifier = Modifier,
         loadSeed: suspend (Long) -> String = {
@@ -376,29 +387,43 @@ class WalletSystemTest {
                 ConnectionHost(connection, {}) {
                     Scaffold(modifier.testTag("wallet"), bottomBar = { WalletBottomBar(BottomBarTab.Profile) {} }) { padding ->
                         CompositionLocalProvider(LocalBottomPadding provides padding.calculateBottomPadding().value) {
-                            WalletSystemContent(
-                                wallets = wallets,
-                                currentId = selection.walletId,
-                                onBack = { events += "back" },
-                                onCreate = { events += "create" },
-                                onRecover = { events += "recover" },
-                                onSelected = { events += "opened" },
-                                select = { id ->
-                                    selection = ActiveWalletManager.Selection(id)
-                                    events += "select:$id"
-                                },
-                                rename = { id, name ->
-                                    events += "rename:$id"
-                                    wallets = wallets.map { if (it.id == id) it.copy(name = name) else it }
-                                },
-                                delete = { id ->
-                                    events += "delete:$id"
-                                    wallets = wallets.filterNot { it.id == id }
-                                },
-                                seedAccess = session?.let { RevealWalletSeed.Access(selection, it) },
-                                allowsSeed = { it.selection === selection && it.session === lock.unlockedSession.value },
-                                loadSeed = { loadSeed(it.walletId) },
-                            )
+                            CustomScaffoldWallet { bottomPadding ->
+                                WalletManagementScreen(
+                                    wallets = wallets,
+                                    currentId = selection.walletId,
+                                    bottomPadding = bottomPadding.dp,
+                                    onCreate = { events += "create" },
+                                    onRecover = { events += "recover" },
+                                    onSelect = { id ->
+                                        selection = ActiveWalletManager.Selection(id)
+                                        events += "select:$id"
+                                        events += "opened"
+                                    },
+                                    onRename = { id, name ->
+                                        events += "rename:$id"
+                                        wallets = wallets.map { if (it.id == id) it.copy(name = name) else it }
+                                    },
+                                    onDelete = { id ->
+                                        events += "delete:$id"
+                                        wallets = wallets.filterNot { it.id == id }
+                                    },
+                                    seedAccessForWallet = { id ->
+                                        session
+                                            ?.takeIf { id == selection.walletId }
+                                            ?.let { SeedAccess(selection, it) }
+                                    },
+                                    allowsSeed = { access ->
+                                        access.selection === selection && access.session === lock.unlockedSession.value
+                                    },
+                                    loadSeed = { loadSeed(it.walletId) },
+                                    header = {
+                                        CustomTopAppBar(
+                                            title = stringResource(R.string.wallet_management_title),
+                                            goToBack = { events += "back" },
+                                        )
+                                    },
+                                )
+                            }
                         }
                     }
                 }

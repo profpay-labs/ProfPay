@@ -35,12 +35,14 @@ import com.profpay.domain.transfer.model.EstimateCommissionResult
 import com.profpay.domain.transfer.model.RecipientStatus
 import com.profpay.domain.transfer.model.TransferOutcome
 import com.profpay.domain.transfer.model.TransferUiResult
-import com.profpay.wallet.presentation.ui.screens.wallet.SendForm
+import com.profpay.domain.wallet.model.TokenType
+import com.profpay.feature.transfer.presentation.model.SendQuote
+import com.profpay.feature.transfer.presentation.model.TransferReview
+import com.profpay.feature.transfer.presentation.model.TransferUiEvent
+import com.profpay.feature.transfer.presentation.send.review.TransferReviewSheet
+import com.profpay.feature.transfer.presentation.send.SendForm
 import com.profpay.wallet.presentation.ui.theme.WalletNavigationBottomBarTheme
-import com.profpay.wallet.presentation.viewmodel.dto.TokenName
-import com.profpay.wallet.presentation.viewmodel.dto.transfer.TransferErrorMapper
-import com.profpay.wallet.presentation.viewmodel.dto.transfer.TransferUiEvent
-import com.profpay.wallet.presentation.viewmodel.wallet.send.TransferReview
+import com.profpay.feature.transfer.presentation.model.TransferErrorMapper
 import java.io.File
 import java.math.BigDecimal
 import org.junit.Assert.assertEquals
@@ -51,9 +53,9 @@ import org.junit.Test
 class TransferReviewSheetTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
-    private val transfer = ModelTransferFromBS(
+    private val transfer = SendQuote(
         amount = BigDecimal("150"),
-        tokenName = TokenName.USDT,
+        token = TokenType.USDT,
         addressReceiver = "TQ6d2LpNJ5tgWv7UhaYcKBn4MEs9xeAbqR",
         addressSender = "TYzR6w3JxA4EVcLSnQ8fm9keN5DuXjG7W2",
         commission = BigDecimal("6.42"),
@@ -180,7 +182,7 @@ class TransferReviewSheetTest {
     @Test
     fun trxSuccessSeparatesReceivedAmountFromDebit() {
         review = TransferReview(
-            transfer.copy(tokenName = TokenName.TRX, amount = BigDecimal("18"), commission = BigDecimal("0.27")),
+            transfer.copy(token = TokenType.TRX, amount = BigDecimal("18"), commission = BigDecimal("0.27")),
             active.copy(isActivated = false, activationFee = BigDecimal.ONE),
         )
         render(dark = true)
@@ -282,7 +284,7 @@ class TransferReviewSheetTest {
     @Test
     fun activationAndErrorKeepTheirOwnStates() {
         review = TransferReview(
-            transfer.copy(tokenName = TokenName.TRX, amount = BigDecimal("18"), commission = BigDecimal("0.27")),
+            transfer.copy(token = TokenType.TRX, amount = BigDecimal("18"), commission = BigDecimal("0.27")),
             active.copy(isActivated = false, activationFee = BigDecimal.ONE),
         )
 
@@ -320,7 +322,7 @@ class TransferReviewSheetTest {
         capture("large-light")
 
         compose.runOnIdle {
-            review = TransferReview(transfer.copy(tokenName = TokenName.TRX, amount = transfer.commission), active)
+            review = TransferReview(transfer.copy(token = TokenType.TRX, amount = transfer.commission), active)
         }
         slider.assertIsNotEnabled()
         swipe()
@@ -352,8 +354,8 @@ class TransferReviewSheetTest {
                 val model = review.transfer
                 val rate = BigDecimal("0.28")
                 SendForm(
-                    token = model.tokenName,
-                    balance = if (model.tokenName == TokenName.TRX) BigDecimal("24") else BigDecimal("200"),
+                    token = model.token,
+                    balance = if (model.token == TokenType.TRX) BigDecimal("24") else BigDecimal("200"),
                     address = model.addressReceiver,
                     amount = model.amount.toPlainString(),
                     rate = rate,

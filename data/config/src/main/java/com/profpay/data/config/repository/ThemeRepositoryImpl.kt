@@ -15,7 +15,7 @@ class ThemeRepositoryImpl @Inject constructor(
 ) : ThemeRepository, SharedPreferences.OnSharedPreferenceChangeListener {
 
     private val _themeValue = MutableStateFlow(
-        sharedPreferences.getInt(KEY_THEME, DEFAULT_THEME)
+        sharedPreferences.getInt(KEY_THEME, ThemeRepository.SYSTEM)
     )
 
     override val themeValue: StateFlow<Int> = _themeValue.asStateFlow()
@@ -27,7 +27,7 @@ class ThemeRepositoryImpl @Inject constructor(
 
     override fun onSharedPreferenceChanged(sharedPreferences: SharedPreferences, key: String?) {
         if (key == KEY_THEME || key == null) {
-            _themeValue.value = sharedPreferences.getInt(KEY_THEME, DEFAULT_THEME)
+            _themeValue.value = sharedPreferences.getInt(KEY_THEME, ThemeRepository.SYSTEM)
         }
     }
 
@@ -37,6 +37,5 @@ class ThemeRepositoryImpl @Inject constructor(
 
     private companion object {
         const val KEY_THEME = "valueTheme"
-        const val DEFAULT_THEME = 2 // Системная тема по умолчанию
     }
 }

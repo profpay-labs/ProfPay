@@ -39,6 +39,7 @@ dependencies {
     implementation(project(":domain:user"))
     implementation(project(":domain:wallet"))
     implementation(project(":domain:security"))
+    implementation(project(":domain:transfer"))
 
     // Room - нужно для доступа к AppDatabase
     implementation(libs.room.runtime)

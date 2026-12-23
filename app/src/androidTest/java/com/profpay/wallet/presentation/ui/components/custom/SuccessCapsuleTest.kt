@@ -20,7 +20,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import com.profpay.core.network.monitor.ConnectionState
-import com.profpay.wallet.presentation.ui.connection.ConnectionHost
+import com.profpay.wallet.presentation.connection.ConnectionHost
 import com.profpay.wallet.presentation.ui.theme.WalletNavigationBottomBarTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch

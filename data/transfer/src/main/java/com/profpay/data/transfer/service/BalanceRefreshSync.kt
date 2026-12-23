@@ -5,22 +5,25 @@ import com.profpay.core.database.AppDatabase
 import com.profpay.core.database.entities.wallet.BalanceRefresh
 import com.profpay.core.tron.api.TronAddressApi
 import com.profpay.core.tron.network.TronUnavailableException
+import com.profpay.domain.transfer.usecase.RefreshQueuedBalances
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 @Singleton
 class BalanceRefreshSync internal constructor(
     private val db: AppDatabase,
     private val addresses: TronAddressApi,
     private val nowMillis: () -> Long,
-) {
+) : RefreshQueuedBalances.Queue {
     @Inject
     constructor(db: AppDatabase, addresses: TronAddressApi) : this(db, addresses, System::currentTimeMillis)
 
@@ -28,13 +31,13 @@ class BalanceRefreshSync internal constructor(
     private val refreshes = Mutex()
 
     /** Отложенные задачи подберёт следующий периодический или ручной проход. */
-    suspend fun drain(): Boolean {
+    override suspend fun drain(): Boolean = withContext(Dispatchers.IO) {
         val batch = sync.pendingForBackground(nowMillis(), BATCH_SIZE)
         for (target in batch) {
             refresh(target)
         }
 
-        return sync.pendingForBackground(nowMillis(), 1).isNotEmpty()
+        sync.pendingForBackground(nowMillis(), 1).isNotEmpty()
     }
 
     internal suspend fun refresh(target: BalanceRefresh, isCurrent: suspend () -> Boolean = { true }): Boolean =

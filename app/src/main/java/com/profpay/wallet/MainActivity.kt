@@ -12,13 +12,11 @@ import android.os.SystemClock
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.fragment.app.FragmentActivity
-import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
@@ -28,26 +26,26 @@ import androidx.navigation.compose.rememberNavController
 import com.profpay.core.common.WalletSpace
 import com.profpay.core.network.monitor.NetworkMonitor
 import com.profpay.core.security.lock.AppLockManager
+import com.profpay.core.security.privacy.EmergencyPrivacy
+import com.profpay.core.security.profile.ProfileHandoff
+import com.profpay.data.wallet.security.EmergencyProtection
+import com.profpay.domain.config.repository.ThemeRepository
+import com.profpay.domain.user.repository.UserAgreement
 import com.profpay.domain.wallet.ActiveWalletManager
+import com.profpay.feature.auth.presentation.model.LockState
+import com.profpay.feature.auth.presentation.model.PinLockViewModel
 import com.profpay.wallet.initializer.AppInitializer
 import com.profpay.wallet.initializer.ForegroundSync
 import com.profpay.wallet.notification.NotificationOpenViewModel
+import com.profpay.wallet.presentation.navigation.AppNavHost
+import com.profpay.wallet.presentation.startup.WalletAppTheme
+import com.profpay.wallet.presentation.startup.rememberSplashScreen
 import com.profpay.wallet.presentation.ui.components.custom.PrismError
-import com.profpay.wallet.presentation.ui.navigation.AppNavHost
-import com.profpay.wallet.presentation.ui.screens.rememberSplashScreen
-import com.profpay.wallet.presentation.ui.theme.WalletNavigationBottomBarTheme
-import com.profpay.wallet.presentation.viewmodel.pinlock.LockState
-import com.profpay.wallet.presentation.viewmodel.pinlock.PinLockViewModel
-import com.profpay.wallet.presentation.viewmodel.settings.ThemeState
-import com.profpay.wallet.presentation.viewmodel.settings.ThemeViewModel
-import com.profpay.wallet.security.EmergencyPrivacy
-import com.profpay.wallet.security.EmergencyProtection
-import com.profpay.wallet.security.ProfileHandoff
 import dagger.hilt.android.AndroidEntryPoint
+import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
-import javax.inject.Inject
 
 /**
  * Main Activity приложения.
@@ -76,6 +74,10 @@ open class MainActivity : FragmentActivity() {
     @Inject lateinit var handoff: ProfileHandoff
 
     @Inject lateinit var protection: EmergencyProtection
+
+    @Inject lateinit var agreement: UserAgreement
+
+    @Inject internal lateinit var themeRepository: ThemeRepository
 
     private val notifications: NotificationOpenViewModel by viewModels()
     private val pinLockViewModel: PinLockViewModel by viewModels()
@@ -233,55 +235,34 @@ open class MainActivity : FragmentActivity() {
 
     @Composable
     private fun MainContent() {
-        ThemedContent { isDarkTheme ->
-            WalletNavigationBottomBarTheme(activity = this, isDarkTheme = isDarkTheme) {
-                val splash = rememberSplashScreen()
+        val theme by themeRepository.themeValue.collectAsStateWithLifecycle()
 
-                if (ready) {
-                    AppNavHost(
-                        navController = rememberNavController(),
-                        networkMonitor = networkMonitor,
-                        splash = splash,
-                        pinLockViewModel = pinLockViewModel,
-                        notifications = notifications,
+        WalletAppTheme(activity = this, theme = theme) {
+            val splash = rememberSplashScreen()
+
+            if (ready) {
+                AppNavHost(
+                    navController = rememberNavController(),
+                    networkMonitor = networkMonitor,
+                    agreement = agreement,
+                    splash = splash,
+                    pinLockViewModel = pinLockViewModel,
+                    notifications = notifications,
+                )
+            } else {
+                splash()
+
+                if (protectionError) {
+                    PrismError(
+                        title = "Не удалось открыть кошелёк",
+                        message = "Проверьте доступ к хранилищу устройства и повторите попытку.",
+                        actionLabel = "Повторить",
+                        onAction = ::recreate,
+                        onDismiss = ::finish,
                     )
-                } else {
-                    splash()
-
-                    if (protectionError) {
-                        PrismError(
-                            title = "Не удалось открыть кошелёк",
-                            message = "Проверьте доступ к хранилищу устройства и повторите попытку.",
-                            actionLabel = "Повторить",
-                            onAction = ::recreate,
-                            onDismiss = ::finish,
-                        )
-                    }
                 }
             }
         }
-    }
-
-    /**
-     * Обёртка для применения темы.
-     * Загружает настройки темы и передаёт isDarkTheme в content.
-     */
-    @Composable
-    private fun ThemedContent(content: @Composable (isDarkTheme: Boolean) -> Unit) {
-        val themeViewModel: ThemeViewModel = hiltViewModel()
-        val state by themeViewModel.state.collectAsStateWithLifecycle()
-        val isSystemDark = isSystemInDarkTheme()
-
-        // Используем системную тему как fallback при загрузке
-        val isDarkTheme = when (val themeState = state) {
-            is ThemeState.Loading -> isSystemDark
-            is ThemeState.Success -> themeViewModel.isDarkTheme(
-                themeState.themeStateResult,
-                isSystemDark,
-            )
-        }
-
-        content(isDarkTheme)
     }
 }
 

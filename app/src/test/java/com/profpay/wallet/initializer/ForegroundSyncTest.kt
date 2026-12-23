@@ -9,10 +9,11 @@ import com.profpay.core.common.WalletSpace
 import com.profpay.core.network.monitor.ConnectionState
 import com.profpay.core.network.monitor.NetworkMonitor
 import com.profpay.core.security.lock.AppLockManager
+import com.profpay.domain.market.repository.MarketQuotesSync
 import com.profpay.domain.transfer.repository.WalletHistorySync
 import com.profpay.domain.wallet.ActiveWalletManager
-import com.profpay.wallet.backup.WalletBackups
-import com.profpay.wallet.security.WalletSession
+import com.profpay.core.security.backup.ActiveWalletBackupSync
+import com.profpay.core.security.lock.WalletSession
 import dagger.Lazy
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -327,10 +328,10 @@ class ForegroundSyncTest {
             private set
 
         val history = mockk<WalletHistorySync>()
-        val backups = mockk<WalletBackups>()
-        val lazyBackups = mockk<Lazy<WalletBackups>>()
+        val backups = mockk<ActiveWalletBackupSync>()
+        val lazyBackups = mockk<Lazy<ActiveWalletBackupSync>>()
         val initializer = mockk<AppInitializer>(relaxUnitFun = true)
-        val market = mockk<MarketSync>(relaxUnitFun = true)
+        val market = mockk<MarketQuotesSync>(relaxUnitFun = true)
 
         val sync = ForegroundSync(
             network = mockk<NetworkMonitor> {
@@ -344,7 +345,8 @@ class ForegroundSyncTest {
             initializer = initializer,
             market = market,
             automaticAml = mockk(relaxUnitFun = true),
-            context = mockk(),
+            amlSettings = mockk(relaxed = true),
+            privacy = { false },
             ioDispatcher = dispatcher,
         )
 

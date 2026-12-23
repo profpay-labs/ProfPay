@@ -32,16 +32,17 @@ import com.profpay.domain.user.repository.ProfileMergeOffer
 import com.profpay.domain.user.repository.RestoreAdmission
 import com.profpay.domain.wallet.model.RecoveredAddressData
 import com.profpay.domain.wallet.model.RecoveryResult
+import com.profpay.feature.onboarding.presentation.model.WalletCreationState
+import com.profpay.feature.onboarding.presentation.recovery.RecoveryConfirmationScreen
+import com.profpay.feature.onboarding.presentation.recovery.activeCellAddresses
 import com.profpay.wallet.presentation.ui.components.custom.LocalBottomPadding
-import com.profpay.wallet.presentation.ui.feature.createOrRecoveryWallet.activeCellAddresses
 import com.profpay.wallet.presentation.ui.theme.WalletNavigationBottomBarTheme
-import com.profpay.wallet.presentation.viewmodel.createorrecovery.WalletCreationState
+import java.io.File
+import java.util.UUID
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
-import java.io.File
-import java.util.UUID
 
 class RecoveryConfirmationTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
@@ -458,7 +459,7 @@ class RecoveryConfirmationTest {
         compose.setContent {
             WalletNavigationBottomBarTheme(compose.activity, dark) {
                 CompositionLocalProvider(LocalBottomPadding provides bottom) {
-                    RecoveryConfirmation(
+                    RecoveryConfirmationScreen(
                         local = local,
                         addresses = cells,
                         state = phase,

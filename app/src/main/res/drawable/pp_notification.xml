@@ -6,5 +6,5 @@
     <path
         android:fillColor="#FFFFFFFF"
         android:fillType="evenOdd"
-        android:pathData="@string/vault_path" />
+        android:pathData="@string/pp_ui_vault_path" />
 </vector>

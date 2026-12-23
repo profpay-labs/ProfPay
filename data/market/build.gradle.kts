@@ -27,6 +27,7 @@ dependencies {
     // Domain
     implementation(project(":domain:market"))
 
+    implementation(project(":core:common"))
     implementation(project(":core:database"))
     // Core Network (предоставляет RetrofitFactory, safeApiCall и т.д.)
     implementation(project(":core:network"))

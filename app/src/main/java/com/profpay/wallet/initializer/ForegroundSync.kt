@@ -1,19 +1,19 @@
 package com.profpay.wallet.initializer
 
-import android.content.Context
 import android.util.Log
 import com.profpay.core.common.WalletSpace
 import com.profpay.core.common.di.IoDispatcher
 import com.profpay.core.network.monitor.NetworkMonitor
 import com.profpay.core.security.lock.AppLockManager
+import com.profpay.domain.config.repository.AutoAmlSettingsRepository
+import com.profpay.domain.market.repository.MarketQuotesSync
+import com.profpay.domain.security.repository.WalletPrivacy
 import com.profpay.domain.transfer.repository.WalletHistorySync
 import com.profpay.domain.wallet.ActiveWalletManager
-import com.profpay.wallet.backup.WalletBackups
-import com.profpay.wallet.security.WalletSession
-import com.profpay.wallet.workers.AutomaticAmlHistory
+import com.profpay.core.security.backup.ActiveWalletBackupSync
+import com.profpay.core.security.lock.WalletSession
 import com.profpay.wallet.workers.AutomaticAmlScheduler
 import dagger.Lazy
-import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
@@ -33,11 +33,12 @@ internal class ForegroundSync @Inject constructor(
     private val lock: AppLockManager,
     private val wallets: ActiveWalletManager,
     private val history: WalletHistorySync,
-    private val backups: Lazy<WalletBackups>,
+    private val backups: Lazy<ActiveWalletBackupSync>,
     private val initializer: AppInitializer,
-    private val market: MarketSync,
+    private val market: MarketQuotesSync,
     private val automaticAml: AutomaticAmlScheduler,
-    @param:ApplicationContext private val context: Context,
+    private val amlSettings: AutoAmlSettingsRepository,
+    private val privacy: WalletPrivacy,
     @param:IoDispatcher private val ioDispatcher: CoroutineDispatcher,
 ) {
     suspend fun observe(space: WalletSpace): Unit = coroutineScope {
@@ -82,8 +83,8 @@ internal class ForegroundSync @Inject constructor(
                         history.observe(
                             session.wallet.walletId,
                             autoAmlSince = {
-                                if (space == WalletSpace.Primary && isCurrent(session)) {
-                                    AutomaticAmlHistory.enabledSince(context)
+                                if (space == WalletSpace.Primary && isCurrent(session) && !privacy.isPrivate()) {
+                                    amlSettings.enabledSince()
                                 } else {
                                     null
                                 }

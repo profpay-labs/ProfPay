@@ -1,15 +1,19 @@
 package com.profpay.wallet.presentation.viewmodel.wallet
 
 import android.content.ContentResolver
+import android.content.Context
 import android.net.Uri
 import android.os.SystemClock
 import androidx.lifecycle.viewModelScope
 import com.profpay.core.security.lock.AppLockManager
+import com.profpay.core.security.lock.DocumentAccessExpired
+import com.profpay.core.security.lock.WalletDocumentAccess
+import com.profpay.data.wallet.backup.SystemTrxBackupStorage
+import com.profpay.data.wallet.operation.SystemTrxOperation
 import com.profpay.domain.security.repository.PinManager
 import com.profpay.domain.wallet.ActiveWalletManager
 import com.profpay.domain.wallet.repository.local.CentralAddressLocalRepository
-import com.profpay.wallet.security.DocumentAccessExpired
-import com.profpay.wallet.security.WalletDocumentAccess
+import com.profpay.feature.wallet.presentation.systemtrx.WalletSystemTRXScreenViewModel
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -17,6 +21,7 @@ import io.mockk.mockk
 import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
 import io.mockk.verify
+import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
@@ -36,7 +41,6 @@ import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
-import java.io.ByteArrayOutputStream
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class WalletSystemTRXScreenViewModelTest {
@@ -78,8 +82,10 @@ class WalletSystemTRXScreenViewModelTest {
         lock.onForeground(elapsedMillis = 101L, deviceUnlocked = true)
         lock.unlock()
 
-        val save = runCatching { model.saveBackup(files, uri, request) }
-        val restore = runCatching { model.restoreBackup(files, uri, request) }
+        val save = runCatching {
+            model.saveBackup(request, uri)
+        }
+        val restore = runCatching { model.restoreBackup(request, uri) }
 
         assertInstanceOf(DocumentAccessExpired::class.java, save.exceptionOrNull())
         assertInstanceOf(DocumentAccessExpired::class.java, restore.exceptionOrNull())
@@ -96,7 +102,7 @@ class WalletSystemTRXScreenViewModelTest {
         lock.onBackground()
         assertTrue(model.documentReturned(request))
 
-        val attempt = async { runCatching { model.restoreBackup(files, uri, request) } }
+        val attempt = async { runCatching { model.restoreBackup(request, uri) } }
         runCurrent()
         assertFalse(attempt.isCompleted)
 
@@ -118,7 +124,7 @@ class WalletSystemTRXScreenViewModelTest {
             byteArrayOf(1).inputStream()
         }
 
-        val result = runCatching { model.restoreBackup(files, uri, request) }
+        val result = runCatching { model.restoreBackup(request, uri) }
 
         assertInstanceOf(DocumentAccessExpired::class.java, result.exceptionOrNull())
         coVerify(exactly = 0) { repository.restoreBackup(any(), any()) }
@@ -138,7 +144,7 @@ class WalletSystemTRXScreenViewModelTest {
         every { files.openInputStream(uri) } answers { output.toByteArray().inputStream() }
         coEvery { repository.exportBackup(1) } returns backup
 
-        model.saveBackup(files, uri, request)
+        model.saveBackup(request, uri)
 
         assertArrayEquals(backup, output.toByteArray())
         coVerify(exactly = 1) { repository.verifyBackup(1, match { it.contentEquals(backup) }) }
@@ -148,7 +154,12 @@ class WalletSystemTRXScreenViewModelTest {
     private fun viewModel(dispatcher: TestDispatcher): WalletSystemTRXScreenViewModel {
         Dispatchers.setMain(dispatcher)
 
-        return WalletSystemTRXScreenViewModel(repository, lock, WalletDocumentAccess(active, lock), dispatcher)
+        val operations = SystemTrxOperation(repository, lock, WalletDocumentAccess(active, lock), dispatcher)
+
+        val context = mockk<Context> { every { contentResolver } returns files }
+        val documents = SystemTrxBackupStorage(operations, context)
+
+        return WalletSystemTRXScreenViewModel(operations, documents)
             .also(models::add)
     }
 }

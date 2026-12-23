@@ -16,13 +16,14 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.test.platform.app.InstrumentationRegistry
+import com.profpay.wallet.presentation.startup.rememberSplashScreen
 import com.profpay.wallet.presentation.ui.theme.WalletNavigationBottomBarTheme
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
-import java.io.File
 
 class SplashScreenTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()

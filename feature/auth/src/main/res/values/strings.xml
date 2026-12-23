@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="biometric_title">Вход в ProfPay</string>
+    <string name="biometric_use_pin">Ввести PIN-код</string>
+    <string name="pin_app_name">ProfPay</string>
+    <string name="pin_change">Смена PIN-кода</string>
+    <string name="pin_create">Создайте\nPIN-код</string>
+    <string name="pin_enter">Введите\nPIN-код</string>
+    <string name="pin_enter_current">Текущий\nPIN-код</string>
+    <string name="pin_enter_new">Новый\nPIN-код</string>
+    <string name="pin_error">Ошибка PIN-кода</string>
+    <string name="pin_four_digits">Введите 4 цифры</string>
+    <string name="pin_remove_digit">Стереть последнюю цифру</string>
+    <string name="pin_repeat">Повторите\nPIN-код</string>
+    <string name="pin_retry">Повторить</string>
+    <string name="pin_retry_in_seconds">Повторите через %1$s с</string>
+    <string name="pin_security_check_failed">Не удалось проверить защиту</string>
+    <string name="pin_settings_read_failed">Не удалось прочитать настройки PIN-кода.</string>
+    <string name="pin_understood">Понятно</string>
+    <string name="pin_unlock_with_biometric">Войти по биометрии</string>
+</resources>

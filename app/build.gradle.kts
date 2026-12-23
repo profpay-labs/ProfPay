@@ -126,12 +126,12 @@ android {
         applicationId = "com.profpay.wallet"
         minSdk = 29
         targetSdk = 35
-        versionCode = 28
+        versionCode = 29
 
 //        MAJOR: Внесение изменений, ломающих обратную совместимость.
 //        MINOR: Добавление новых функций без нарушения совместимости.
 //        PATCH: Исправление ошибок и незначительные улучшения без изменения функциональности.
-        versionName = "3.5.3" // MAJOR.MINOR.PATCH
+        versionName = "3.6.3" // MAJOR.MINOR.PATCH
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -258,11 +258,20 @@ dependencies {
     implementation(project(":core:tron"))
     implementation(project(":core:database"))
     implementation(project(":core:ui"))
+    implementation(project(":feature:home"))
+    implementation(project(":feature:wallet"))
+    implementation(project(":feature:transfer"))
+    implementation(project(":feature:contract"))
+    implementation(project(":feature:settings"))
+    implementation(project(":feature:onboarding"))
+    implementation(project(":feature:auth"))
     implementation(project(":core:common"))
 
     // Data модули
     implementation(project(":data:user"))
     implementation(project(":data:wallet"))
+    implementation(project(":data:backup"))
+    androidTestImplementation(project(":domain:backup"))
     implementation(project(":data:aml"))
     implementation(project(":data:contract"))
     implementation(project(":data:transfer"))
@@ -296,7 +305,6 @@ dependencies {
     implementation(libs.core.ktx)
     implementation(libs.showcase.layout.compose)
     implementation(libs.androidx.ui.text.google.fonts)
-    implementation(libs.compose.stacked.snackbar)
 
     // -------------------------------------------------
     // Dependency Injection (Hilt)
@@ -324,7 +332,6 @@ dependencies {
 
     // Coroutines + Network
     implementation(libs.kotlinx.coroutines.android)
-    implementation(libs.kotlin.bip39)
     implementation(libs.okhttp)
 
     // Protobuf для ByteString
@@ -337,7 +344,7 @@ dependencies {
     // Security / Storage
     // -------------------------------------------------
     implementation(libs.jbcrypt)
-    implementation(libs.androidx.biometric)
+    implementation(libs.androidx.fragment)
     implementation(libs.androidx.datastore)
     implementation(libs.androidx.datastore.datastore.preferences)
     implementation(libs.androidx.security.crypto)
@@ -380,6 +387,7 @@ dependencies {
     testImplementation(libs.androidx.room.testing)
 
     androidTestImplementation(libs.androidx.junit)
+    androidTestImplementation(libs.androidx.biometric)
     androidTestImplementation(libs.grpc.stub)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(platform(libs.compose.bom))
@@ -390,6 +398,7 @@ dependencies {
     testImplementation(libs.kotlin.test)
     androidTestImplementation(libs.mockito.android)
     androidTestImplementation(libs.androidx.room.testing)
+    androidTestImplementation(libs.kotlin.bip39)
     androidTestImplementation(libs.retrofit)
 
     // -------------------------------------------------

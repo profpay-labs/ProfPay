@@ -1,0 +1,172 @@
+package com.profpay.feature.settings.presentation.components
+
+import androidx.annotation.DrawableRes
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import com.profpay.core.ui.components.navigation.BackTitleBar
+import com.profpay.wallet.presentation.ui.theme.detail
+import com.profpay.wallet.presentation.ui.theme.detailStrong
+import com.profpay.wallet.presentation.ui.theme.walletBackdrop
+
+@Composable
+internal fun SettingsLayout(
+    title: String,
+    frame: SettingsFrame,
+    onBack: (() -> Unit)? = null,
+    profile: (@Composable () -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+
+    Box(Modifier.fillMaxSize().walletBackdrop(headerHeight = 240.dp)) {
+        Column(Modifier.fillMaxSize()) {
+            Box(Modifier.fillMaxWidth().statusBarsPadding()) {
+                if (onBack == null) {
+                    Text(
+                        text = title,
+                        modifier = Modifier.padding(
+                            start = 20.dp,
+                            top = 8.dp,
+                            bottom = 8.dp,
+                            end = if (frame.hasConnectionIssue) 124.dp else 0.dp,
+                        ),
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = Color.White,
+                    )
+                } else {
+                    BackTitleBar(
+                        title = title,
+                        onBack = onBack,
+                        hasConnectionIssue = frame.hasConnectionIssue,
+                        connectionIndicator = { frame.connectionIndicator(it, true) },
+                    )
+                }
+
+                if (onBack == null) {
+                    frame.connectionIndicator(Modifier.align(Alignment.CenterEnd).padding(end = 12.dp), false)
+                }
+            }
+
+            frame.notice()
+
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                val viewport = this.maxHeight
+
+                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = viewport)) {
+                    profile?.invoke()
+
+                    Column(
+                        modifier = Modifier.fillMaxWidth()
+                            .background(colors.background, RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                            .padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 18.dp + frame.bottomPadding),
+                        verticalArrangement = Arrangement.spacedBy(19.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        content = content,
+                    )
+
+                    Spacer(Modifier.weight(1f).fillMaxWidth().background(colors.background))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun SettingsIntro(@DrawableRes icon: Int, title: String, subtitle: String) {
+    val colors = MaterialTheme.colorScheme
+
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(9.dp),
+    ) {
+        Box(
+            modifier = Modifier.size(90.dp)
+                .border(1.dp, colors.primary.copy(alpha = 0.08f), CircleShape)
+                .padding(6.dp)
+                .border(1.dp, colors.primary.copy(alpha = 0.18f), CircleShape)
+                .padding(8.dp)
+                .background(colors.primaryContainer, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(painterResource(icon), null, Modifier.size(33.dp), tint = colors.primary)
+        }
+
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            textAlign = TextAlign.Center,
+            color = colors.onBackground,
+        )
+
+        Text(
+            text = subtitle,
+            modifier = Modifier.widthIn(max = 270.dp),
+            style = MaterialTheme.typography.detail,
+            color = colors.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+    }
+}
+
+@Composable
+fun SettingsGroup(
+    title: String? = null,
+    note: String? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+        if (title != null) {
+            Text(
+                text = title,
+                modifier = Modifier.padding(horizontal = 6.dp),
+                style = MaterialTheme.typography.detailStrong,
+                color = colors.onSurfaceVariant,
+            )
+        }
+
+        Column(
+            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(colors.surface),
+            content = content,
+        )
+
+        if (note != null) {
+            Text(
+                text = note,
+                modifier = Modifier.padding(horizontal = 6.dp),
+                style = MaterialTheme.typography.detail,
+                color = colors.onSurfaceVariant,
+            )
+        }
+    }
+}

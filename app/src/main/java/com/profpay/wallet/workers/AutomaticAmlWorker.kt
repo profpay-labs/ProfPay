@@ -1,7 +1,6 @@
 package com.profpay.wallet.workers
 
 import android.content.Context
-import android.util.Log
 import androidx.hilt.work.HiltWorker
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
@@ -12,32 +11,23 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
-import com.profpay.core.common.WalletSpace
+import com.profpay.domain.aml.usecase.ProcessAutomaticAml
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
-import kotlinx.coroutines.CancellationException
 
 @HiltWorker
 class AutomaticAmlWorker @AssistedInject constructor(
     @Assisted context: Context,
     @Assisted parameters: WorkerParameters,
-    private val queue: AutomaticAmlQueue,
+    private val processAml: ProcessAutomaticAml,
 ) : CoroutineWorker(context, parameters) {
-    override suspend fun doWork(): Result {
-        if (WalletSpace.current != WalletSpace.Primary) return Result.success()
-
-        return try {
-            if (queue.drain()) Result.retry() else Result.success()
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (failure: Exception) {
-            Log.w("AutomaticAml", "Очередь временно недоступна (${failure.javaClass.simpleName})")
-            Result.retry()
+    override suspend fun doWork(): Result =
+        runWorkerPass("AutomaticAml", "Очередь временно недоступна") {
+            processAml()
         }
-    }
 }
 
 class AutomaticAmlScheduler @Inject constructor(@param:ApplicationContext private val context: Context) {

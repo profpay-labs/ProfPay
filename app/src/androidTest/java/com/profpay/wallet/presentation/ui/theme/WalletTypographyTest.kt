@@ -1,6 +1,7 @@
 package com.profpay.wallet.presentation.ui.theme
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -24,10 +25,10 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.profpay.domain.wallet.model.local.WalletProfileSummary
+import com.profpay.feature.wallet.presentation.management.WalletManagementScreen
+import com.profpay.feature.wallet.presentation.systemtrx.SystemTrxScreen
 import com.profpay.wallet.presentation.ui.components.custom.SwipeStyle
 import com.profpay.wallet.presentation.ui.components.custom.SwipeToConfirm
-import com.profpay.wallet.presentation.ui.feature.wallet.walletSystem.WalletCard
-import com.profpay.wallet.presentation.ui.feature.wallet.walletSystemTRX.ReserveCard
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -75,8 +76,38 @@ class WalletTypographyTest {
             CompositionLocalProvider(LocalDensity provides density) {
                 WalletTheme(dark) {
                     Column(Modifier.width(288.dp).verticalScroll(rememberScrollState())) {
-                        WalletCard(WalletProfileSummary(1, name), selected = true, enabled = true, onSelect = {}, onMenu = {})
-                        ReserveCard(address = "TExampleAddress", balance = balance, onCopy = {})
+                        WalletManagementScreen<Unit>(
+                            wallets = listOf(WalletProfileSummary(1, name)),
+                            currentId = 1L,
+                            bottomPadding = 0.dp,
+                            onCreate = {},
+                            onRecover = {},
+                            onSelect = {},
+                            onRename = { _, _ -> },
+                            onDelete = {},
+                            seedAccessForWallet = { null },
+                            allowsSeed = { false },
+                            loadSeed = { null },
+                            modifier = Modifier.height(300.dp),
+                            header = {},
+                        )
+
+                        SystemTrxScreen(
+                            address = "TExampleAddress",
+                            balanceSun = 1_234_567_890_123_456L.toBigInteger(),
+                            bottomPadding = 0.dp,
+                            backupMode = null,
+                            onCopy = {},
+                            onShare = {},
+                            onHistory = {},
+                            onReissue = null,
+                            onSaveBackup = {},
+                            onOpenBackup = {},
+                            onCreate = {},
+                            modifier = Modifier.height(245.dp),
+                            header = {},
+                        )
+
                         SwipeToConfirm(
                             enabled = true,
                             label = action,

@@ -1,6 +1,7 @@
 package com.profpay.wallet.presentation.ui.screens.wallet
 
 import androidx.lifecycle.SavedStateHandle
+import androidx.navigation.toRoute
 import com.profpay.core.tron.api.TronAddressApi
 import com.profpay.domain.market.model.BinanceSymbol
 import com.profpay.domain.market.repository.ExchangeRatesLocalRepository
@@ -13,10 +14,12 @@ import com.profpay.domain.wallet.model.local.WalletAddressLocal
 import com.profpay.domain.wallet.repository.local.AddressLocalRepository
 import com.profpay.domain.wallet.repository.local.TransactionLocalRepository
 import com.profpay.domain.wallet.repository.local.WalletProfileLocalRepository
-import com.profpay.wallet.presentation.viewmodel.wallet.TXDetailsViewModel
-import com.profpay.wallet.presentation.viewmodel.wallet.TransactionDetailsState
-import com.profpay.wallet.presentation.viewmodel.wallet.walletSot.WalletAddressState
-import com.profpay.wallet.presentation.viewmodel.wallet.walletSot.WalletAddressViewModel
+import com.profpay.feature.transfer.presentation.details.TXDetailsViewModel
+import com.profpay.feature.transfer.presentation.details.TransactionDetailsState
+import com.profpay.feature.transfer.presentation.navigation.TransactionDetails
+import com.profpay.feature.wallet.presentation.address.WalletAddressState
+import com.profpay.feature.wallet.presentation.address.WalletAddressViewModel
+import com.profpay.feature.wallet.presentation.navigation.WalletAddress
 import java.math.BigInteger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -55,9 +58,10 @@ class WalletDetailRoutesTest {
         Mockito.`when`(transactions.observeById(41L)).thenReturn(row)
         Mockito.`when`(rates.getRate(BinanceSymbol.TRX_USDT.symbol)).thenReturn(0.0)
 
+        val route = SavedStateHandle(mapOf("transactionId" to 41L, "focusAml" to true))
+            .toRoute<TransactionDetails>()
         val viewModel = TXDetailsViewModel(
-            wallets, transactions, rates, Dispatchers.IO,
-            SavedStateHandle(mapOf("transactionId" to 41L, "focusAml" to true)),
+            wallets, transactions, rates, Dispatchers.IO, route.transactionId, route.focusAml,
         )
 
         val details = withTimeout(5_000) { viewModel.state.first { it is TransactionDetailsState.Ready } }
@@ -81,8 +85,10 @@ class WalletDetailRoutesTest {
         Mockito.`when`(active.activeWalletIdFlow).thenReturn(wallet)
         Mockito.`when`(addresses.observeAddressWithTokensByAddress("fixture")).thenReturn(row)
 
+        val route = SavedStateHandle(mapOf("address" to "fixture", "tokenName" to "TRX"))
+            .toRoute<WalletAddress>()
         val viewModel = WalletAddressViewModel(
-            addresses, transactions, active, SavedStateHandle(mapOf("address" to "fixture", "tokenName" to "TRX")),
+            addresses, transactions, active, route.address, route.tokenName,
             Mockito.mock(TronAddressApi::class.java), Dispatchers.IO,
         )
         withTimeout(5_000) { viewModel.state.first { it is WalletAddressState.Ready } }

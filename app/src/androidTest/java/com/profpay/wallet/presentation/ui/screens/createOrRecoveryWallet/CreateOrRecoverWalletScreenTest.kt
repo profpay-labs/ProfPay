@@ -25,6 +25,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
+import com.profpay.feature.onboarding.presentation.choice.WalletChoiceScreen
 import com.profpay.wallet.presentation.ui.components.custom.LocalBottomPadding
 import com.profpay.wallet.presentation.ui.theme.WalletNavigationBottomBarTheme
 import java.io.File
@@ -92,7 +93,7 @@ class CreateOrRecoverWalletScreenTest {
         compose.setContent {
             WalletNavigationBottomBarTheme(compose.activity, dark) {
                 CompositionLocalProvider(LocalBottomPadding provides bottomPadding) {
-                    WalletChoiceContent(
+                    WalletChoiceScreen(
                         onCreate = { events += "create" },
                         onRecover = { events += "recover" },
                         onBack = onBack,

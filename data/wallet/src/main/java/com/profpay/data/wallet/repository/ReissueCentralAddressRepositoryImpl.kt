@@ -1,6 +1,6 @@
 package com.profpay.data.wallet.repository
 
-import com.profpay.core.tron.Tron
+import com.profpay.core.tron.api.TronAddressApi
 import com.profpay.domain.wallet.exception.WalletError
 import com.profpay.domain.wallet.model.CentralAddressParams
 import com.profpay.domain.wallet.repository.ReissueCentralAddressRepository
@@ -13,19 +13,18 @@ import javax.inject.Singleton
 class ReissueCentralAddressRepositoryImpl @Inject constructor(
     private val centralAddressLocalRepository: CentralAddressLocalRepository,
     private val walletRepository: WalletRepository,
-    private val tron: Tron,
+    private val tron: TronAddressApi,
 ) : ReissueCentralAddressRepository {
 
     override suspend fun changeCentralAddress(): Result<Unit> {
         return try {
             checkNotNull(centralAddressLocalRepository.get()) { "Восстановите ключ Системного TRX." }
-            val address = tron.addressUtilities.generateSingleAddress()
-
+            val address = tron.generateSingleAddress()
 
             walletRepository.setCentralAddress(
                 CentralAddressParams(
                     address.address,
-                    address.publicKey
+                    address.publicKey,
                 )
             ).fold(
                 onSuccess = {

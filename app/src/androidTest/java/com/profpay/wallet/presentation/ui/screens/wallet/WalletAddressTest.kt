@@ -10,53 +10,57 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
-import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.hasScrollToIndexAction
-import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.test.SemanticsMatcher
-import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
+import com.profpay.core.ui.components.layout.CustomScaffoldWallet
 import com.profpay.domain.transfer.model.EstimateCommissionResult
+import com.profpay.domain.wallet.model.TokenType
 import com.profpay.domain.wallet.model.TransactionStatusCode
 import com.profpay.domain.wallet.model.TransactionSummary
 import com.profpay.domain.wallet.model.TransactionType
 import com.profpay.domain.wallet.model.local.AddressWithTokensLocal
 import com.profpay.domain.wallet.model.local.TokenBalanceLocal
 import com.profpay.domain.wallet.model.local.WalletAddressLocal
-import com.profpay.wallet.presentation.ui.components.custom.LocalBottomPadding
-import com.profpay.wallet.presentation.ui.feature.wallet.txdetails.bottomSheet.GeneralReceiptConfirmation
-import com.profpay.wallet.presentation.ui.feature.wallet.walletAddress.model.GroupedTransactions
-import com.profpay.wallet.presentation.ui.navigation.BottomBarTab
-import com.profpay.wallet.presentation.ui.navigation.WalletBottomBar
+import com.profpay.feature.transfer.presentation.receipt.CommissionUiState
+import com.profpay.feature.transfer.presentation.receipt.GeneralReceiptConfirmation
+import com.profpay.feature.wallet.presentation.address.AddressScreen
+import com.profpay.feature.wallet.presentation.history.GroupedTransactions
+import com.profpay.wallet.presentation.navigation.BottomBarTab
+import com.profpay.wallet.presentation.navigation.WalletBottomBar
 import com.profpay.wallet.presentation.ui.theme.WalletNavigationBottomBarTheme
-import com.profpay.wallet.presentation.viewmodel.dto.TokenName
-import com.profpay.wallet.presentation.viewmodel.dto.transfer.CommissionUiState
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
-import org.junit.Rule
-import org.junit.Test
 import java.io.File
 import java.math.BigInteger
 import java.time.LocalDateTime
 import java.time.ZoneId
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
 
 class WalletAddressTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
@@ -78,7 +82,7 @@ class WalletAddressTest {
         ),
     )
     private var dark by mutableStateOf(false)
-    private var token by mutableStateOf(TokenName.USDT)
+    private var token by mutableStateOf(TokenType.USDT)
     private var event = ""
 
     private val history = GroupedTransactions.from(
@@ -234,21 +238,22 @@ class WalletAddressTest {
     @Test
     fun compactScreenCanRevealTheLastTransferAboveTheNavigationBar() {
         entry = entry.copy(tokens = listOf(entry.tokens.first().copy(balance = 123456789012L.toBigInteger())))
-        show(Modifier.size(320.dp, 600.dp))
+        show(Modifier.size(320.dp, 600.dp), fontScale = 1.3f)
         compose.onNodeWithText("123\u00A0456,789011").assertIsDisplayed()
-        capture("compact")
-        val label = "Сота 3 → Главная сота"
-        val vertical = SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)
-        compose.onNode(hasScrollToIndexAction() and vertical).performScrollToNode(hasText(label))
+        compose.onNodeWithTag("wallet").performTouchInput {
+            swipeUp(startY = height * 0.32f, endY = height * 0.08f)
+        }
 
-        val row = compose
-            .onNodeWithText(label)
-            .performScrollTo()
-            .assertIsDisplayed()
-            .fetchSemanticsNode()
+        val vertical = SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)
+        val lastIndex = history.all.sumOf { it.size + 1 } - 1
+        compose.onNode(hasScrollToIndexAction() and vertical).performScrollToIndex(lastIndex)
+
+        val row = compose.onNodeWithText("Сота 3 → Главная сота").assertIsDisplayed()
         val navigation = compose.onNodeWithContentDescription("Кошелёк").fetchSemanticsNode()
-        assertTrue(row.boundsInRoot.bottom <= navigation.boundsInRoot.top)
-        compose.onNodeWithText(label).performClick()
+        assertTrue(row.fetchSemanticsNode().boundsInRoot.bottom <= navigation.boundsInRoot.top)
+        capture("compact")
+
+        row.performTouchInput { click() }
         assertEquals("details:4", event)
     }
 
@@ -298,23 +303,32 @@ class WalletAddressTest {
         compose.onNodeWithText("Перевод обрабатывается").assertIsNotEnabled()
     }
 
-    private fun show(modifier: Modifier = Modifier) {
+    private fun show(modifier: Modifier = Modifier, fontScale: Float = 1f) {
         compose.setContent {
             WalletNavigationBottomBarTheme(compose.activity, dark) {
                 Scaffold(modifier.testTag("wallet"), bottomBar = { WalletBottomBar(BottomBarTab.Profile) {} }) { padding ->
-                    CompositionLocalProvider(LocalBottomPadding provides padding.calculateBottomPadding().value) {
-                        WalletAddressContent(
-                            entry = entry,
-                            cells = cells.associateBy { it.address },
-                            token = token,
-                            history = if (token == TokenName.USDT) history else GroupedTransactions.from(emptyList(), emptyList()),
-                            onBack = { event = "back" },
-                            onTokenChange = { token = it },
-                            onSend = { event = "send:${it.id}:$token" },
-                            onReceive = { event = "receive:${entry.address.id}:$token" },
-                            onDetails = { event = "details:${it.transactionId}" },
-                            onAccept = { event = "accept:${it.transactionId}:${it.amount}" },
-                        )
+                    val density = Density(LocalDensity.current.density, fontScale)
+
+                    CompositionLocalProvider(LocalDensity provides density) {
+                        CustomScaffoldWallet(headerHeight = 340.dp) {
+                            AddressScreen(
+                                entry = entry,
+                                cells = cells.associateBy { it.address },
+                                token = token,
+                                history = if (token == TokenType.USDT) {
+                                    history
+                                } else {
+                                    GroupedTransactions.from(emptyList(), emptyList())
+                                },
+                                onBack = { event = "back" },
+                                onTokenChange = { token = it },
+                                onSend = { event = "send:${it.id}:$token" },
+                                onReceive = { event = "receive:${entry.address.id}:$token" },
+                                onDetails = { event = "details:${it.transactionId}" },
+                                onAccept = { event = "accept:${it.transactionId}:${it.amount}" },
+                                bottomPadding = padding.calculateBottomPadding(),
+                            )
+                        }
                     }
                 }
             }

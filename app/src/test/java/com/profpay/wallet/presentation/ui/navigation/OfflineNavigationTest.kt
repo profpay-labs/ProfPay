@@ -3,6 +3,8 @@ package com.profpay.wallet.presentation.ui.navigation
 import com.profpay.core.network.monitor.ConnectionIssue
 import com.profpay.core.network.monitor.ConnectionState
 import com.profpay.domain.user.model.AppState
+import com.profpay.wallet.presentation.navigation.Route
+import com.profpay.wallet.presentation.navigation.determineStartRoute
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 

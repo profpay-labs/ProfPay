@@ -5,6 +5,8 @@ import com.profpay.core.network.client.RetrofitFactory
 import com.profpay.data.market.api.BinanceApi
 import com.profpay.data.market.api.CoinGeckoApi
 import com.profpay.data.market.repository.MarketRepositoryImpl
+import com.profpay.data.market.repository.MarketSync
+import com.profpay.domain.market.repository.MarketQuotesSync
 import com.profpay.domain.market.repository.MarketRepository
 import dagger.Binds
 import dagger.Module
@@ -20,6 +22,9 @@ abstract class MarketDataModule {
     @Binds
     @Singleton
     abstract fun bindMarketRepository(impl: MarketRepositoryImpl): MarketRepository
+
+    @Binds
+    abstract fun bindMarketQuotesSync(impl: MarketSync): MarketQuotesSync
 
     companion object {
 

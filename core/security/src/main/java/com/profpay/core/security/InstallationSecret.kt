@@ -2,6 +2,7 @@ package com.profpay.core.security
 
 import android.content.Context
 import com.profpay.core.common.WalletSpace
+import com.profpay.core.common.ext.editAndCommit
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.security.SecureRandom
 import java.util.Base64
@@ -38,7 +39,8 @@ class InstallationSecret @Inject constructor(
         try {
             val encrypted = crypto.encrypt(ALIAS, secret)
             val encoded = Base64.getEncoder().encodeToString(encrypted.iv + encrypted.cipherText)
-            check(prefs.edit().putString(ALIAS, encoded).commit())
+
+            check(prefs.editAndCommit { putString(ALIAS, encoded) })
 
             return Base64.getUrlEncoder().withoutPadding().encodeToString(secret)
         } finally {

@@ -1,7 +1,6 @@
 package com.profpay.wallet.workers
 
 import android.content.Context
-import android.util.Log
 import androidx.hilt.work.HiltWorker
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
@@ -12,37 +11,23 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
-import com.profpay.core.common.WalletSpace
-import com.profpay.core.common.di.IoDispatcher
-import com.profpay.data.transfer.service.BalanceRefreshSync
+import com.profpay.domain.transfer.usecase.RefreshQueuedBalances
 import dagger.Lazy
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.withContext
 
 @HiltWorker
 class BalanceRefreshWorker @AssistedInject constructor(
     @Assisted context: Context,
     @Assisted parameters: WorkerParameters,
-    private val balances: BalanceRefreshSync,
-    @param:IoDispatcher private val io: CoroutineDispatcher,
+    private val refreshBalances: RefreshQueuedBalances,
 ) : CoroutineWorker(context, parameters) {
-    override suspend fun doWork(): Result {
-        if (WalletSpace.current != WalletSpace.Primary) return Result.success()
-
-        return try {
-            if (withContext(io) { balances.drain() }) Result.retry() else Result.success()
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: Exception) {
-            Log.w("BalanceRefresh", "Обновление балансов отложено (${error.javaClass.simpleName})")
-            Result.retry()
+    override suspend fun doWork(): Result =
+        runWorkerPass("BalanceRefresh", "Обновление балансов отложено") {
+            refreshBalances()
         }
-    }
 }
 
 class BalanceRefreshScheduler @Inject constructor(private val work: Lazy<WorkManager>) {

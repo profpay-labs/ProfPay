@@ -3,6 +3,7 @@ package com.profpay.data.transfer.service
 import android.content.Context
 import androidx.room.Room
 import androidx.test.platform.app.InstrumentationRegistry
+import com.profpay.core.common.ext.editAndCommit
 import com.profpay.core.database.AppDatabase
 import com.profpay.core.database.entities.ProfileEntity
 import com.profpay.core.database.entities.wallet.AddressEntity
@@ -85,7 +86,8 @@ class TransferRecoveryRoomTest {
     fun tearDown() {
         db.close()
         context.deleteDatabase(databaseName)
-        check(preferences.edit().clear().commit())
+
+        check(preferences.editAndCommit { clear() })
     }
 
     @Test
@@ -133,14 +135,19 @@ class TransferRecoveryRoomTest {
         val otherUser = "8:sender:recipient:TRX:11"
         val otherWallet = "7:another:recipient:TRX:11"
         val value = "request|tx|100000|1000"
-        check(preferences.edit().putString(key, value).putString(otherUser, value).putString(otherWallet, value).commit())
+
+        check(preferences.editAndCommit {
+            putString(key, value)
+            putString(otherUser, value)
+            putString(otherWallet, value)
+        })
 
         val pending = recovery.previous("owner", "sender", "recipient", "TRX", BigInteger.valueOf(11))
         assertEquals(TransferUiResult.Pending("request"), pending)
         assertFalse(preferences.contains(key))
 
         // Имитируем остановку после записи в Room, но до удаления старого значения.
-        check(preferences.edit().putString(key, value).commit())
+        check(preferences.editAndCommit { putString(key, value) })
         assertTrue(recovery.reconcile("owner"))
         assertEquals(setOf(otherUser, otherWallet), preferences.all.keys)
         assertEquals(attempt.copy(accepted = true), db.getTransferAttemptDao().pending("owner").single())

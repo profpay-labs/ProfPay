@@ -27,9 +27,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.ForcedSize
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
@@ -66,7 +68,15 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.edit
 import androidx.core.view.WindowCompat
 import androidx.test.platform.app.InstrumentationRegistry
-import com.profpay.core.network.monitor.ConnectionIssue
+import com.profpay.core.common.WalletSpace
+import com.profpay.core.network.monitor.ConnectionState
+import com.profpay.core.security.profile.ProfileRecoveryFile
+import com.profpay.core.ui.components.connection.ConnectionCapsule
+import com.profpay.core.ui.components.navigation.BackTitleBar
+import com.profpay.data.config.repository.AutoAmlPreferences
+import com.profpay.data.config.repository.AutoAmlSettingsRepositoryImpl
+import com.profpay.data.config.repository.BiometricSettingsRepositoryImpl.Companion.BIOMETRIC_LOGIN
+import com.profpay.data.config.repository.BiometricSettingsRepositoryImpl.Companion.BIOMETRY_HIDDEN
 import com.profpay.domain.user.model.BackupHistory
 import com.profpay.domain.user.model.BackupInfo
 import com.profpay.domain.user.model.BackupLogin
@@ -75,52 +85,80 @@ import com.profpay.domain.user.model.LinkedDevice
 import com.profpay.domain.user.model.LoginAlert
 import com.profpay.domain.user.model.PendingProfileDevice
 import com.profpay.domain.user.model.ProfileProtectionStatus
-import com.profpay.wallet.PrefKeys.AUTO_CHECK_AML
-import com.profpay.wallet.R
-import com.profpay.wallet.backup.BackupItem
+import com.profpay.domain.user.repository.local.SettingsLocalRepository
+import com.profpay.domain.wallet.model.BackupItem
+import com.profpay.feature.auth.presentation.components.PinScreenLayout
+import com.profpay.feature.settings.presentation.account.AccountScreen
+import com.profpay.feature.settings.presentation.aml.AmlSettingsScreen
+import com.profpay.feature.settings.presentation.aml.AutoAmlAvailability
+import com.profpay.feature.settings.presentation.aml.SettingsAmlRoute
+import com.profpay.feature.settings.presentation.backups.BackupHeader
+import com.profpay.feature.settings.presentation.backups.WalletBackupScreen
+import com.profpay.feature.settings.presentation.backups.components.compactBackupLayout
+import com.profpay.feature.settings.presentation.backups.create.CreateBackupContent
+import com.profpay.feature.settings.presentation.backups.drive.DriveBackupContent
+import com.profpay.feature.settings.presentation.backups.history.BackupLogContent
+import com.profpay.feature.settings.presentation.backups.home.BackupHome
+import com.profpay.feature.settings.presentation.backups.model.BackupPage
+import com.profpay.feature.settings.presentation.backups.model.BackupScreenEvent
+import com.profpay.feature.settings.presentation.backups.model.BackupState
+import com.profpay.feature.settings.presentation.backups.model.BackupUiState
+import com.profpay.feature.settings.presentation.backups.model.toUiState
+import com.profpay.feature.settings.presentation.backups.password.BackupPassword
+import com.profpay.feature.settings.presentation.main.SettingsScreen
+import com.profpay.feature.settings.presentation.main.SettingsViewModel
+import com.profpay.feature.settings.presentation.model.ProfileState
+import com.profpay.feature.settings.presentation.model.SettingsProfile
+import com.profpay.feature.settings.presentation.model.SettingsTheme
+import com.profpay.feature.settings.presentation.notifications.NotificationsScreen
+import com.profpay.feature.settings.presentation.security.components.SecurityFrame
+import com.profpay.feature.settings.presentation.security.components.SecurityLayout
+import com.profpay.feature.settings.presentation.security.devices.DevicesScreen
+import com.profpay.feature.settings.presentation.security.devices.notices.LoginWarningContent
+import com.profpay.feature.settings.presentation.security.devices.requests.DeviceRequestDialog
+import com.profpay.feature.settings.presentation.security.devices.requests.DeviceRequestReview
+import com.profpay.feature.settings.presentation.security.recovery.ProfileRecoveryFileDialog
+import com.profpay.feature.settings.presentation.security.recovery.ProfileRecoveryFileScreen
+import com.profpay.wallet.presentation.connection.ConnectionHost
+import com.profpay.wallet.presentation.connection.LocalConnection
+import com.profpay.wallet.presentation.navigation.BottomBarTab
+import com.profpay.wallet.presentation.navigation.WalletBottomBar
+import com.profpay.wallet.presentation.navigation.settingsFrame
 import com.profpay.wallet.presentation.ui.components.custom.LocalBottomPadding
-import com.profpay.wallet.presentation.ui.connection.ConnectionUi
-import com.profpay.wallet.presentation.ui.connection.LocalConnection
-import com.profpay.wallet.presentation.ui.feature.settings.ProfileRecoveryFileContent
-import com.profpay.wallet.presentation.ui.feature.settings.ProfileRecoveryFileDialog
-import com.profpay.wallet.presentation.ui.feature.settings.SettingsBackBar
-import com.profpay.wallet.presentation.ui.navigation.BottomBarTab
-import com.profpay.wallet.presentation.ui.navigation.WalletBottomBar
-import com.profpay.wallet.presentation.ui.screens.lockScreen.PinScreenLayout
 import com.profpay.wallet.presentation.ui.theme.WalletNavigationBottomBarTheme
-import com.profpay.wallet.presentation.viewmodel.settings.BackupPage
-import com.profpay.wallet.presentation.viewmodel.settings.BackupState
-import com.profpay.wallet.presentation.viewmodel.settings.DevicesState
-import com.profpay.wallet.presentation.viewmodel.settings.ProfileState
-import com.profpay.wallet.presentation.viewmodel.settings.SettingsProfile
-import com.profpay.wallet.presentation.viewmodel.settings.ThemeViewModel
+import java.io.File
+import java.time.LocalDate
+import java.time.ZoneId
+import java.util.UUID
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
-import java.io.File
-import java.time.LocalDate
-import java.time.ZoneId
-import java.util.UUID
+import org.mockito.Mockito.mock
 
 class SettingsProfileTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     private val linked = SettingsProfile(10428, "a820cd1234567890578bd2", 482106357, "@alex_demo")
     private val preferences by lazy {
-        val activity = compose.activity
-        activity.getSharedPreferences(activity.getString(R.string.preference_file_key), Context.MODE_PRIVATE)
+        // Ранее установленные версии уже записали настройки в этот файл.
+        compose.activity.getSharedPreferences("T_WALLET_EXC_KEY", Context.MODE_PRIVATE)
     }
     private lateinit var saved: Map<String, Boolean?>
+    private var autoAmlEnabledSince: Long? = null
 
     @Before
     fun setDefaults() {
-        saved = listOf(AUTO_CHECK_AML, BIOMETRIC_LOGIN, BIOMETRY_HIDDEN).associateWith {
+        saved = listOf(AutoAmlPreferences.ENABLED_KEY, BIOMETRIC_LOGIN, BIOMETRY_HIDDEN).associateWith {
             if (preferences.contains(it)) preferences.getBoolean(it, false) else null
         }
-        preferences.edit { saved.keys.forEach { remove(it) } }
+        autoAmlEnabledSince = preferences.getLong("auto_aml_history_since", 0).takeIf { it > 0 }
+        preferences.edit {
+            saved.keys.forEach { remove(it) }
+            remove("auto_aml_history_since")
+        }
     }
 
     @After
@@ -129,6 +167,9 @@ class SettingsProfileTest {
             saved.forEach { (key, value) ->
                 if (value == null) remove(key) else putBoolean(key, value)
             }
+
+            val since = autoAmlEnabledSince
+            if (since == null) remove("auto_aml_history_since") else putLong("auto_aml_history_since", since)
         }
     }
 
@@ -289,8 +330,82 @@ class SettingsProfileTest {
 
     @Composable
     private fun BackupLogPage(state: BackupState, onRefresh: () -> Unit = {}, onHelp: () -> Unit = {}) {
-        SecurityFrame(header = { BackupHeader(state, onBack = {}, onHelp = onHelp) }) { _, _, inset ->
-            BackupLogContent(state, onRefresh, Modifier.padding(horizontal = inset))
+        SecurityFrame(frame = settingsFrame(), header = { BackupHeader(state.toUiState(), settingsFrame(), onBack = {}, onHelp = onHelp) }) { _, _, inset ->
+            BackupLogContent(
+                state.toUiState(),
+                onRefresh,
+                bottomPadding = settingsFrame().bottomPadding,
+                modifier = Modifier.padding(horizontal = inset),
+            )
+        }
+    }
+
+    @Test
+    fun backupVersionsKeepFileIdentityAndOnlyActiveCopiesCanBeRevoked() {
+        val active = BackupInfo("active-copy", "DRIVE", 2, true, 1_798_992_000_000L, false)
+        val revoked = active.copy(id = "revoked-copy", storage = "FILE", revoked = true)
+        var dark by mutableStateOf(false)
+        val events = mutableListOf<BackupScreenEvent>()
+
+        screen(dark = { dark }) {
+            WalletBackupScreen(
+                state = BackupUiState(page = BackupPage.History, history = BackupHistory(listOf(active, revoked), emptyList())),
+                frame = settingsFrame(),
+                onEvent = events::add,
+                onPassword = { error("Запрос пароля не ожидался") },
+                onSeed = {},
+                onBack = {},
+            )
+        }
+
+        click("Проверить файл · active-c")
+        compose.runOnIdle { dark = true }
+        click("Вход отозван · revoked-")
+        compose.onAllNodesWithText("Отозвать доступ").assertCountEquals(1)
+        click("Отозвать доступ")
+        click("Входы по копии")
+
+        compose.runOnIdle {
+            assertEquals(
+                listOf(
+                    BackupScreenEvent.ChooseFile(false, active),
+                    BackupScreenEvent.ChooseFile(false, revoked),
+                    BackupScreenEvent.Show(BackupPage.Revoke, active),
+                    BackupScreenEvent.Show(BackupPage.Log),
+                ),
+                events,
+            )
+        }
+    }
+
+    @Test
+    fun backupRestoreRoutesFileDriveAndSeedInBothThemes() {
+        var dark by mutableStateOf(false)
+        var seedSelected = false
+        val events = mutableListOf<BackupScreenEvent>()
+
+        screen(dark = { dark }) {
+            WalletBackupScreen(
+                state = BackupUiState(page = BackupPage.Restore),
+                frame = settingsFrame(),
+                onEvent = events::add,
+                onPassword = { error("Запрос пароля не ожидался") },
+                onSeed = { seedSelected = true },
+                onBack = {},
+            )
+        }
+
+        click("Выбрать файл")
+        compose.runOnIdle { dark = true }
+        click("Google Drive")
+        click("Ввести seed-фразу")
+
+        compose.runOnIdle {
+            assertEquals(
+                listOf(BackupScreenEvent.ChooseFile(false), BackupScreenEvent.ChooseFile(true)),
+                events,
+            )
+            assertTrue(seedSelected)
         }
     }
 
@@ -420,7 +535,7 @@ class SettingsProfileTest {
         compose.onNodeWithText("21 адрес · Системный TRX").performScrollTo().assertIsDisplayed()
         tapAboveNavigation("Кошелёк с длинным названием 9")
         compose.onNodeWithText("Кошелёк с длинным названием 9").assertIsOff()
-        compose.runOnIdle { assertEquals(20, state.selectedAddressCount) }
+        compose.runOnIdle { assertEquals(20, state.toUiState().selectedAddressCount) }
 
         compose.onNodeWithText("20 адресов · Системный TRX").performScrollTo().assertIsDisplayed()
         tapAboveNavigation("Продолжить")
@@ -438,9 +553,12 @@ class SettingsProfileTest {
 
     @Composable
     private fun NewBackupPage(state: BackupState, update: (BackupState) -> Unit, onContinue: () -> Unit = {}) {
-        SecurityLayout(header = { BackupHeader(state, onBack = {}, onHelp = {}) }) { _, _ ->
+        SecurityLayout(
+            frame = settingsFrame(),
+            header = { BackupHeader(state.toUiState(), settingsFrame(), onBack = {}, onHelp = {}) },
+        ) { _, _ ->
             CreateBackupContent(
-                state = state,
+                state = state.toUiState(),
                 onToggle = { update(state.toggle(it)) },
                 onToggleAll = { update(state.selectAll(!state.allSelected)) },
                 onDestination = { update(state.copy(drive = it)) },
@@ -577,9 +695,12 @@ class SettingsProfileTest {
 
     @Composable
     private fun DrivePage(state: BackupState, action: (String) -> Unit) {
-        SecurityLayout(header = { BackupHeader(state, onBack = {}, onHelp = { action("help") }) }) { _, _ ->
+        SecurityLayout(
+            frame = settingsFrame(),
+            header = { BackupHeader(state.toUiState(), settingsFrame(), onBack = {}, onHelp = { action("help") }) },
+        ) { _, _ ->
             DriveBackupContent(
-                state = state,
+                state = state.toUiState(),
                 onSave = { action("save") },
                 onRestore = { action("restore") },
                 onConfigure = { action("configure") },
@@ -598,13 +719,22 @@ class SettingsProfileTest {
 
         screen(dark = { dark }) {
             SecurityLayout(
-                header = { SettingsBackBar(page.title, {}, MaterialTheme.colorScheme.onBackground) },
+                frame = settingsFrame(),
+                header = {
+                    BackTitleBar(
+                        title = stringResource(page.title),
+                        onBack = {},
+                        contentColor = MaterialTheme.colorScheme.onBackground,
+                        hasConnectionIssue = LocalConnection.current.issue != null,
+                        connectionIndicator = { ConnectionCapsule(it, compact = true) },
+                    )
+                },
                 sectionSpacing = if (compactBackupLayout) 8.dp else 12.dp,
             ) { _, _ ->
                 if (page == BackupPage.Home) {
-                    BackupHome(state, { page = BackupPage.Password }, { page = it }, {})
+                    BackupHome(state.toUiState(), { page = BackupPage.Password }, { page = it }, {})
                 } else {
-                    BackupPassword(state.copy(page = page), { it.fill('\u0000') }, {})
+                    BackupPassword(state.copy(page = page).toUiState(), { it.fill('\u0000') }, {})
                 }
             }
         }
@@ -920,10 +1050,11 @@ class SettingsProfileTest {
         onLink: () -> Unit = {},
     ) {
         SecurityLayout(
-            header = { BackupHeader(state, onBack = {}, onHelp = onHelp) },
+            frame = settingsFrame(),
+            header = { BackupHeader(state.toUiState(), settingsFrame(), onBack = {}, onHelp = onHelp) },
             sectionSpacing = if (compactBackupLayout) 8.dp else 12.dp,
         ) { _, _ ->
-            BackupPassword(state, confirm, onLink)
+            BackupPassword(state.toUiState(), confirm, onLink)
         }
     }
 
@@ -950,7 +1081,7 @@ class SettingsProfileTest {
 
         screen(dark = { dark }) {
             DevicesContent(
-                state = DevicesState(status),
+                status = status,
                 securityEnabled = false,
                 onBack = {},
                 refresh = { read = it },
@@ -1001,10 +1132,10 @@ class SettingsProfileTest {
             listOf(alert),
         )
         var dark by mutableStateOf(false)
-        var ui by mutableStateOf(DevicesState(status))
+        var refreshFailed by mutableStateOf(false)
 
         screen(dark = { dark }) {
-            DevicesContent(ui, false, {}, {}, {}, {})
+            DevicesContent(status, false, {}, {}, {}, {}, error = refreshFailed)
         }
 
         compose.onNodeWithText("Google Pixel 9a").performScrollTo().assertIsDisplayed()
@@ -1021,7 +1152,7 @@ class SettingsProfileTest {
 
         compose.runOnIdle {
             dark = true
-            ui = DevicesState(status, error = true)
+            refreshFailed = true
         }
         compose
             .onAllNodesWithText("203.0.113.87")
@@ -1038,11 +1169,11 @@ class SettingsProfileTest {
 
     @Test
     fun profileOpensAllSectionsAndSelectsThemes() {
-        var theme by mutableStateOf(ThemeViewModel.THEME_LIGHT)
+        var theme by mutableStateOf(SettingsTheme.LIGHT)
         val opened = mutableListOf<String>()
 
-        screen(dark = { theme == ThemeViewModel.THEME_DARK }) {
-            SettingsContent(
+        screen(dark = { theme == SettingsTheme.DARK }) {
+            SettingsScreen(
                 currentTheme = theme,
                 onThemeSelected = { theme = it },
                 onAccount = { opened.add("profile") },
@@ -1052,6 +1183,9 @@ class SettingsProfileTest {
                 profileState = ProfileState.Ready(linked),
                 appNotifications = true,
                 telegramNotifications = true,
+                autoAml = true,
+                biometric = true,
+                frame = settingsFrame(),
             )
         }
 
@@ -1067,11 +1201,11 @@ class SettingsProfileTest {
         compose.onNodeWithContentDescription("Выбрано").assertIsSelected()
         capture("theme", dialog = true)
         compose.onNodeWithContentDescription("Закрыть").performClick()
-        compose.runOnIdle { assertEquals(ThemeViewModel.THEME_LIGHT, theme) }
+        compose.runOnIdle { assertEquals(SettingsTheme.LIGHT, theme) }
 
         click("Тема")
         compose.onNodeWithText("Тёмная").performClick()
-        compose.runOnIdle { assertEquals(ThemeViewModel.THEME_DARK, theme) }
+        compose.runOnIdle { assertEquals(SettingsTheme.DARK, theme) }
         compose.onNodeWithText("UNID 10428").performScrollTo()
         capture("settings-dark")
         compose.onNodeWithText("Политика конфиденциальности").performScrollTo().assertIsDisplayed()
@@ -1095,7 +1229,7 @@ class SettingsProfileTest {
 
         screen(dark = { dark }) {
             DevicesContent(
-                DevicesState(status), true, {}, {}, {}, {},
+                status, true, {}, {}, {}, {},
                 saveRecoveryFile = {},
                 decideDevice = { pending, allowed -> decisions.add(pending.id to allowed) },
             )
@@ -1253,7 +1387,7 @@ class SettingsProfileTest {
 
         screen(dark = { dark }) {
             DevicesContent(
-                DevicesState(status), true, {}, {}, {}, {},
+                status, true, {}, {}, {}, {},
                 saveRecoveryFile = { opens++ },
                 afterMerge = true,
             )
@@ -1286,7 +1420,7 @@ class SettingsProfileTest {
 
         screen(dark = { protection.enabled }) {
             val status = DeviceStatus("wallet", listOf(current), emptyList(), protection)
-            DevicesContent(DevicesState(status), true, {}, {}, {}, {}, saveRecoveryFile = { opens++ })
+            DevicesContent(status, true, {}, {}, {}, {}, saveRecoveryFile = { opens++ })
         }
 
         compose.onNodeWithText("Других подключений нет").assertExists()
@@ -1326,7 +1460,7 @@ class SettingsProfileTest {
         screen {
             Box(Modifier.width(320.dp)) {
                 DevicesContent(
-                    DevicesState(status.copy(pendingDevices = requests)), true, {}, {}, {}, {},
+                    status.copy(pendingDevices = requests), true, {}, {}, {}, {},
                     saveRecoveryFile = {},
                     decideDevice = { pending, allowed -> decisions.add(pending.id to allowed) },
                 )
@@ -1381,7 +1515,7 @@ class SettingsProfileTest {
 
         screen(dark = { dark }) {
             DevicesContent(
-                DevicesState(status), true, {}, {}, {}, {},
+                status, true, {}, {}, {}, {},
                 saveRecoveryFile = {},
                 decideDevice = { pending, allowed -> decisions.add(pending.id to allowed) },
             )
@@ -1556,10 +1690,16 @@ class SettingsProfileTest {
     @Test
     fun accountCopiesUnshortenedIdAndHandlesMissingTelegramData() {
         var profile by mutableStateOf(linked.copy(telegramId = 0L))
+        var dark by mutableStateOf(false)
         var appId: String? = null
 
-        screen {
-            AccountContent(ProfileState.Ready(profile), onBack = {}, onLink = { appId = it })
+        screen(dark = { dark }) {
+            AccountScreen(
+                state = ProfileState.Ready(profile),
+                onBack = {},
+                frame = settingsFrame(),
+                onLink = { appId = it },
+            )
         }
 
         compose.onNodeWithText("@alex_demo").assertDoesNotExist()
@@ -1579,6 +1719,7 @@ class SettingsProfileTest {
             val clipboard = compose.activity.getSystemService(ClipboardManager::class.java)
             assertEquals(linked.appId, clipboard.primaryClip?.getItemAt(0)?.text?.toString())
             profile = linked.copy(username = null)
+            dark = true
         }
         compose.onNodeWithText("Не указано").performScrollTo().assertIsDisplayed()
         click("482 106 357")
@@ -1594,7 +1735,7 @@ class SettingsProfileTest {
         val actions = mutableListOf<String>()
 
         screen(dark = { dark }) {
-            SettingsSecurityScreen(
+            TestSettingsSecurityRoute(
                 goToBack = { actions.add("back") },
                 goToLock = { actions.add("pin") },
                 goToEmergency = { actions.add("emergency") },
@@ -1666,7 +1807,7 @@ class SettingsProfileTest {
     fun narrowSecurityCardsKeepTheirTitlesAndDescriptionsOnTwoLines() {
         screen {
             DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(320.dp, 760.dp))) {
-                SettingsSecurityScreen(
+                TestSettingsSecurityRoute(
                     goToBack = {},
                     goToLock = {},
                     goToDevices = {},
@@ -1708,7 +1849,7 @@ class SettingsProfileTest {
             val density = Density(LocalDensity.current.density, fontScale = 1.3f)
             CompositionLocalProvider(LocalDensity provides density) {
                 Box(Modifier.width(320.dp)) {
-                    SettingsSecurityScreen(
+                    TestSettingsSecurityRoute(
                         goToBack = {},
                         goToLock = { actions.add("pin") },
                         goToDevices = { actions.add("devices") },
@@ -1747,17 +1888,18 @@ class SettingsProfileTest {
         preferences.edit { putBoolean(BIOMETRY_HIDDEN, true) }
         var deviceOpens = 0
         var pinOpens = 0
-        val offline = ConnectionUi(ConnectionIssue.Internet, {}, {})
 
         screen {
             val density = Density(LocalDensity.current.density, fontScale = 1.3f)
-            CompositionLocalProvider(LocalDensity provides density, LocalConnection provides offline) {
-                Box(Modifier.width(320.dp)) {
-                    SettingsSecurityScreen(
-                        goToBack = {},
-                        goToLock = { pinOpens++ },
-                        goToDevices = { deviceOpens++ },
-                    )
+            CompositionLocalProvider(LocalDensity provides density) {
+                ConnectionHost(state = ConnectionState(internet = false), onRetry = {}) {
+                    Box(Modifier.width(320.dp)) {
+                        TestSettingsSecurityRoute(
+                            goToBack = {},
+                            goToLock = { pinOpens++ },
+                            goToDevices = { deviceOpens++ },
+                        )
+                    }
                 }
             }
         }
@@ -1780,20 +1922,31 @@ class SettingsProfileTest {
     @Test
     fun amlAndBiometryKeepExistingPreferencesAcrossNavigation() {
         var security by mutableStateOf(false)
+        var dark by mutableStateOf(false)
         var pin = false
+        val repository = AutoAmlSettingsRepositoryImpl(preferences)
+        val viewModel = SettingsViewModel(mock(SettingsLocalRepository::class.java), repository)
 
-        screen {
+        screen(dark = { dark }) {
             if (security) {
-                SettingsSecurityScreen(goToBack = { security = false }, goToLock = { pin = true })
+                TestSettingsSecurityRoute(goToBack = { security = false }, goToLock = { pin = true })
             } else {
-                SettingsAmlScreen(goToBack = { security = true })
+                SettingsAmlRoute(
+                    viewModel = viewModel,
+                    availability = AutoAmlAvailability.AVAILABLE,
+                    frame = settingsFrame(),
+                    goToBack = { security = true },
+                )
             }
         }
 
         capture("aml")
         compose.onNodeWithText("Автопроверка AML").performScrollTo().assertIsOn().performClick()
         compose.onNodeWithText("Автопроверка AML").assertIsOff()
-        assertEquals(false, preferences.getBoolean(AUTO_CHECK_AML, true))
+        assertEquals(false, preferences.getBoolean(AutoAmlPreferences.ENABLED_KEY, true))
+        val disabledAt = preferences.getLong("auto_aml_history_since", 0)
+        assertTrue(disabledAt > 0)
+        compose.runOnIdle { dark = true }
         compose.onNodeWithContentDescription("Назад").performClick()
 
         capture("security")
@@ -1809,7 +1962,10 @@ class SettingsProfileTest {
         compose.runOnIdle { assertTrue(pin) }
 
         compose.onNodeWithContentDescription("Назад").performClick()
-        compose.onNodeWithText("Автопроверка AML").assertIsOff()
+        compose.onNodeWithText("Автопроверка AML").assertIsOff().performClick()
+        compose.onNodeWithText("Автопроверка AML").assertIsOn()
+        assertTrue(preferences.getBoolean(AutoAmlPreferences.ENABLED_KEY, false))
+        assertTrue(preferences.getLong("auto_aml_history_since", 0) > disabledAt)
         preferences.edit { putBoolean(BIOMETRY_HIDDEN, true) }
         compose.onNodeWithContentDescription("Назад").performClick()
         compose.onNodeWithText("Биометрия").assertDoesNotExist()
@@ -1820,12 +1976,13 @@ class SettingsProfileTest {
     fun notificationChannelsAreIndependentAndLinkReceivesCurrentAppId() {
         var profile by mutableStateOf(linked)
         var telegram by mutableStateOf(true)
+        var dark by mutableStateOf(true)
         var opened = false
         var serviceOpened = false
         var appId: String? = null
 
-        screen(dark = { true }) {
-            NotificationsContent(
+        screen(dark = { dark }) {
+            NotificationsScreen(
                 state = ProfileState.Ready(profile),
                 appEnabled = true,
                 privateNotices = true,
@@ -1836,6 +1993,7 @@ class SettingsProfileTest {
                 onSystemSettings = { opened = true },
                 serviceVisible = true,
                 onServiceSettings = { serviceOpened = true },
+                frame = settingsFrame(),
             )
         }
 
@@ -1848,6 +2006,7 @@ class SettingsProfileTest {
         }
 
         click("В Telegram")
+        compose.runOnIdle { dark = false }
         compose.onNodeWithText("В Telegram").assertIsOff()
         compose.onNodeWithText("В приложении").performScrollTo().assertIsOn().performClick()
         compose.runOnIdle {
@@ -1857,6 +2016,37 @@ class SettingsProfileTest {
         compose.onNodeWithText("В Telegram").assertDoesNotExist()
         click("Привязать Telegram")
         compose.runOnIdle { assertEquals(linked.appId, appId) }
+    }
+
+    @Test
+    fun restrictedAmlModesKeepThePreviousAutoCheckChoice() {
+        var availability by mutableStateOf(AutoAmlAvailability.AVAILABLE)
+        var changes = 0
+
+        screen(dark = { true }) {
+            AmlSettingsScreen(
+                availability = availability,
+                enabled = true,
+                onEnabledChange = { changes++ },
+                onBack = {},
+                frame = settingsFrame(),
+            )
+        }
+
+        val auto = compose.onNodeWithText("Автопроверка AML")
+        auto.assertIsOn()
+
+        compose.runOnIdle { availability = AutoAmlAvailability.SECOND_PIN_ENABLED }
+        auto.assertDoesNotExist()
+        compose.onNodeWithText("После отключения второго входа", substring = true).assertExists()
+
+        compose.runOnIdle { availability = AutoAmlAvailability.HIDDEN_WALLET }
+        auto.assertDoesNotExist()
+        compose.onNodeWithText("Проверку можно заказать вручную в деталях перевода.").assertExists()
+
+        compose.runOnIdle { availability = AutoAmlAvailability.AVAILABLE }
+        auto.assertIsOn()
+        compose.runOnIdle { assertEquals(0, changes) }
     }
 
     @Test
@@ -1944,7 +2134,14 @@ class SettingsProfileTest {
                 ) {
                     Surface(shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp)) {
                         key(fileName) {
-                            ProfileRecoveryFileContent(fileName, replacing = false, dismiss = {}, confirm = {})
+                            ProfileRecoveryFileScreen(
+                                fileName = fileName,
+                                replacing = false,
+                                minLength = ProfileRecoveryFile.MIN_PASSWORD,
+                                maxLength = ProfileRecoveryFile.MAX_PASSWORD,
+                                dismiss = {},
+                                confirm = {},
+                            )
                         }
                     }
                 }
@@ -1953,10 +2150,14 @@ class SettingsProfileTest {
 
         fun compareThemes(action: String, name: String) {
             val button = compose.onNodeWithText(action)
+            compose.mainClock.advanceTimeBy(500)
+            button.performScrollTo().assertIsDisplayed()
             val bounds = button.fetchSemanticsNode().boundsInRoot
             capture("backup-$name-light")
 
             compose.runOnIdle { dark = true }
+            compose.mainClock.advanceTimeBy(500)
+            button.assertIsDisplayed()
             assertEquals(bounds, button.fetchSemanticsNode().boundsInRoot)
             capture("backup-$name-dark")
             button.performScrollTo().assertIsDisplayed().assertIsEnabled()
@@ -2004,6 +2205,37 @@ class SettingsProfileTest {
                 }
             }
         }
+    }
+
+    @Composable
+    private fun DevicesContent(
+        status: DeviceStatus,
+        securityEnabled: Boolean,
+        onBack: () -> Unit,
+        refresh: (String?) -> Unit,
+        openSettings: () -> Unit,
+        openReserve: () -> Unit,
+        saveRecoveryFile: (() -> Unit)? = null,
+        decideDevice: (PendingProfileDevice, Boolean) -> Unit = { _, _ -> },
+        afterMerge: Boolean = false,
+        error: Boolean = false,
+    ) {
+        DevicesScreen(
+            status = status,
+            busy = false,
+            error = error,
+            frame = settingsFrame(),
+            sessionKey = null,
+            securityEnabled = securityEnabled,
+            showSystemSettings = WalletSpace.current == WalletSpace.Primary,
+            onBack = onBack,
+            refresh = refresh,
+            openSettings = openSettings,
+            openReserve = openReserve,
+            saveRecoveryFile = saveRecoveryFile,
+            decideDevice = decideDevice,
+            afterMerge = afterMerge,
+        )
     }
 
     private fun tapAboveNavigation(label: String) {

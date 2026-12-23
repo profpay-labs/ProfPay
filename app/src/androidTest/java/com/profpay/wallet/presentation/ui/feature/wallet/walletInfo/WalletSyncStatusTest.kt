@@ -15,8 +15,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -26,17 +26,21 @@ import com.profpay.core.network.monitor.ConnectionState
 import com.profpay.domain.transfer.model.SyncFreshness
 import com.profpay.domain.transfer.model.TransferOutcome
 import com.profpay.domain.transfer.model.WalletHistoryStatus
-import com.profpay.wallet.presentation.ui.connection.ConnectionHost
-import com.profpay.wallet.presentation.ui.connection.LocalConnection
+import com.profpay.feature.home.presentation.WalletPartialAlert
+import com.profpay.feature.home.presentation.components.HomeBalance
+import com.profpay.feature.home.presentation.components.WalletSyncStatus
+import com.profpay.feature.transfer.presentation.model.TransferErrorMapper
+import com.profpay.wallet.presentation.connection.ConnectionHost
+import com.profpay.wallet.presentation.connection.LocalConnection
 import com.profpay.wallet.presentation.ui.theme.WalletNavigationBottomBarTheme
-import org.junit.Assert.assertEquals
-import org.junit.Rule
-import org.junit.Test
 import java.io.File
 import java.math.BigInteger
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
 
 class WalletSyncStatusTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
@@ -58,7 +62,7 @@ class WalletSyncStatusTest {
             WalletNavigationBottomBarTheme(compose.activity, dark) {
                 ConnectionHost(connection, onRetry = {}) {
                     Box(Modifier.width(350.dp).testTag("balance")) {
-                        WalletInfoCardInfoFeature(state, BigInteger.valueOf(342_560_000), 1.25, {}, {})
+                        HomeBalance(state, BigInteger.valueOf(342_560_000), 1.25, {}, {})
                     }
                 }
             }
@@ -133,7 +137,8 @@ class WalletSyncStatusTest {
             WalletNavigationBottomBarTheme(compose.activity, false) {
                 WalletPartialAlert(
                     WalletHistoryStatus(partial = TransferOutcome.ONLY_COMMISSION, requestId = "request"),
-                    { acknowledged = it },
+                    describe = { TransferErrorMapper.previous(it).message },
+                    onAcknowledged = { acknowledged = it },
                 )
             }
         }

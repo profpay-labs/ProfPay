@@ -5,8 +5,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
@@ -16,9 +16,9 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
-import com.profpay.wallet.presentation.ui.screens.wallet.SendForm
+import com.profpay.domain.wallet.model.TokenType
+import com.profpay.feature.transfer.presentation.send.SendForm
 import com.profpay.wallet.presentation.ui.theme.WalletNavigationBottomBarTheme
-import com.profpay.wallet.presentation.viewmodel.dto.TokenName
 import java.math.BigDecimal
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -151,7 +151,7 @@ class SendFormTest {
         compose.setContent {
             WalletNavigationBottomBarTheme(compose.activity, false) {
                 SendForm(
-                    token = TokenName.TRX,
+                    token = TokenType.TRX,
                     balance = balance,
                     address = address,
                     amount = amount,

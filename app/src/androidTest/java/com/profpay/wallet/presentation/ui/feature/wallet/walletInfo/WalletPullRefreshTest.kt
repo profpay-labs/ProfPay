@@ -35,18 +35,20 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
+import com.profpay.core.ui.components.layout.CustomScaffoldWallet
+import com.profpay.core.ui.components.navigation.CustomTopAppBar
 import com.profpay.domain.transfer.model.SyncFreshness
 import com.profpay.domain.transfer.model.WalletHistoryStatus
-import com.profpay.wallet.presentation.ui.components.custom.CustomScaffoldWallet
-import com.profpay.wallet.presentation.ui.components.custom.CustomTopAppBar
+import com.profpay.feature.home.presentation.components.HomeBalance
+import com.profpay.feature.home.presentation.components.WalletPullRefresh
 import com.profpay.wallet.presentation.ui.theme.WalletNavigationBottomBarTheme
+import java.io.File
+import java.math.BigInteger
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
-import java.io.File
-import java.math.BigInteger
 
 class WalletPullRefreshTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
@@ -71,7 +73,7 @@ class WalletPullRefreshTest {
                             refreshing = true
                             true
                         }) {
-                            WalletInfoCardInfoFeature(
+                            HomeBalance(
                                 WalletHistoryStatus(balances = SyncFreshness(1797382800000L)), BigInteger.valueOf(342_560_000), 1.25, {}, {},
                             )
                             HorizontalPager(rememberPagerState { 2 }, Modifier.testTag("pages")) { page ->

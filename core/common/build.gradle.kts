@@ -1,5 +1,7 @@
 plugins {
     alias(libs.plugins.android.library)
+    alias(libs.plugins.hilt)
+    alias(libs.plugins.ksp)
 }
 
 android {
@@ -18,6 +20,10 @@ android {
 
 dependencies {
     testImplementation(libs.junit)
+
+    implementation(libs.hilt.android)
+    ksp(libs.hilt.compiler)
+    implementation(libs.kotlinx.coroutines.android)
 
     // Protobuf для ByteString (используется в ByteStringExt)
     implementation(libs.protobuf.java)

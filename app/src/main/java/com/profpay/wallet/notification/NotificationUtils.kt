@@ -12,9 +12,9 @@ import android.os.Build
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import com.profpay.core.common.WalletSpace
+import com.profpay.core.security.privacy.EmergencyPrivacy
 import com.profpay.wallet.MainActivity
 import com.profpay.wallet.R
-import com.profpay.wallet.security.EmergencyPrivacy
 import java.util.UUID
 
 enum class NoticeKind(val label: String, val accent: Int) {
@@ -115,7 +115,7 @@ object NotificationUtils {
         kind: NoticeKind = NoticeKind.Wallet,
         notificationKey: String? = null,
         deliveryId: String? = null,
-    ): Boolean = synchronized(EmergencyPrivacy) {
+    ): Boolean = synchronized(EmergencyNotificationPrivacy) {
         // Включение второго PIN удаляет старые уведомления под той же блокировкой.
         if (WalletSpace.current != WalletSpace.Primary) return false
 

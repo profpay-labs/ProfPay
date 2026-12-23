@@ -7,17 +7,18 @@ import androidx.lifecycle.viewModelScope
 import com.profpay.core.network.monitor.ConnectionState
 import com.profpay.core.network.monitor.NetworkMonitor
 import com.profpay.core.security.lock.AppLockManager
-import com.profpay.wallet.security.WalletDocumentAccess
+import com.profpay.core.security.lock.WalletDocumentAccess
+import com.profpay.core.security.profile.ProfileRecoveryFile
 import com.profpay.domain.transfer.repository.WalletHistorySync
 import com.profpay.domain.user.model.AppState
+import com.profpay.domain.user.model.ProfileRestoreState
 import com.profpay.domain.user.repository.AppStateRepository
 import com.profpay.domain.user.repository.ProfileAccessRequired
 import com.profpay.domain.user.repository.RestoreAdmission
 import com.profpay.domain.wallet.ActiveWalletManager
-import com.profpay.wallet.initializer.ProfileRecovery
-import com.profpay.wallet.initializer.ProfileRestoreState
-import com.profpay.wallet.initializer.RestoreLocalProfile
-import com.profpay.wallet.security.ProfileRecoveryFile
+import com.profpay.feature.settings.security.recovery.ProfileRecovery
+import com.profpay.wallet.presentation.startup.AppStateUiState
+import com.profpay.wallet.presentation.startup.AppStateViewModel
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -25,6 +26,7 @@ import io.mockk.mockk
 import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
 import io.mockk.verify
+import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -47,13 +49,12 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
-import java.io.IOException
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AppStateViewModelTest {
     private val dispatcher = StandardTestDispatcher()
     private val repo = mockk<AppStateRepository>()
-    private val recover = mockk<RestoreLocalProfile>()
+    private val recover = mockk<ProfileRecovery.Synchronizer>()
     private val file = mockk<ProfileRecoveryFile>()
     private val network = mockk<NetworkMonitor>(relaxUnitFun = true)
     private val wallets = mockk<ActiveWalletManager>()
@@ -87,7 +88,7 @@ class AppStateViewModelTest {
 
     private fun start() {
         val recovery = ProfileRecovery(repo, recover, file, network, lock, wallets, history, documentAccess)
-        model = AppStateViewModel(repo, recovery, documentAccess)
+        model = AppStateViewModel(repo, recovery)
     }
 
     @AfterEach
@@ -241,9 +242,9 @@ class AppStateViewModelTest {
         runCurrent()
         assertEquals(ProfileRestoreState.DeviceApproval, model.profileRestore.value)
 
-        model.recoverKnownProfile(checkNotNull(documentAccess.current()), resolver, uri, password)
+        model.profileRecovery.restoreFromFile(checkNotNull(documentAccess.current()), resolver, uri, password)
         runCurrent()
-        model.recoverKnownProfile(checkNotNull(documentAccess.current()), resolver, uri, duplicate)
+        model.profileRecovery.restoreFromFile(checkNotNull(documentAccess.current()), resolver, uri, duplicate)
         model.retryConnection()
         runCurrent()
 
@@ -275,7 +276,7 @@ class AppStateViewModelTest {
 
         start()
         runCurrent()
-        model.recoverKnownProfile(checkNotNull(documentAccess.current()), resolver, uri, password)
+        model.profileRecovery.restoreFromFile(checkNotNull(documentAccess.current()), resolver, uri, password)
         runCurrent()
         assertEquals(ProfileRestoreState.Restoring, model.profileRestore.value)
 
@@ -312,7 +313,7 @@ class AppStateViewModelTest {
 
         start()
         runCurrent()
-        model.recoverKnownProfile(checkNotNull(documentAccess.current()), resolver, uri, password)
+        model.profileRecovery.restoreFromFile(checkNotNull(documentAccess.current()), resolver, uri, password)
         runCurrent()
 
         connection.value = connection.value.copy(internet = false)

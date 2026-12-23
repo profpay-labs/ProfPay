@@ -20,4 +20,10 @@ interface ThemeRepository {
      * @param value 0 = светлая, 1 = тёмная, 2 = системная
      */
     fun setTheme(value: Int)
+
+    companion object {
+        const val LIGHT = 0
+        const val DARK = 1
+        const val SYSTEM = 2
+    }
 }

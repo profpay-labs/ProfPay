@@ -10,6 +10,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -22,25 +23,25 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
+import com.profpay.domain.wallet.model.TokenType
 import com.profpay.domain.wallet.model.local.AddressWithTokensLocal
 import com.profpay.domain.wallet.model.local.TokenBalanceLocal
 import com.profpay.domain.wallet.model.local.WalletAddressLocal
-import com.profpay.wallet.presentation.ui.components.custom.LocalBottomPadding
-import com.profpay.wallet.presentation.ui.feature.wallet.walletArchivalSots.ArchivalAddressListFeature
-import com.profpay.wallet.presentation.ui.feature.wallet.walletSots.WalletSotsBalance
-import com.profpay.wallet.presentation.ui.navigation.BottomBarTab
-import com.profpay.wallet.presentation.ui.navigation.WalletBottomBar
+import com.profpay.feature.wallet.presentation.archive.components.ArchivedCellsList
+import com.profpay.feature.wallet.presentation.sots.SotsScreen
+import com.profpay.wallet.presentation.navigation.BottomBarTab
+import com.profpay.wallet.presentation.navigation.WalletBottomBar
 import com.profpay.wallet.presentation.ui.theme.WalletNavigationBottomBarTheme
-import com.profpay.wallet.presentation.viewmodel.dto.TokenName
 import java.io.File
 import java.math.BigInteger
 import org.junit.Assert.assertEquals
@@ -52,8 +53,9 @@ class WalletSotsTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     private var dark by mutableStateOf(false)
-    private var token by mutableStateOf(TokenName.USDT)
+    private var token by mutableStateOf(TokenType.USDT)
     private var event = ""
+    private var replacements = 0
     private val entries = listOf(125500000, 0, 48000000, 3800000, 0, 62000000, 7500000).mapIndexed { index, amount ->
         val address = WalletAddressLocal(
             id = index + 10L, walletId = 1, blockchainName = "Tron", address = "TCell0${index}DemoWalletAddressNumber0000${index}",
@@ -124,8 +126,14 @@ class WalletSotsTest {
 
         compose.onNodeWithText("Сота 5").performTouchInput { longClick() }
         compose.onNodeWithText("Заменить адрес").performClick()
+        compose.onNodeWithText("Отмена").performClick()
+        assertEquals(0, replacements)
+
+        compose.onNodeWithText("Сота 5").performTouchInput { longClick() }
+        compose.onNodeWithText("Заменить адрес").performClick()
         compose.onNodeWithText("Заменить").performClick()
         assertEquals("replace:14", event)
+        assertEquals(1, replacements)
 
         compose.onNodeWithText("Все 7").performClick()
         compose.onNodeWithText("Все адреса").assertIsDisplayed()
@@ -137,8 +145,12 @@ class WalletSotsTest {
         compose.onNodeWithText("К операциям").performClick()
         assertEquals("address:16", event)
 
-        list.performScrollToNode(hasText("Архивные соты"))
-        compose.onNodeWithText("Архивные соты").performScrollTo().performClick()
+        list.performScrollToIndex(entries.size)
+        val archive = compose.onNodeWithText("Архивные соты").assertIsDisplayed()
+        val navigation = compose.onNodeWithContentDescription("Кошелёк").fetchSemanticsNode().boundsInRoot
+
+        assertTrue("Кнопка архива должна быть над навигацией", archive.fetchSemanticsNode().boundsInRoot.bottom <= navigation.top)
+        archive.performClick()
         assertEquals("archive", event)
         compose.onNodeWithContentDescription("Вернуться к сотам").performClick()
         cell(5).assertIsSelected()
@@ -149,9 +161,12 @@ class WalletSotsTest {
         compose.setContent {
             WalletNavigationBottomBarTheme(compose.activity, dark) {
                 Scaffold(Modifier.size(320.dp, 360.dp), bottomBar = { WalletBottomBar(BottomBarTab.Profile) {} }) { padding ->
-                    CompositionLocalProvider(LocalBottomPadding provides padding.calculateBottomPadding().value) {
-                        ArchivalAddressListFeature(entries, tokenName = TokenName.USDT.tokenName) { event = "address" }
-                    }
+                    ArchivedCellsList(
+                        addresses = entries,
+                        tokenName = TokenType.USDT.tokenName,
+                        bottomPadding = padding.calculateBottomPadding(),
+                        onOpenAddress = { event = "address" },
+                    )
                 }
             }
         }
@@ -191,7 +206,7 @@ class WalletSotsTest {
         val entry = entries[4]
         val large = entry.tokens.first().copy(balance = 123456789011L.toBigInteger())
         addresses = entries.toMutableList().apply { set(4, entry.copy(tokens = listOf(large))) }
-        show(Modifier.size(320.dp, 600.dp))
+        show(Modifier.size(320.dp, 600.dp), fontScale = 1.3f)
 
         val fifth = cell(5)
         val start = fifth.fetchSemanticsNode().boundsInRoot.center.y
@@ -218,20 +233,26 @@ class WalletSotsTest {
         hasContentDescription(if (number == 1) "Главная сота," else "Сота $number,", substring = true),
     )
 
-    private fun show(modifier: Modifier = Modifier) {
+    private fun show(modifier: Modifier = Modifier, fontScale: Float = 1f) {
         compose.setContent {
             WalletNavigationBottomBarTheme(compose.activity, dark) {
                 Scaffold(modifier.testTag("wallet"), bottomBar = { WalletBottomBar(BottomBarTab.Profile) {} }) { padding ->
-                    CompositionLocalProvider(LocalBottomPadding provides padding.calculateBottomPadding().value) {
-                        WalletSotsContent(
-                            balance = addresses?.let { WalletSotsBalance(it, token) },
+                    val density = Density(LocalDensity.current.density, fontScale)
+
+                    CompositionLocalProvider(LocalDensity provides density) {
+                        SotsScreen(
+                            addresses = addresses,
                             token = token,
                             onTokenChange = { token = it },
                             onBack = { event = "back" },
                             onAddress = { event = "address:${it.id}" },
                             onReceive = { event = "receive:${it.id}" },
-                            onReplace = { event = "replace:${it.id}" },
+                            onReplace = {
+                                event = "replace:${it.id}"
+                                replacements++
+                            },
                             onArchive = { event = "archive" },
+                            bottomPadding = padding.calculateBottomPadding(),
                         )
                     }
                 }

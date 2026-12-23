@@ -23,9 +23,10 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
+import com.profpay.feature.onboarding.presentation.create.WalletCreationScreen
+import com.profpay.feature.onboarding.presentation.model.WalletCreationState
 import com.profpay.wallet.presentation.ui.components.custom.LocalBottomPadding
 import com.profpay.wallet.presentation.ui.theme.WalletNavigationBottomBarTheme
-import com.profpay.wallet.presentation.viewmodel.createorrecovery.WalletCreationState
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -124,7 +125,7 @@ class WalletCreationScreenTest {
         compose.setContent {
             WalletNavigationBottomBarTheme(compose.activity, dark) {
                 CompositionLocalProvider(LocalBottomPadding provides bottomPadding) {
-                    WalletCreationContent(
+                    WalletCreationScreen(
                         state = phase,
                         onCreate = {
                             creates++

@@ -9,10 +9,12 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.profpay.core.database.AppDatabase
 import com.profpay.core.database.entities.wallet.TransactionEntity
 import com.profpay.core.security.CryptoManager
+import com.profpay.core.common.ext.editAndCommit
 import com.profpay.core.security.InstallationSecret
 import com.profpay.core.security.KeystoreCryptoManager
 import com.profpay.core.security.lock.AppLockManager
-import com.profpay.wallet.security.WalletDocumentAccess
+import com.profpay.core.security.lock.WalletDocumentAccess
+import com.profpay.core.security.profile.ProfileRecoveryFile
 import com.profpay.core.tron.Tron
 import com.profpay.core.tron.api.TronAccountsApi
 import com.profpay.core.tron.api.TronEstimateApi
@@ -21,6 +23,7 @@ import com.profpay.core.tron.api.TronSmartContractApi
 import com.profpay.core.tron.api.TronStakingApi
 import com.profpay.core.tron.api.TronTransactionsApi
 import com.profpay.core.tron.impl.AddressUtilitiesImpl
+import com.profpay.data.user.local.ProfileMergeAttempts
 import com.profpay.data.user.repository.AppStateRepositoryImpl
 import com.profpay.data.user.repository.local.ProfileRepositoryImpl
 import com.profpay.data.wallet.local.ActiveWalletManagerImpl
@@ -41,12 +44,12 @@ import com.profpay.domain.wallet.model.RecoveryResult
 import com.profpay.domain.wallet.model.WalletAddressesData
 import com.profpay.domain.wallet.repository.WalletCreationRepository
 import com.profpay.domain.wallet.repository.WalletRepository
-import com.profpay.wallet.PrefKeys
-import com.profpay.wallet.initializer.AppInitializer
-import com.profpay.wallet.initializer.ProfileMergeAttempts
-import com.profpay.wallet.initializer.RestoreLocalProfile
-import com.profpay.wallet.security.ProfileRecoveryFile
-import com.profpay.wallet.wallet.WalletOnboarding
+import com.profpay.domain.wallet.usecase.SaveOnboardingWallet
+import com.profpay.feature.onboarding.operation.WalletOnboarding
+import com.profpay.data.user.local.InstallationEnrollmentStore
+import com.profpay.data.user.local.UserAgreementPreferences
+import com.profpay.data.wallet.security.WalletOwnershipProofs
+import com.profpay.domain.wallet.usecase.RestoreLocalProfile
 import java.math.BigInteger
 import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
@@ -92,7 +95,9 @@ class SeedWalletOnboardingTest {
 
     @Test
     fun seedImportFinishesConfirmedMergeAfterClientAndRoomAreReopened() = runBlocking {
-        assertTrue(preferences.edit().putString(PrefKeys.DEVICE_TOKEN, UUID.randomUUID().toString()).commit())
+        assertTrue(preferences.editAndCommit {
+            putString(InstallationEnrollmentStore.DEVICE_TOKEN, UUID.randomUUID().toString())
+        })
 
         val saved = withDatabase { db ->
             val client = Client(db)
@@ -239,14 +244,22 @@ class SeedWalletOnboardingTest {
             Mockito.`when`(pin.hasPin()).thenReturn(true)
             val lock = AppLockManager(pin).apply { unlock() }
 
-            val initializer = AppInitializer(context, state, preferences, profiles, reserve, Dispatchers.IO)
+            val installation = InstallationEnrollmentStore(
+                preferences, profiles, installationSecret(), { error("Test device token missing") }, Dispatchers.IO,
+            )
             val enrollment = RestoreLocalProfile(
-                initializer, state, storage, profiles, addresses, reserve, keys, server, tron, lock,
-                preferences, Dispatchers.IO, installationSecret(), ProfileMergeAttempts(preferences),
+                installation, state, storage, profiles, addresses, reserve, server, WalletOwnershipProofs(tron, keys),
+                { check(!lock.requiresUnlock()) }, UserAgreementPreferences(preferences, Dispatchers.IO),
+                Dispatchers.IO, ProfileMergeAttempts(preferences),
             )
 
             val documentAccess = WalletDocumentAccess(activeWallet, lock)
-            return WalletOnboarding(enrollment, local, activeWallet, ProfileRecoveryFile(Dispatchers.IO), documentAccess)
+            return WalletOnboarding(
+                SaveOnboardingWallet(enrollment, local),
+                activeWallet,
+                ProfileRecoveryFile(Dispatchers.IO),
+                documentAccess,
+            )
         }
     }
 

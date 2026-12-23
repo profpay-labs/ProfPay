@@ -3,6 +3,7 @@ accompanistSystemuicontroller = "0.36.0"
 activityCompose = "1.10.1"
 androidxDatastorePreferences = "1.1.7"
 biometric = "1.1.0"
+fragment = "1.5.1"
 composeStackedSnackbar = "1.0.4"
 core = "3.5.3"
 coreTesting = "2.2.0"
@@ -21,6 +22,7 @@ junitVersion = "1.2.1"
 androidxTestRunner = "1.6.2"
 coroutines = "1.10.2"
 compose = "2024.06.00"
+composeFoundation = "1.8.3"
 kotlinBip39 = "1.0.9"
 kotlinGradlePlugin = "2.2.10"
 kotlinxSerializationJson = "1.11.0"
@@ -69,6 +71,10 @@ javax-inject = { module = "javax.inject:javax.inject", version = "1" }
 accompanist-systemuicontroller = { module = "com.google.accompanist:accompanist-systemuicontroller", version.ref = "accompanistSystemuicontroller" }
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activityCompose" }
 androidx-biometric = { module = "androidx.biometric:biometric", version.ref = "biometric" }
+androidx-fragment = { module = "androidx.fragment:fragment", version.ref = "fragment" }
+androidx-compose-animation-core = { module = "androidx.compose.animation:animation-core" }
+androidx-compose-material-icons-core = { module = "androidx.compose.material:material-icons-core" }
+androidx-compose-foundation = { module = "androidx.compose.foundation:foundation", version.ref = "composeFoundation" }
 androidx-core = { module = "androidx.test:core", version.ref = "coreVersion" }
 androidx-core-testing = { module = "androidx.arch.core:core-testing", version.ref = "coreTesting" }
 androidx-datastore = { module = "androidx.datastore:datastore", version.ref = "androidxDatastorePreferences" }
@@ -138,6 +144,7 @@ compose-bom = { module = "androidx.compose:compose-bom", version.ref = "compose"
 # Lifecycle
 lifecycle-runtime-compose = { module = "androidx.lifecycle:lifecycle-runtime-compose", version.ref = "lifecycle" }
 lifecycle-runtime-ktx = { module = "androidx.lifecycle:lifecycle-runtime-ktx", version.ref = "lifecycle" }
+lifecycle-viewmodel-ktx = { module = "androidx.lifecycle:lifecycle-viewmodel-ktx", version.ref = "lifecycle" }
 lifecycle-livedata-ktx = { module = "androidx.lifecycle:lifecycle-livedata-ktx", version.ref = "lifecycle" }
 
 # Room

@@ -26,10 +26,12 @@ import com.profpay.core.database.entities.wallet.WalletSync
 import com.profpay.core.network.monitor.NetworkMonitor
 import com.profpay.core.security.KeystoreCryptoManager
 import com.profpay.core.security.lock.AppLockManager
-import com.profpay.wallet.security.WalletDocumentAccess
+import com.profpay.core.security.lock.WalletDocumentAccess
+import com.profpay.core.security.profile.ProfileRecoveryFile
 import com.profpay.core.tron.impl.AddressUtilitiesImpl
 import com.profpay.core.tron.model.AddressGenerateResult
 import com.profpay.data.wallet.local.ActiveWalletManagerImpl
+import com.profpay.data.wallet.operation.RevealWalletSeedOperation
 import com.profpay.data.wallet.repository.WalletCreationRepositoryImpl
 import com.profpay.data.wallet.repository.WalletGenerationRepositoryImpl
 import com.profpay.data.wallet.repository.local.AddressLocalRepositoryImpl
@@ -46,15 +48,15 @@ import com.profpay.domain.wallet.model.WalletAddressesData
 import com.profpay.domain.wallet.model.local.CentralAddressLocal
 import com.profpay.domain.wallet.repository.WalletEnrollment
 import com.profpay.domain.wallet.repository.WalletRepository
-import com.profpay.wallet.presentation.ui.feature.createOrRecoveryWallet.activeCellAddresses
-import com.profpay.wallet.presentation.ui.screens.createOrRecoveryWallet.RecoverWalletScreen
-import com.profpay.wallet.presentation.ui.screens.createOrRecoveryWallet.RecoveringWalletAddingScreen
+import com.profpay.domain.wallet.usecase.SaveOnboardingWallet
+import com.profpay.feature.onboarding.operation.WalletOnboarding
+import com.profpay.feature.onboarding.presentation.model.WalletAddedViewModel
+import com.profpay.feature.onboarding.presentation.recovery.RecoveryConfirmationRoute
+import com.profpay.feature.onboarding.presentation.recovery.activeCellAddresses
+import com.profpay.feature.onboarding.presentation.recovery.input.RecoverWalletRoute
+import com.profpay.feature.onboarding.presentation.recovery.input.RecoverWalletViewModel
+import com.profpay.feature.settings.presentation.security.recovery.ProfileRecoveryFileDialog
 import com.profpay.wallet.presentation.ui.theme.WalletNavigationBottomBarTheme
-import com.profpay.wallet.presentation.viewmodel.createorrecovery.RecoverWalletViewModel
-import com.profpay.wallet.presentation.viewmodel.createorrecovery.WalletAddedViewModel
-import com.profpay.wallet.security.ProfileRecoveryFile
-import com.profpay.wallet.wallet.RevealWalletSeed
-import com.profpay.wallet.wallet.WalletOnboarding
 import java.math.BigInteger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -106,7 +108,7 @@ class WalletReimportTest {
         val active = Mockito.mock(ActiveWalletManager::class.java)
         Mockito.`when`(active.activeWalletSelection).thenReturn(selection)
         val lock = AppLockManager(Mockito.mock(PinManager::class.java))
-        val reveal = RevealWalletSeed(
+        val reveal = RevealWalletSeedOperation(
             WalletProfileLocalRepositoryImpl(wallets),
             AddressLocalRepositoryImpl(addresses),
             active,
@@ -170,8 +172,7 @@ class WalletReimportTest {
         assertEquals(ActiveWalletManager.NO_WALLET_ID, restoredSelection.activeWalletId)
         val enrollment = Mockito.mock(WalletEnrollment::class.java)
         val onboarding = WalletOnboarding(
-            enrollment,
-            creation,
+            SaveOnboardingWallet(enrollment, creation),
             restoredSelection,
             ProfileRecoveryFile(Dispatchers.IO),
             WalletDocumentAccess(restoredSelection, AppLockManager(Mockito.mock(PinManager::class.java))),
@@ -352,7 +353,7 @@ class WalletReimportTest {
                 NavHost(controller, startDestination = "input") {
                     composable("input") {
                         form = viewModel { RecoverWalletViewModel(generator) }
-                        RecoverWalletScreen(
+                        RecoverWalletRoute(
                             goToRecoveringWalletAdding = { controller.navigate("confirm") },
                             viewModel = form,
                             goToBack = { controller.navigateUp() },
@@ -364,8 +365,7 @@ class WalletReimportTest {
                             val lock = AppLockManager(Mockito.mock(PinManager::class.java)).apply { unlock() }
                             val documentAccess = WalletDocumentAccess(active, lock)
                             val onboarding = WalletOnboarding(
-                                Mockito.mock(WalletEnrollment::class.java),
-                                creation,
+                                SaveOnboardingWallet(Mockito.mock(WalletEnrollment::class.java), creation),
                                 active,
                                 ProfileRecoveryFile(Dispatchers.IO),
                                 documentAccess,
@@ -374,7 +374,10 @@ class WalletReimportTest {
                             WalletAddedViewModel(onboarding, documentAccess)
                         }
 
-                        RecoveringWalletAddingScreen(
+                        RecoveryConfirmationRoute(
+                            profileFileDialog = { file, dismiss, confirm ->
+                                ProfileRecoveryFileDialog(dismiss = dismiss, fileToOpen = file, confirm = confirm)
+                            },
                             goToHome = { controller.navigate("wallets") },
                             goToBack = { controller.navigateUp() },
                             viewModel = viewModel { RecoverWalletViewModel(generator) },

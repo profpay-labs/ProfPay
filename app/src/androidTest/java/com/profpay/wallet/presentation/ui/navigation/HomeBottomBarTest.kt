@@ -27,6 +27,14 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.navigation
 import androidx.navigation.compose.rememberNavController
+import com.profpay.feature.contract.presentation.navigation.SmartContractList
+import com.profpay.feature.settings.presentation.navigation.SettingsHome
+import com.profpay.feature.settings.presentation.navigation.SettingsSecurity
+import com.profpay.feature.transfer.presentation.navigation.TransactionDetails
+import com.profpay.feature.wallet.presentation.navigation.WalletSots
+import com.profpay.wallet.presentation.navigation.BottomBarTab
+import com.profpay.wallet.presentation.navigation.HomeBottomBar
+import com.profpay.wallet.presentation.navigation.Route
 import com.profpay.wallet.presentation.ui.theme.WalletNavigationBottomBarTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
@@ -67,8 +75,8 @@ class HomeBottomBarTest {
             val root = compose.runOnIdle { controller.currentBackStackEntry }
 
             when (item) {
-                BottomBarTab.Profile -> compose.runOnIdle { controller.navigate(Route.WalletSots) }
-                BottomBarTab.Settings -> compose.runOnIdle { controller.navigate(Route.SettingsSecurity) }
+                BottomBarTab.Profile -> compose.runOnIdle { controller.navigate(WalletSots) }
+                BottomBarTab.Settings -> compose.runOnIdle { controller.navigate(SettingsSecurity) }
                 BottomBarTab.SmartContracts -> Unit
             }
 
@@ -98,12 +106,12 @@ class HomeBottomBarTest {
 
         compose.onRoot().performTouchInput { swipeLeft() }
         compose.onNodeWithText("История").assertIsDisplayed()
-        compose.runOnIdle { controller.navigate(Route.TransactionDetails()) }
+        compose.runOnIdle { controller.navigate(TransactionDetails()) }
         compose.onNodeWithText("Операция").assertIsDisplayed()
         compose.runOnIdle { controller.popBackStack() }
         compose.onNodeWithText("История").assertIsDisplayed()
 
-        compose.runOnIdle { controller.navigate(Route.TransactionDetails()) }
+        compose.runOnIdle { controller.navigate(TransactionDetails()) }
         compose.onNodeWithText("Операция").assertIsDisplayed()
         tab(BottomBarTab.Profile).performClick()
         compose.onNodeWithText("Баланс").assertIsDisplayed()
@@ -134,16 +142,16 @@ class HomeBottomBarTest {
                                     }
                                 }
                             }
-                            composable<Route.WalletSots> { Text("Соты") }
-                            composable<Route.TransactionDetails> { Text("Операция") }
+                            composable<WalletSots> { Text("Соты") }
+                            composable<TransactionDetails> { Text("Операция") }
                         }
 
-                        navigation<Route.SettingsGraph>(startDestination = Route.Settings) {
-                            composable<Route.Settings> { Text("Профиль") }
-                            composable<Route.SettingsSecurity> { Text("Безопасность") }
+                        navigation<Route.SettingsGraph>(startDestination = SettingsHome) {
+                            composable<SettingsHome> { Text("Профиль") }
+                            composable<SettingsSecurity> { Text("Безопасность") }
                         }
 
-                        composable<Route.SmartContractList> { Text("Контракты") }
+                        composable<SmartContractList> { Text("Контракты") }
                     }
                 }
             }

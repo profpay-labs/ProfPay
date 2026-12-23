@@ -1,14 +1,19 @@
 package com.profpay.wallet.notification
 
 import android.content.Intent
+import androidx.compose.foundation.pager.PagerState
+import androidx.navigation.NavHostController
+import androidx.navigation.compose.ComposeNavigator
+import androidx.navigation.createGraph
+import androidx.navigation.toRoute
 import androidx.room.Room
 import androidx.room.testing.MigrationTestHelper
 import androidx.test.platform.app.InstrumentationRegistry
-import com.profpay.core.database.AppDatabase
 import com.profpay.core.database.ACTIVE_WALLET_SELECTION_MIGRATION
 import com.profpay.core.database.AML_PAYMENT_IDENTITY_MIGRATION
 import com.profpay.core.database.AUTOMATIC_AML_HISTORY_MIGRATION
 import com.profpay.core.database.AUTOMATIC_AML_RETRY_MIGRATION
+import com.profpay.core.database.AppDatabase
 import com.profpay.core.database.BALANCE_RETRY_MIGRATION
 import com.profpay.core.database.INCOMING_PUSH_MIGRATION
 import com.profpay.core.database.NOTIFICATION_TARGET_MIGRATION
@@ -18,17 +23,38 @@ import com.profpay.core.database.entities.wallet.ShownNotification
 import com.profpay.core.database.entities.wallet.TransactionEntity
 import com.profpay.core.database.entities.wallet.WalletProfileEntity
 import com.profpay.core.security.lock.AppLockManager
+import com.profpay.data.market.repository.local.ExchangeRatesLocalRepositoryImpl
+import com.profpay.data.transfer.repository.NotificationRepository
+import com.profpay.data.wallet.repository.local.TransactionLocalRepositoryImpl
+import com.profpay.data.wallet.repository.local.WalletProfileLocalRepositoryImpl
+import com.profpay.domain.config.repository.BiometricSettingsRepository
 import com.profpay.domain.security.repository.PinManager
-import com.profpay.wallet.presentation.ui.navigation.Route
+import com.profpay.domain.security.repository.PinMatch
+import com.profpay.domain.security.repository.WalletPrivacy
+import com.profpay.feature.auth.presentation.model.LockState
+import com.profpay.feature.auth.presentation.model.PinLockViewModel
+import com.profpay.feature.auth.presentation.model.PinUiState
+import com.profpay.feature.transfer.presentation.details.TXDetailsViewModel
+import com.profpay.feature.transfer.presentation.details.TransactionDetailsState
+import com.profpay.feature.transfer.presentation.navigation.TransactionDetails
+import com.profpay.wallet.presentation.navigation.Route
+import com.profpay.wallet.presentation.navigation.navigateToNotification
+import com.profpay.wallet.presentation.navigation.walletTabNavGraph
 import java.math.BigInteger
 import java.util.UUID
+import kotlin.random.Random
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -43,7 +69,7 @@ class NotificationRouteStorageTest {
     val migrations = MigrationTestHelper(instrumentation, AppDatabase::class.java)
 
     @Test
-    fun coldTapAfterRoomReopenWaitsForItsWalletAndExactLog(): Unit = runBlocking {
+    fun coldPrivateTapRequiresTheMainPinAndWaitsForTheExactWalletAndLog(): Unit = runBlocking {
         val name = "notification-${UUID.randomUUID()}"
         val hash = "a".repeat(64)
         val key = "$hash:log:2"
@@ -59,18 +85,48 @@ class NotificationRouteStorageTest {
                 assertTrue(db.getWalletSyncDao().claim(notice) > 0L)
             }
 
-            val lock = AppLockManager(Mockito.mock(PinManager::class.java))
-            withDatabase(name) { db ->
-                val repository = NotificationRepository(db)
-                val model = NotificationOpenViewModel(repository, lock)
-                val intent = Intent(NotificationUtils.OPEN_EVENT).putExtra(NotificationUtils.EVENT_KEY, key)
-                model.accept(intent, privateMode = false, requirePin = lock::lock)
+            val pins = Mockito.mock(PinManager::class.java)
+            val mainPin = Random.nextInt(1_000, 9_999).toString()
+            val wrongPin = (mainPin.toInt() + 1).toString()
+            Mockito.`when`(pins.hasPin()).thenReturn(true)
+            Mockito.`when`(pins.login(mainPin)).thenReturn(PinMatch.Current)
+            Mockito.`when`(pins.login(wrongPin)).thenReturn(PinMatch.Denied)
 
-                val destinations = Channel<Route>(Channel.UNLIMITED)
+            val lock = AppLockManager(pins)
+            val pin = PinLockViewModel(
+                pinManager = pins,
+                appLockManager = lock,
+                io = Dispatchers.IO,
+                biometrics = Mockito.mock(BiometricSettingsRepository::class.java),
+                privacy = WalletPrivacy { true },
+            )
+
+            withDatabase(name) { db ->
+                val model = NotificationOpenViewModel(NotificationRepository(db), lock)
+                val intent = Intent(NotificationUtils.OPEN_PRIVATE_EVENT).putExtra(NotificationUtils.EVENT_KEY, key)
+                withContext(Dispatchers.Main.immediate) {
+                    model.accept(intent, privateMode = true, requirePin = pin::requireNotificationPin)
+                }
+
+                val destinations = Channel<NotificationTarget>(Channel.UNLIMITED)
                 val navigation = launch { model.openWhenUnlocked { destinations.trySend(it) } }
                 try {
+                    withTimeout(5_000) { pin.lockState.first { it == LockState.RequireUnlock } }
+                    assertTrue(pin.notificationPinOnly.value)
+                    withContext(Dispatchers.Main.immediate) { pin.unlockWithBiometric() }
+                    assertTrue(lock.isLocked.value)
                     assertNull(withTimeoutOrNull(200) { destinations.receive() })
-                    lock.unlock()
+
+                    withContext(Dispatchers.Main.immediate) { pin.validatePin(wrongPin) }
+                    withTimeout(5_000) { pin.uiState.first { it == PinUiState.ValidationFailed } }
+                    assertNull(withTimeoutOrNull(200) { destinations.receive() })
+
+                    withContext(Dispatchers.Main.immediate) {
+                        pin.resetState()
+                        pin.validatePin(mainPin)
+                    }
+                    withTimeout(5_000) { lock.unlockedSession.first { it != null } }
+                    assertFalse(pin.notificationPinOnly.value)
                     assertNull(withTimeoutOrNull(300) { destinations.receive() })
 
                     val recipient = checkNotNull(db.getAddressDao().getAddressEntityByAddress("destination")?.addressId)
@@ -78,8 +134,39 @@ class NotificationRouteStorageTest {
                     assertNull(withTimeoutOrNull(200) { destinations.receive() })
                     val transactions = db.getTransactionsDao()
                     transactions.insertRow(transfer(hash, "log:2", 2L, recipient, "destination"))
-                    val expected = checkNotNull(transactions.events(hash, 2L).single { it.eventKey == "log:2" }.transactionId)
-                    assertEquals(Route.TransactionDetails(expected), withTimeout(5_000) { destinations.receive() })
+                    val expected = transactions.events(hash, 2L).single { it.eventKey == "log:2" }
+                    val expectedId = checkNotNull(expected.transactionId)
+
+                    val target = withTimeout(5_000) { destinations.receive() }
+                    assertEquals(NotificationTarget.Transfer(expectedId), target)
+
+                    val route = withContext(Dispatchers.Main.immediate) {
+                        val navigationController = NavHostController(context).apply {
+                            navigatorProvider.addNavigator(ComposeNavigator())
+                        }
+                        navigationController.graph = navigationController.createGraph(startDestination = Route.Wallet) {
+                            walletTabNavGraph(navigationController, PagerState { 2 })
+                        }
+
+                        navigationController.navigateToNotification(target)
+                        checkNotNull(navigationController.currentBackStackEntry).toRoute<TransactionDetails>()
+                    }
+
+                    val details = TXDetailsViewModel(
+                        wallets = WalletProfileLocalRepositoryImpl(db.getWalletProfileDao()),
+                        transactions = TransactionLocalRepositoryImpl(transactions),
+                        exchangeRates = ExchangeRatesLocalRepositoryImpl(db.getExchangeRatesDao()),
+                        io = Dispatchers.IO,
+                        transactionId = route.transactionId,
+                        focusAml = route.focusAml,
+                    )
+                    val opened = withTimeout(5_000) {
+                        details.state.filterIsInstance<TransactionDetailsState.Ready>().first()
+                    }
+
+                    assertEquals(expectedId, opened.transaction.id)
+                    assertEquals(2L, opened.transaction.walletId)
+                    assertEquals("Target", opened.walletName)
 
                     lock.lock()
                     lock.unlock()

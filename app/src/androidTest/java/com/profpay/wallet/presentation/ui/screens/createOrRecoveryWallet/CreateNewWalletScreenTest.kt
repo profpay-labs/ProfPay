@@ -25,9 +25,9 @@ import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.test.platform.app.InstrumentationRegistry
+import com.profpay.feature.onboarding.presentation.seed.CreateWalletSeedScreen
 import com.profpay.wallet.presentation.ui.components.custom.LocalBottomPadding
 import com.profpay.wallet.presentation.ui.theme.WalletNavigationBottomBarTheme
-import com.profpay.wallet.presentation.ui.widgets.CreateNewWalletWidget
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -152,7 +152,7 @@ class CreateNewWalletScreenTest {
         compose.setContent {
             WalletNavigationBottomBarTheme(compose.activity, dark) {
                 CompositionLocalProvider(LocalBottomPadding provides bottomPadding) {
-                    CreateNewWalletWidget(
+                    CreateWalletSeedScreen(
                         words = words,
                         goToBack = { events += "back" },
                         goToSeedPhraseConfirmation = { events += "verify" },

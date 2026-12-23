@@ -1,37 +1,28 @@
 package com.profpay.wallet.workers
 
 import android.content.Context
-import android.util.Log
 import androidx.hilt.work.HiltWorker
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
-import com.profpay.data.transfer.service.PendingTransactionCleanup
+import com.profpay.domain.transfer.usecase.CleanupExpiredTransactions
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import java.util.concurrent.TimeUnit
-import kotlinx.coroutines.CancellationException
 
 @HiltWorker
 class PendingTransactionCleanupWorker @AssistedInject constructor(
     @Assisted context: Context,
     @Assisted workerParams: WorkerParameters,
-    private val pendingTransactionCleanup: PendingTransactionCleanup,
+    private val cleanup: CleanupExpiredTransactions,
 ) : CoroutineWorker(context, workerParams) {
-
-    override suspend fun doWork(): Result {
-        return try {
-            pendingTransactionCleanup.cleanupExpiredTransactions()
-            Result.success()
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: Exception) {
-            Log.w("PendingTransactionCleanup", "Очистка отложена (${error.javaClass.simpleName})")
-            Result.retry()
+    override suspend fun doWork(): Result =
+        runWorkerPass("PendingTransactionCleanup", "Очистка отложена") {
+            cleanup()
+            false
         }
-    }
 
     companion object {
         private const val WORK_NAME = "pending_transaction_cleanup"

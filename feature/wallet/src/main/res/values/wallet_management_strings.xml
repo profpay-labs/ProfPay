@@ -1,0 +1,35 @@
+<resources>
+    <string name="wallet_management_wallet_actions">Действия с %1$s</string>
+    <string name="wallet_management_open">Перейти</string>
+    <string name="wallet_management_active">Активный</string>
+    <string name="wallet_management_brand" translatable="false">ProfPay</string>
+    <string name="wallet_management_add">Добавить кошелёк</string>
+    <string name="wallet_management_add_description">Создать или восстановить</string>
+    <string name="wallet_management_name_label">Название</string>
+    <string name="wallet_management_clear_name">Очистить название</string>
+    <string name="wallet_management_save">Сохранить</string>
+    <string name="wallet_management_seed_copied">Скопировано</string>
+    <string name="wallet_management_seed_copy_failed">Не удалось скопировать</string>
+    <string name="wallet_management_seed_copy">Скопировать</string>
+    <string name="wallet_management_seed_failed">Не удалось открыть сид-фразу. Попробуйте ещё раз.</string>
+    <string name="wallet_management_seed_warning">Никому не сообщайте эти слова. С их помощью можно получить доступ к кошельку.</string>
+    <string name="wallet_management_seed_hide">Скрыть сид-фразу</string>
+    <string name="wallet_management_delete_warning">Кошелёк будет удалён с устройства. История операций сохранится. Для восстановления доступа понадобится сид-фраза. Убедитесь, что сохранили её.</string>
+    <string name="wallet_management_rename_title">Название кошелька</string>
+    <string name="wallet_management_seed_title">Сид-фраза</string>
+    <string name="wallet_management_delete_title">Удалить кошелёк?</string>
+    <string name="wallet_management_manage">Управлять</string>
+    <string name="wallet_management_rename">Переименовать</string>
+    <string name="wallet_management_seed_reveal">Посмотреть сид-фразу</string>
+    <string name="wallet_management_delete">Удалить кошелёк</string>
+    <string name="wallet_management_create">Создать новый кошелёк</string>
+    <string name="wallet_management_recover">Восстановить кошелёк</string>
+    <string name="wallet_management_delete_confirm">Подтвердить удаление</string>
+    <string name="wallet_management_title">Кошельки</string>
+    <string name="wallet_management_database_error">Ошибка базы данных</string>
+    <string name="wallet_management_database_message">Не удалось изменить кошелёк.</string>
+    <string name="wallet_management_unavailable">Кошелёк недоступен</string>
+    <string name="wallet_management_choose_another">Выберите другой кошелёк из списка.</string>
+    <string name="wallet_management_write_error">Ошибка записи</string>
+    <string name="wallet_management_write_message">Не удалось сохранить выбор кошелька.</string>
+</resources>

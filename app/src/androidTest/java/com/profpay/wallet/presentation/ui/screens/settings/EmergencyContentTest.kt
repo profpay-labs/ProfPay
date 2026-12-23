@@ -17,22 +17,23 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.platform.app.InstrumentationRegistry
-import com.profpay.wallet.presentation.ui.feature.settings.emergency.EmergencyAction
-import com.profpay.wallet.presentation.ui.feature.settings.emergency.EmergencyContent
+import com.profpay.feature.settings.presentation.security.emergency.EmergencyAction
+import com.profpay.feature.settings.presentation.security.emergency.EmergencyContent
+import com.profpay.feature.settings.presentation.security.emergency.EmergencyMode
+import com.profpay.feature.settings.presentation.security.emergency.EmergencyStep
+import com.profpay.feature.settings.presentation.security.emergency.EmergencyUiState
+import com.profpay.wallet.presentation.navigation.settingsFrame
 import com.profpay.wallet.presentation.ui.theme.WalletNavigationBottomBarTheme
-import com.profpay.wallet.presentation.viewmodel.settings.EmergencyMode
-import com.profpay.wallet.presentation.viewmodel.settings.EmergencyState
-import com.profpay.wallet.presentation.viewmodel.settings.EmergencyStep
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
-import java.io.File
 
 class EmergencyContentTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
-    private var state by mutableStateOf(EmergencyState(mode = EmergencyMode.Unconfigured))
+    private var state by mutableStateOf(EmergencyUiState(mode = EmergencyMode.Unconfigured))
     private val actions = mutableListOf<EmergencyAction>()
     private var backs = 0
 
@@ -70,7 +71,7 @@ class EmergencyContentTest {
 
     @Test
     fun creationAndReactivationExplainTheNextStep() {
-        state = EmergencyState(mode = EmergencyMode.NeedsWallet)
+        state = EmergencyUiState(mode = EmergencyMode.NeedsWallet)
         render(dark = true)
 
         compose.onNodeWithText("Проверить резервные копии").assertDoesNotExist()
@@ -79,7 +80,7 @@ class EmergencyContentTest {
         click("Понятно")
         compose.runOnIdle {
             assertTrue(actions.isEmpty())
-            state = EmergencyState(mode = EmergencyMode.Paused)
+            state = EmergencyUiState(mode = EmergencyMode.Paused)
         }
 
         click("Вернуть второй вход")
@@ -91,7 +92,7 @@ class EmergencyContentTest {
 
     @Test
     fun verificationAndArmingAreSeparateActions() {
-        state = EmergencyState(mode = EmergencyMode.Ready)
+        state = EmergencyUiState(mode = EmergencyMode.Ready)
         render(dark = true)
         capture("two-dark")
 
@@ -127,7 +128,7 @@ class EmergencyContentTest {
 
     @Test
     fun armedModeWarnsAndSeparatesDisarmFromDisable() {
-        state = EmergencyState(mode = EmergencyMode.Armed)
+        state = EmergencyUiState(mode = EmergencyMode.Armed)
         render()
 
         compose.onNodeWithText("Удаление включено").assertIsDisplayed()
@@ -147,7 +148,7 @@ class EmergencyContentTest {
 
     @Test
     fun unknownStateNeverClaimsThatRemovalIsOff() {
-        state = EmergencyState(message = "Ошибка чтения")
+        state = EmergencyUiState(message = "Ошибка чтения")
         render()
 
         compose.onNodeWithText("Ошибка чтения").assertExists()
@@ -155,7 +156,7 @@ class EmergencyContentTest {
         click("Повторить")
         compose.runOnIdle {
             assertEquals(listOf(EmergencyAction.Retry), actions)
-            state = EmergencyState(mode = EmergencyMode.Ready, busy = true)
+            state = EmergencyUiState(mode = EmergencyMode.Ready, busy = true)
         }
 
         compose.onNodeWithText("Проверить резервные копии").assertIsNotEnabled()
@@ -172,6 +173,7 @@ class EmergencyContentTest {
             WalletNavigationBottomBarTheme(compose.activity, dark) {
                 EmergencyContent(
                     state = state,
+                    frame = settingsFrame(),
                     onBack = {
                         backs++
                         state = state.copy(step = EmergencyStep.Overview)

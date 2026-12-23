@@ -28,7 +28,9 @@ kotlin {
 
 dependencies {
     // Modules
+    implementation(project(":core:common"))
     implementation(project(":core:network"))
+    implementation(project(":core:security"))
     implementation(project(":core:database"))
     implementation(project(":domain:user"))
 

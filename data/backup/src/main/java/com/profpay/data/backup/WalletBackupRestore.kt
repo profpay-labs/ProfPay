@@ -1,0 +1,201 @@
+package com.profpay.data.backup
+
+import android.net.Uri
+import com.profpay.core.common.di.IoDispatcher
+import com.profpay.core.security.backup.WalletBackupOperations.Document
+import com.profpay.core.security.backup.WalletBackupOperations.Opened
+import com.profpay.core.security.backup.WalletBackupOperations.RestoreResult
+import com.profpay.core.security.lock.AppLockManager
+import com.profpay.core.security.lock.WalletDocumentAccess
+import com.profpay.data.backup.document.BackupDocuments
+import com.profpay.domain.user.model.BackupInfo
+import com.profpay.domain.user.repository.BackupAccessDenied
+import com.profpay.domain.user.repository.ProfileAccessRequired
+import com.profpay.domain.user.repository.ProfileMergeOffer
+import com.profpay.domain.user.repository.ProfileMergeRequired
+import com.profpay.domain.user.repository.RestoreAdmission
+import com.profpay.domain.wallet.ActiveWalletManager
+import com.profpay.domain.wallet.exception.BackupImportInterrupted
+import com.profpay.domain.wallet.exception.DifferentBackupFile
+import com.profpay.domain.wallet.exception.WrongDrive
+import com.profpay.domain.wallet.model.BackupInventory
+import com.profpay.core.security.lock.WalletSession
+import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+internal class WalletBackupRestore @Inject constructor(
+    private val documents: BackupDocuments,
+    private val store: WalletBackupStore,
+    private val importer: ImportWalletBackup,
+    private val wallets: ActiveWalletManager,
+    private val lock: AppLockManager,
+    @param:IoDispatcher private val io: CoroutineDispatcher,
+) {
+    private sealed interface Draft {
+        val access: WalletSession
+
+        class Encrypted(
+            override val access: WalletSession,
+            val bytes: ByteArray,
+            val expected: BackupInfo?,
+        ) : Draft
+
+        class Review(override val access: WalletSession, val archive: WalletArchive) : Draft {
+            var merge: Merge? = null
+        }
+    }
+
+    private data class Contents(val wallets: Set<String>, val reserve: Boolean)
+    private data class Merge(val offer: ProfileMergeOffer, val contents: Contents, val confirmed: Boolean = false)
+
+    private var draft: Draft? = null
+    val hasOpenedArchive: Boolean get() = draft is Draft.Review
+
+    private val accessChanges = combine(wallets.activeWalletSelection, lock.unlockedSession) { wallet, session ->
+        session?.let { WalletSession(wallet, it) }
+    }
+
+    fun prepareDocument(drive: Boolean, expected: BackupInfo?): Document {
+        discardDraft()
+
+        return Document(drive, expected)
+    }
+
+    suspend fun readDocument(document: Document, uri: Uri, session: WalletDocumentAccess.Session): Boolean {
+        val access = WalletSession(session.selection, session.unlock)
+        val bytes = whileAuthorized(access) {
+            if (document.drive && !documents.isDrive(uri)) throw WrongDrive()
+            documents.read(uri)
+        }
+
+        store.requireAccess(access)
+        draft = Draft.Encrypted(access, bytes, document.expected)
+        return document.expected != null
+    }
+
+    suspend fun open(password: CharArray): Opened {
+        var opened: WalletArchive? = null
+
+        try {
+            val source = draft as? Draft.Encrypted ?: throw BackupImportInterrupted()
+            whileAuthorized(source.access) {
+                opened = WalletArchive.open(source.bytes, password)
+            }
+
+            store.requireAccess(source.access)
+            if (draft !== source) throw BackupImportInterrupted()
+
+            val archive = checkNotNull(opened)
+            val expected = source.expected
+            if (expected != null) {
+                if (archive.id != expected.id) throw DifferentBackupFile()
+                discardDraft()
+                return Opened.Verified(expected)
+            }
+
+            val inventory = BackupInventory(archive.entries.map { it.item }, archive.reserve?.address)
+            draft = Draft.Review(source.access, archive)
+            opened = null
+            return Opened.Preview(inventory)
+        } finally {
+            opened?.close()
+            password.fill('\u0000')
+        }
+    }
+
+    fun clearMerge() {
+        (draft as? Draft.Review)?.merge = null
+    }
+
+    suspend fun restore(selected: Set<String>, reserve: Boolean, confirmation: ProfileMergeOffer? = null): RestoreResult? {
+        val source = draft as? Draft.Review ?: return null
+        val contents = Contents(selected, reserve)
+        val merge = source.merge?.takeIf { it.contents == contents }
+
+        if (confirmation != null) {
+            if (merge == null || merge.offer !== confirmation || merge.confirmed) return null
+            source.merge = merge.copy(confirmed = true)
+        } else if (merge != null && !merge.confirmed) {
+            return null
+        }
+
+        val consent = source.merge?.takeIf { it.contents == contents && it.confirmed }?.offer?.token
+
+        // Пока идёт импорт, архив принадлежит этой корутине. Второе подтверждение не может взять его.
+        draft = null
+        try {
+            val id = whileAuthorized(source.access) {
+                importer.restore(source.archive, selected, reserve, consent, source.access)
+            }
+
+            store.selectRestoredWallet(id, source.access.wallet)
+            return RestoreResult.Restored
+        } catch (interrupted: BackupImportInterrupted) {
+            throw interrupted
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (denied: BackupAccessDenied) {
+            store.requireAccess(source.access)
+            return RestoreResult.Denied(denied, hasReserve = source.archive.reserve != null)
+        } catch (required: ProfileMergeRequired) {
+            store.requireAccess(source.access)
+            source.merge = Merge(required.offer, contents)
+            draft = source
+
+            val address = source.archive.entries.first { it.address in selected }.address
+            return RestoreResult.MergeRequired(address, required.offer)
+        } catch (required: ProfileAccessRequired) {
+            store.requireAccess(source.access)
+            if (required.admission != RestoreAdmission.Waiting) return RestoreResult.Declined
+
+            draft = source
+            return RestoreResult.Waiting
+        } catch (failure: Exception) {
+            if (!store.isCurrent(source.access)) throw BackupImportInterrupted()
+
+            draft = source
+            throw failure
+        } finally {
+            if (draft !== source) source.archive.close()
+        }
+    }
+
+    suspend fun observeInvalidation(onInvalidated: () -> Unit) {
+        accessChanges.collect {
+            val source = draft ?: return@collect
+            if (!store.isCurrent(source.access)) {
+                discardDraft()
+                onInvalidated()
+            }
+        }
+    }
+
+    fun discardDraft() {
+        val source = draft
+        draft = null
+        if (source is Draft.Review) source.archive.close()
+    }
+
+    private suspend fun <T> whileAuthorized(access: WalletSession, action: suspend () -> T): T = coroutineScope {
+        val invalidation = launch(start = CoroutineStart.UNDISPATCHED) {
+            accessChanges.first { !store.isCurrent(access) }
+            throw BackupImportInterrupted()
+        }
+
+        try {
+            withContext(io) {
+                store.requireAccess(access)
+                action()
+            }
+        } finally {
+            invalidation.cancel()
+        }
+    }
+}

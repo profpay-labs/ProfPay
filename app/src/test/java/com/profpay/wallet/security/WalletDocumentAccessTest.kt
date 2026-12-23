@@ -1,6 +1,8 @@
 package com.profpay.wallet.security
 
 import com.profpay.core.security.lock.AppLockManager
+import com.profpay.core.security.lock.DocumentAccessExpired
+import com.profpay.core.security.lock.WalletDocumentAccess
 import com.profpay.domain.wallet.ActiveWalletManager
 import io.mockk.every
 import io.mockk.mockk
@@ -28,11 +30,12 @@ class WalletDocumentAccessTest {
     fun lateResultCannotUnlockOrConsumeTheNewPicker() = runTest {
         val old = checkNotNull(access.begin(elapsedMillis = 100L))
         val current = checkNotNull(access.begin(elapsedMillis = 101L))
+        val currentToken = checkNotNull(lock.pendingDocument.value)
         lock.onBackground()
 
         assertFalse(access.returned(old))
         access.cancel(old)
-        assertSame(current.token, lock.pendingDocument.value)
+        assertSame(currentToken, lock.pendingDocument.value)
         assertTrue(lock.isLocked.value)
 
         assertTrue(access.returned(current))
@@ -40,7 +43,7 @@ class WalletDocumentAccessTest {
         lock.onForeground(elapsedMillis = 102L, deviceUnlocked = true)
 
         val granted = access.awaitSession(current)
-        assertSame(current.token, granted.unlock.returnedDocument)
+        assertSame(currentToken, granted.unlock.returnedDocument)
         assertSame(selection.value, granted.selection)
     }
 

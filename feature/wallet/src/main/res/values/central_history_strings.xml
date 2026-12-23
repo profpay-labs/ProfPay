@@ -1,0 +1,28 @@
+<resources>
+    <string name="central_history_balance">Доступно</string>
+    <string name="central_history_show_amounts">Показать суммы</string>
+    <string name="central_history_hide_amounts">Скрыть суммы</string>
+    <string name="central_history_operations">История операций</string>
+    <string name="central_history_expanded">Развёрнуто</string>
+    <string name="central_history_collapsed">Свёрнуто</string>
+    <string name="central_history_collapse">Свернуть</string>
+    <string name="central_history_expand">Развернуть</string>
+    <string name="central_history_transfers_many">%1$s переводов</string>
+    <string name="central_history_transfers_few">%1$s перевода</string>
+    <string name="central_history_transfers_one">%1$s перевод</string>
+    <string name="central_history_pending">В обработке</string>
+    <string name="central_history_failed">Ошибка</string>
+    <string name="central_history_unknown">Статус неизвестен</string>
+    <string name="central_history_self">Перевод себе</string>
+    <string name="central_history_sent">Отправлено</string>
+    <string name="central_history_received">Получено</string>
+    <string name="central_history_to_address">На %1$s</string>
+    <string name="central_history_from_address">От %1$s</string>
+    <string name="central_history_details">Детали операции</string>
+    <string name="central_history_recipient">Получатель</string>
+    <string name="central_history_sender">Отправитель</string>
+    <string name="central_history_date">Дата</string>
+    <string name="central_history_network">Сеть</string>
+    <string name="central_history_back_to_history">К истории</string>
+    <string name="central_history_title">Центральный адрес</string>
+</resources>

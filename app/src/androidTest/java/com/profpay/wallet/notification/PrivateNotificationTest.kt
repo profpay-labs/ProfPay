@@ -7,8 +7,10 @@ import android.content.ContextWrapper
 import android.os.SystemClock
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 import java.util.UUID
@@ -44,9 +46,21 @@ class PrivateNotificationTest {
             }
             assertEquals(incoming.color, outgoing.color)
 
-            check(marker.delete())
+            var resets = 0
+            EmergencyNotificationPrivacy.resume(context) {
+                assertTrue(marker.isFile)
+                resets++
+            }
+            EmergencyNotificationPrivacy.resume(context) { resets++ }
+            assertEquals(1, resets)
+            assertFalse(marker.exists())
+
             val regular = post(context, manager, NoticeKind.Transfer, "Отправлено 5 USDT")
             assertEquals("Отправлено 5 USDT", regular.extras.getString(Notification.EXTRA_TITLE))
+
+            EmergencyNotificationPrivacy.suppress(context)
+            val privateAgain = post(context, manager, NoticeKind.Transfer, "Отправлено 5 USDT")
+            assertEquals("Новое событие", privateAgain.extras.getString(Notification.EXTRA_TITLE))
         } finally {
             directory.deleteRecursively()
         }

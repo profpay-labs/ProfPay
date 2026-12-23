@@ -2,7 +2,7 @@ package com.profpay.wallet.presentation.viewmodel.wallet
 
 import androidx.lifecycle.viewModelScope
 import com.profpay.core.security.lock.AppLockManager
-import com.profpay.wallet.security.WalletDocumentAccess
+import com.profpay.core.security.lock.WalletDocumentAccess
 import com.profpay.domain.wallet.ActiveWalletManager
 import com.profpay.domain.wallet.model.RecoveryResult
 import com.profpay.domain.wallet.model.local.WalletCipherData
@@ -10,10 +10,11 @@ import com.profpay.domain.wallet.model.local.WalletProfileSummary
 import com.profpay.domain.wallet.repository.WalletCreationRepository
 import com.profpay.domain.wallet.repository.WalletEnrollment
 import com.profpay.domain.wallet.repository.local.WalletProfileLocalRepository
-import com.profpay.wallet.initializer.RestoreLocalProfile
-import com.profpay.wallet.presentation.viewmodel.createorrecovery.WalletAddedViewModel
-import com.profpay.wallet.presentation.viewmodel.createorrecovery.WalletCreationState
-import com.profpay.wallet.wallet.WalletOnboarding
+import com.profpay.domain.wallet.usecase.SaveOnboardingWallet
+import com.profpay.feature.onboarding.operation.WalletOnboarding
+import com.profpay.feature.onboarding.presentation.model.WalletAddedViewModel
+import com.profpay.feature.onboarding.presentation.model.WalletCreationState
+import com.profpay.feature.wallet.presentation.management.WalletSystemViewModel
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -117,7 +118,7 @@ class WalletSystemViewModelTest {
     private fun walletAddition(registration: WalletEnrollment, storage: WalletCreationRepository): WalletAddedViewModel {
         val lock = mockk<AppLockManager>()
         val documentAccess = WalletDocumentAccess(manager, lock)
-        val onboarding = WalletOnboarding(registration, storage, manager, mockk(), documentAccess)
+        val onboarding = WalletOnboarding(SaveOnboardingWallet(registration, storage), manager, mockk(), documentAccess)
 
         return WalletAddedViewModel(onboarding, documentAccess)
     }

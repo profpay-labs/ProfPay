@@ -8,17 +8,11 @@ import sys
 
 
 ROOT = Path(__file__).resolve().parents[1]
-DEALS_VIEW_MODEL = (
-    "app/src/main/java/com/profpay/wallet/presentation/viewmodel/"
-    "smartcontract/GetSmartContractViewModel.kt"
-)
-DEALS_IMPORT = "com.profpay.data.contract.repository.DealsStore"
 TEST_SOURCE_SET = re.compile(r"(?:androidTest|test|screenshotTest)(?:[A-Z]|$)")
 IDENTIFIER = r"(?:`[^`\n]+`|[^\W\d][\w$]*)"
 DIRECTIVE = re.compile(
-    rf"(?m)(?:^|(?<=;))[ \t]*(?P<kind>package|import)\s+(?P<static>static\s+)?"
+    rf"(?m)(?:^|(?<=;))[ \t]*(?P<kind>package|import)\s+(?:static\s+)?"
     rf"(?P<target>{IDENTIFIER}(?:\s*\.\s*(?:{IDENTIFIER}|\*))*)"
-    rf"(?P<alias>[ \t]+as[ \t]+{IDENTIFIER})?"
 )
 NON_CODE = re.compile(
     r'''//[^\n]*|/\*|"""[\s\S]*?"""|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`[^`\n]+`'''
@@ -92,12 +86,6 @@ def main() -> int:
         checked += 1
         for match, target in directives:
             if match["kind"] != "import" or not target.startswith("com.profpay.data."):
-                continue
-
-            if (
-                path.as_posix() == DEALS_VIEW_MODEL and target == DEALS_IMPORT
-                and match["alias"] is None and match["static"] is None
-            ):
                 continue
 
             line = source.count("\n", 0, match.start()) + 1

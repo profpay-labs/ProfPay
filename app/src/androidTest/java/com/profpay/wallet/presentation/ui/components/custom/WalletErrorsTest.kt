@@ -22,20 +22,20 @@ import androidx.compose.ui.test.swipeLeft
 import androidx.test.espresso.Espresso.pressBack
 import androidx.test.platform.app.InstrumentationRegistry
 import com.profpay.core.network.monitor.ConnectionState
-import com.profpay.wallet.presentation.ui.connection.ConnectionHost
-import com.profpay.wallet.presentation.ui.feature.createOrRecoveryWallet.RecoveryPhrase
-import com.profpay.wallet.presentation.ui.feature.wallet.txdetails.aml.AmlSection
-import com.profpay.wallet.presentation.ui.screens.createOrRecoveryWallet.RecoveryConfirmation
-import com.profpay.wallet.presentation.ui.screens.createOrRecoveryWallet.RecoveryContent
+import com.profpay.feature.onboarding.presentation.model.WalletCreationState
+import com.profpay.feature.onboarding.presentation.recovery.RecoveryConfirmationScreen
+import com.profpay.feature.onboarding.presentation.recovery.input.RecoverWalletScreen
+import com.profpay.feature.onboarding.presentation.recovery.input.RecoveryPhrase
+import com.profpay.feature.transfer.presentation.details.aml.AmlFeeState
+import com.profpay.feature.transfer.presentation.details.aml.AmlSection
+import com.profpay.feature.transfer.presentation.details.aml.AmlUiState
+import com.profpay.wallet.presentation.connection.ConnectionHost
 import com.profpay.wallet.presentation.ui.theme.WalletNavigationBottomBarTheme
-import com.profpay.wallet.presentation.viewmodel.createorrecovery.WalletCreationState
-import com.profpay.wallet.presentation.viewmodel.wallet.aml.AmlFeeState
-import com.profpay.wallet.presentation.viewmodel.wallet.aml.AmlUiState
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
-import java.io.File
 
 class WalletErrorsTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
@@ -52,7 +52,7 @@ class WalletErrorsTest {
 
         compose.setContent {
             WalletNavigationBottomBarTheme(compose.activity, dark) {
-                RecoveryConfirmation(
+                RecoveryConfirmationScreen(
                     local = true,
                     addresses = (0..6).associateWith { "Адрес ${it + 1}" },
                     state = failure,
@@ -84,7 +84,7 @@ class WalletErrorsTest {
 
         compose.setContent {
             WalletNavigationBottomBarTheme(compose.activity, dark) {
-                RecoveryContent(phrase, false, {}, {}, { error("Отправка неверной фразы") })
+                RecoverWalletScreen(phrase, false, {}, {}, { error("Отправка неверной фразы") })
             }
         }
 
@@ -209,7 +209,7 @@ class WalletErrorsTest {
         compose.setContent {
             WalletNavigationBottomBarTheme(compose.activity, dark) {
                 ConnectionHost(state, onRetry = { checks++ }) {
-                    RecoveryConfirmation(
+                    RecoveryConfirmationScreen(
                         local = false,
                         addresses = (0..6).associateWith { "Адрес ${it + 1}" },
                         state = WalletCreationState.Ready,

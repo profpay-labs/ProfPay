@@ -4,19 +4,29 @@ import com.profpay.core.network.auth.WalletAuthProvider
 import com.profpay.core.network.client.RetrofitFactory
 import com.profpay.data.wallet.api.PublicWalletApi
 import com.profpay.data.wallet.api.WalletApi
+import com.profpay.core.security.backup.SystemTrxBackupDocuments
+import com.profpay.data.wallet.backup.SystemTrxBackupStorage
 import com.profpay.data.wallet.local.ActiveWalletManagerImpl
+import com.profpay.data.wallet.operation.ReplaceSotOperation
+import com.profpay.data.wallet.operation.RevealWalletSeedOperation
+import com.profpay.data.wallet.operation.SystemTrxOperation
 import com.profpay.data.wallet.repository.ReissueCentralAddressRepositoryImpl
 import com.profpay.data.wallet.repository.WalletCreationRepositoryImpl
 import com.profpay.data.wallet.repository.WalletGenerationRepositoryImpl
 import com.profpay.data.wallet.repository.WalletRepositoryImpl
+import com.profpay.data.wallet.security.EmergencyProtection
 import com.profpay.data.wallet.security.PrivateKeyProviderImpl
 import com.profpay.data.wallet.security.WalletAuthProviderImpl
 import com.profpay.domain.security.PrivateKeyProvider
+import com.profpay.domain.security.repository.EmergencyAccess
 import com.profpay.domain.wallet.ActiveWalletManager
 import com.profpay.domain.wallet.repository.ReissueCentralAddressRepository
 import com.profpay.domain.wallet.repository.WalletCreationRepository
 import com.profpay.domain.wallet.repository.WalletGenerationRepository
 import com.profpay.domain.wallet.repository.WalletRepository
+import com.profpay.domain.wallet.usecase.ReplaceSot
+import com.profpay.domain.wallet.usecase.RevealWalletSeed
+import com.profpay.domain.wallet.usecase.SystemTrxOperations
 import dagger.Binds
 import dagger.Module
 import dagger.Provides
@@ -59,6 +69,21 @@ abstract class WalletDataModule {
     abstract fun bindWalletCreationRepository(
         impl: WalletCreationRepositoryImpl
     ): WalletCreationRepository
+
+    @Binds
+    abstract fun bindReplaceSot(impl: ReplaceSotOperation): ReplaceSot
+
+    @Binds
+    abstract fun bindRevealWalletSeed(impl: RevealWalletSeedOperation): RevealWalletSeed
+
+    @Binds
+    abstract fun bindSystemTrxOperations(impl: SystemTrxOperation): SystemTrxOperations
+
+    @Binds
+    abstract fun bindEmergencyAccess(impl: EmergencyProtection): EmergencyAccess
+
+    @Binds
+    abstract fun bindSystemTrxBackupDocuments(impl: SystemTrxBackupStorage): SystemTrxBackupDocuments
 
     companion object {
 

@@ -28,9 +28,10 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
+import com.profpay.feature.onboarding.presentation.components.SecureSeedWindow
+import com.profpay.feature.onboarding.presentation.seed.SeedConfirmationScreen
 import com.profpay.wallet.presentation.ui.components.custom.LocalBottomPadding
 import com.profpay.wallet.presentation.ui.theme.WalletNavigationBottomBarTheme
-import com.profpay.wallet.presentation.ui.widgets.SeedPhraseConfirmationWidget
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -172,7 +173,7 @@ class SeedConfirmationScreenTest {
         compose.setContent {
             WalletNavigationBottomBarTheme(compose.activity, dark) {
                 CompositionLocalProvider(LocalBottomPadding provides bottomPadding) {
-                    SeedPhraseConfirmationWidget(
+                    SeedConfirmationScreen(
                         words = words,
                         goToBack = { events += "back" },
                         goToWalletAdded = { events += "next" },

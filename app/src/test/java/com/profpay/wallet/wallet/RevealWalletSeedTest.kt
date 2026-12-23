@@ -3,10 +3,12 @@ package com.profpay.wallet.wallet
 import com.profpay.core.security.CryptoManager
 import com.profpay.core.security.lock.AppLockManager
 import com.profpay.core.tron.api.TronAddressApi
+import com.profpay.data.wallet.operation.RevealWalletSeedOperation
 import com.profpay.domain.wallet.ActiveWalletManager
 import com.profpay.domain.wallet.model.local.WalletCipherData
 import com.profpay.domain.wallet.repository.local.AddressLocalRepository
 import com.profpay.domain.wallet.repository.local.WalletProfileLocalRepository
+import com.profpay.domain.wallet.usecase.RevealWalletSeed
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -22,6 +24,7 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertArrayEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 
@@ -38,7 +41,7 @@ class RevealWalletSeedTest {
     private val crypto = mockk<CryptoManager>()
     private val tron = mockk<TronAddressApi>()
     private val lock = AppLockManager(mockk())
-    private val reveal = RevealWalletSeed(wallets, addresses, active, lock, crypto, tron, dispatcher)
+    private val reveal = RevealWalletSeedOperation(wallets, addresses, active, lock, crypto, tron, dispatcher)
     private val cipher = WalletCipherData(byteArrayOf(), byteArrayOf())
 
     @Test
@@ -49,6 +52,19 @@ class RevealWalletSeedTest {
         lock.onBackground()
 
         assertNull(reveal.access.first())
+        assertNull(reveal(access))
+        coVerify(exactly = 0) { addresses.getGeneralAddressByWalletId(any()) }
+        coVerify(exactly = 0) { wallets.getCipherData(any()) }
+    }
+
+    @Test
+    fun accessFromOutsideTheOperationCannotReadStorage() = runTest(dispatcher) {
+        lock.unlock()
+        val access = object : RevealWalletSeed.Access {
+            override val walletId = 1L
+        }
+
+        assertFalse(reveal.allows(access))
         assertNull(reveal(access))
         coVerify(exactly = 0) { addresses.getGeneralAddressByWalletId(any()) }
         coVerify(exactly = 0) { wallets.getCipherData(any()) }

@@ -1,5 +1,6 @@
 package com.profpay.wallet.presentation.ui.screens.settings
 
+import com.profpay.feature.settings.presentation.security.devices.components.devicePlace
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 
