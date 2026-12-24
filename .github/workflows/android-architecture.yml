@@ -37,6 +37,14 @@ jobs:
           ./gradlew --no-daemon --no-configuration-cache --max-workers=1 --no-parallel \
             -PprofpayVerificationBuild=true -I scripts/gradle-architecture.init.gradle writeArchitectureGraph
           python3 -B scripts/check_gradle_architecture.py build/reports/architecture/gradle-graph.json
+      - name: Build Android coverage APKs
+        run: |
+          ./gradlew --no-daemon --no-configuration-cache --max-workers=1 --no-parallel \
+            -Dorg.gradle.jvmargs="-Xmx4g -XX:ActiveProcessorCount=2" \
+            -PprofpayVerificationBuild=true -PprofpayAndroidCoverage=true \
+            :app:assembleDebug :app:assembleDebugAndroidTest \
+            :core:database:assembleDebugAndroidTest :core:security:assembleDebugAndroidTest \
+            :data:transfer:assembleDebugAndroidTest :feature:transfer:assembleDebugAndroidTest
       - name: Enable hardware acceleration for Android tests
         run: |
           sudo chgrp "$(id -gn)" /dev/kvm
@@ -49,18 +57,7 @@ jobs:
           arch: x86_64
           disable-animations: false
           emulator-boot-timeout: 180
-          script: >-
-            ./gradlew --no-daemon --no-configuration-cache --max-workers=1 --no-parallel
-            -Dorg.gradle.jvmargs="-Xmx4g -XX:ActiveProcessorCount=2"
-            -PprofpayVerificationBuild=true -PprofpayAndroidCoverage=true
-            '-Pandroid.testInstrumentationRunnerArguments.notClass=com.profpay.wallet.notification.ContractNotificationTest,com.profpay.wallet.notification.LoginPushLiveTest,com.profpay.wallet.presentation.ui.navigation.ContractNavigationCompatibilityTest,com.profpay.wallet.presentation.ui.components.custom.SwipeToConfirmTest#contractHintPausesOnPressAndResumesOnRelease'
-            :app:connectedDebugAndroidTest
-
-            ./gradlew --no-daemon --no-configuration-cache --max-workers=1 --no-parallel
-            -Dorg.gradle.jvmargs="-Xmx4g -XX:ActiveProcessorCount=2"
-            -PprofpayVerificationBuild=true -PprofpayAndroidCoverage=true
-            :core:database:connectedDebugAndroidTest :core:security:connectedDebugAndroidTest
-            :data:transfer:connectedDebugAndroidTest :feature:transfer:connectedDebugAndroidTest
+          script: python3 .github/scripts/run-android-coverage.py
       - name: Run unit tests and merge JaCoCo coverage
         run: |
           ./gradlew --no-daemon --no-configuration-cache --max-workers=1 --no-parallel \
