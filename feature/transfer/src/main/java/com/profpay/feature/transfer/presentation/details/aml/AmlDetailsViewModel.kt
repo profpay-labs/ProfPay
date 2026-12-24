@@ -118,7 +118,7 @@ internal class AmlDetailsViewModel @Inject constructor(
         update(card) { it.copy(fee = AmlFeeState.Loading) }
         feeJob = viewModelScope.launch {
             val quote = try {
-                withContext(io) { payment.quote(authorize(card)) }
+                payment.quote(authorize(card))
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -151,7 +151,7 @@ internal class AmlDetailsViewModel @Inject constructor(
         reportJob = viewModelScope.launch {
             try {
                 val tx = card.transaction
-                val paymentId = withContext(io) { pendingPayments.blockingPayment(tx.hash, tx.address, tx.token)?.id }
+                val paymentId = pendingPayments.blockingPayment(tx.hash, tx.address, tx.token)?.id
                 if (paymentId != null && previous !is AmlUiState.Success && previous !is AmlUiState.Pending) {
                     update(card) { it.copy(report = AmlUiState.Pending()) }
                 }
@@ -236,7 +236,7 @@ internal class AmlDetailsViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 val tx = card.transaction
-                val authorization = withContext(io) { authorize(card) }
+                val authorization = authorize(card)
                 val result = payment.pay(tx.address, tx.hash, tx.token, confirmedQuote = quote, authorization = authorization)
                 showPayment(card, result)
             } catch (cancelled: CancellationException) {

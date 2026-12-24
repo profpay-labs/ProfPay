@@ -95,56 +95,16 @@ class SotActivation @Inject constructor(
 
             // Отсутствие аккаунта на отставшей ноде не даёт права заплатить повторно.
             val after = maxOf(local?.expiresAt ?: 0L, previous?.expiresAt ?: 0L)
-            val address = candidates.firstOrNull { candidate ->
-                if (!authorization.isCurrent()) return
-
-                if (!dao.isWalletCell(candidate)) {
-                    dao.finishRequest(payer, candidate)
-                    return@firstOrNull false
-                }
-
-                val confirmed = tron.addressUtilities.isAddressActivatedOnSolidChain(candidate, after) ?: return
-                if (confirmed) {
-                    dao.finishRequest(payer, candidate)
-                    return@firstOrNull false
-                }
-
-                !tron.addressUtilities.isAddressActivated(candidate)
-            } ?: return
-
+            val address = findUnactivatedCell(candidates, payer, after, authorization) ?: return
             val balance = funding.availableBalance(payer) ?: return
             if (balance < MINIMUM_SYSTEM_BALANCE || !mayPay(authorization, payer, address)) return
 
             val fee = runInterruptible { tron.addressUtilities.getCreateNewAccountFeeInSystemContract() }
             val cost = fee + AMOUNT
             val signed = signPayment(authorization, payer, address) ?: return
-
-            val claimed = db.withTransaction {
-                if (!mayPay(authorization, payer, address)) return@withTransaction false
-
-                val reserved = db.getTransferAttemptDao().reservedCommissions(payer).sumOf { it.toBigInteger() }
-                if (balance - reserved < cost || !authorization.isCurrent()) return@withTransaction false
-
-                dao.claim(AddressActivation(payer, address, signed.txid, signed.expiresAtMillis, cost.toString())) != -1L
-            }
-            if (!claimed) return
-
-            // Право отправки получает устройство, которое зарезервировало этот хеш на сервере.
-            val next = Activation(signed.txid, signed.expiresAtMillis)
-            val result = try {
-                if (!authorization.isCurrent()) throw WalletRequestAuthorizationRejected()
-
-                api.activation(ActivationRequest(access, previous?.txId, next), authorization)
-            } catch (_: WalletRequestAuthorizationRejected) {
-                // Запрос точно не ушёл. При неизвестном результате блокировка остаётся до сверки.
-                dao.remove(payer, signed.txid)
-                return
-            }
-            if (!result.acquired) {
-                dao.remove(payer, signed.txid)
-                return
-            }
-
+            val payment = AddressActivation(payer, address, signed.txid, signed.expiresAtMillis, cost.toString())
+            if (!reserveLocalPayment(payment, balance, authorization)) return
+            if (!reserveOnServer(access, previous?.txId, payment, authorization)) return
             if (!mayPay(authorization, payer, address)) return
 
             runInterruptible { tron.transactions.broadcastSignedTrx(signed, authorization.isCurrent) }
@@ -153,6 +113,67 @@ class SotActivation @Inject constructor(
         } catch (error: Exception) {
             Log.w("SotActivation", "Activation deferred: ${error.javaClass.simpleName}")
         }
+    }
+
+    private suspend fun findUnactivatedCell(
+        candidates: List<String>,
+        payer: String,
+        after: Long,
+        authorization: WalletRequestAuthorization,
+    ): String? {
+        val dao = db.getAddressActivationDao()
+        for (candidate in candidates) {
+            if (!authorization.isCurrent()) return null
+            if (!dao.isWalletCell(candidate)) {
+                dao.finishRequest(payer, candidate)
+                continue
+            }
+
+            val confirmed = tron.addressUtilities.isAddressActivatedOnSolidChain(candidate, after) ?: return null
+            if (confirmed) {
+                dao.finishRequest(payer, candidate)
+                continue
+            }
+
+            if (!tron.addressUtilities.isAddressActivated(candidate)) return candidate
+        }
+
+        return null
+    }
+
+    private suspend fun reserveLocalPayment(
+        payment: AddressActivation,
+        balance: BigInteger,
+        authorization: WalletRequestAuthorization,
+    ): Boolean = db.withTransaction {
+        if (!mayPay(authorization, payment.payer, payment.recipient)) return@withTransaction false
+
+        val reserved = db.getTransferAttemptDao().reservedCommissions(payment.payer).sumOf { it.toBigInteger() }
+        val cost = payment.cost.toBigInteger()
+        if (balance - reserved < cost || !authorization.isCurrent()) return@withTransaction false
+
+        db.getAddressActivationDao().claim(payment) != -1L
+    }
+
+    private suspend fun reserveOnServer(
+        access: ReserveAccess,
+        previousTxId: String?,
+        payment: AddressActivation,
+        authorization: WalletRequestAuthorization,
+    ): Boolean {
+        // Право отправки получает устройство, которое зарезервировало этот хеш на сервере.
+        val next = Activation(payment.txId, payment.expiresAt)
+        val acquired = try {
+            if (!authorization.isCurrent()) throw WalletRequestAuthorizationRejected()
+
+            api.activation(ActivationRequest(access, previousTxId, next), authorization).acquired
+        } catch (_: WalletRequestAuthorizationRejected) {
+            // Запрос точно не ушёл. При неизвестном результате блокировка остаётся до сверки.
+            false
+        }
+        if (!acquired) db.getAddressActivationDao().remove(payment.payer, payment.txId)
+
+        return acquired
     }
 
     private suspend fun mayPay(authorization: WalletRequestAuthorization, payer: String, recipient: String): Boolean =

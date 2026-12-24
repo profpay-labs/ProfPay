@@ -209,6 +209,7 @@ class TransferRecoveryRoomTest {
     @Test
     fun canonicalRequestSurvivesUnavailableStatusAndDatabaseRestart() = runBlocking {
         assertTrue(recovery.begin(attempt, BigInteger.TEN, BigInteger.ONE))
+        val historyId = checkNotNull(db.getTransactionsDao().events(attempt.txId, 1).single().transactionId)
         canonicalUnavailable = true
         recovery.accepted(attempt, "canonical")
         db.close()
@@ -225,6 +226,7 @@ class TransferRecoveryRoomTest {
         status = status.copy(txId = "tx")
         assertTrue(recovery.reconcile("owner"))
         assertEquals("CONFIRMED", db.getTransferAttemptDao().byId("request")?.outcome)
+        assertEquals(historyId, db.getTransactionsDao().events(attempt.txId, 1).single().transactionId)
     }
 
     @Test

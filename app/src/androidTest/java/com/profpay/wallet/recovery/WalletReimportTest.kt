@@ -91,7 +91,7 @@ class WalletReimportTest {
     private val generator = WalletGenerationRepositoryImpl(
         api, remote, addresses, wallets, crypto, NetworkMonitor(context), Dispatchers.IO,
     )
-    private val creation = WalletCreationRepositoryImpl(profiles, crypto, db, api, remote)
+    private val creation = WalletCreationRepositoryImpl(profiles, crypto, db, api, remote, Dispatchers.IO)
 
     @After
     fun close() {
@@ -142,6 +142,7 @@ class WalletReimportTest {
             ReserveKeyStorage(crypto, api),
             AddressLocalRepositoryImpl(addresses),
             Mockito.mock(PrivateKeyProvider::class.java),
+            Dispatchers.IO,
         )
         val system = api.generateSingleAddress()
         createdAliases += "profpay.reserve.v1:" + system.address

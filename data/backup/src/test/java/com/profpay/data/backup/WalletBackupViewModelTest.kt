@@ -4,8 +4,10 @@ import android.net.Uri
 import android.os.SystemClock
 import androidx.lifecycle.viewModelScope
 import com.profpay.core.crypto.WalletFile
+import com.profpay.core.security.backup.WalletBackupOperations
 import com.profpay.core.security.lock.AppLockManager
 import com.profpay.core.security.lock.WalletDocumentAccess
+import com.profpay.core.security.lock.WalletSession
 import com.profpay.data.backup.document.BackupDocuments
 import com.profpay.domain.user.model.BackupHistory
 import com.profpay.domain.user.model.BackupInfo
@@ -21,7 +23,6 @@ import com.profpay.domain.wallet.model.BackupSaveStatus
 import com.profpay.feature.settings.presentation.backups.PickBackup
 import com.profpay.feature.settings.presentation.backups.WalletBackupViewModel
 import com.profpay.feature.settings.presentation.backups.model.BackupPage
-import com.profpay.core.security.lock.WalletSession
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -68,6 +69,7 @@ class WalletBackupViewModelTest {
     private val uri = mockk<Uri>()
     private val address = "T" + "A".repeat(33)
     private val password = UUID.randomUUID().toString().toCharArray()
+    private lateinit var operations: WalletBackupOperations
     private lateinit var model: WalletBackupViewModel
 
     @BeforeEach
@@ -82,7 +84,7 @@ class WalletBackupViewModelTest {
 
         lock.unlock()
         val restoration = WalletBackupRestore(documents, store, importer, wallets, lock, dispatcher)
-        val operations = WalletBackupOperationsImpl(store, backups, documents, restoration)
+        operations = WalletBackupOperationsImpl(store, backups, documents, restoration, dispatcher)
         model = WalletBackupViewModel(operations, WalletDocumentAccess(wallets, lock))
         model.start(restore = true)
     }
@@ -148,6 +150,52 @@ class WalletBackupViewModelTest {
         assertTrue(saved.autoEnabled)
         assertTrue(password.all { it == '\u0000' })
         coVerify(exactly = 1) { backups.save(file, targets, true) }
+    }
+
+    @Test
+    fun switchingWalletDuringDriveProviderCheckDiscardsTheSave() = runTest(dispatcher) {
+        val checking = CompletableDeferred<Unit>()
+        val cancelled = CompletableDeferred<Unit>()
+        val delayedProviderCheck = object : WalletBackupOperations by operations {
+            override suspend fun isDrive(uri: Uri): Boolean {
+                checking.complete(Unit)
+
+                try {
+                    awaitCancellation()
+                } finally {
+                    cancelled.complete(Unit)
+                }
+            }
+        }
+        model.viewModelScope.cancel()
+        model = WalletBackupViewModel(delayedProviderCheck, WalletDocumentAccess(wallets, lock))
+        model.start(restore = true)
+
+        val registration = BackupRegistrationRecord("REGISTER", "12345678-fixture", "test-key", listOf(address))
+        val file = SealedBackup(byteArrayOf(), registration, owner = 1L, revision = "test", protectedKey = "wrapped")
+        val inventory = BackupInventory(listOf(BackupItem(address, "Test wallet", 7)), reserve = null)
+        coEvery { store.inventory() } returns inventory
+        coEvery { backups.prepare(setOf(address), null, password, true) } returns file
+
+        model.create(drive = true, automatic = true)
+        model.state.first { it.page == BackupPage.Create && !it.busy }
+        model.show(BackupPage.Password)
+        model.password(password)
+
+        val pick = model.picker.first()
+        model.state.first { !it.busy }
+        val request = checkNotNull(model.documentLaunched(pick))
+        model.documentReturned(pick, request, uri)
+        checking.await()
+
+        selection.value = ActiveWalletManager.Selection(2L)
+        selection.value = ActiveWalletManager.Selection(1L)
+        runCurrent()
+
+        assertTrue(cancelled.isCompleted)
+        assertFalse(model.state.value.busy)
+        assertNotNull(model.state.value.error)
+        coVerify(exactly = 0) { backups.save(any(), any(), any()) }
     }
 
     @Test

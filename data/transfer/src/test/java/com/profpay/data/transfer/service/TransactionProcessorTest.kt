@@ -5,20 +5,27 @@ import com.profpay.core.common.converter.toTokenAmount
 import com.profpay.core.database.entities.wallet.TransferAttempt
 import com.profpay.core.network.auth.WalletRequestAuthorization
 import com.profpay.core.network.auth.WalletRequestAuthorizationRejected
+import com.profpay.core.network.exception.NetworkError
 import com.profpay.core.network.monitor.ConnectionState
 import com.profpay.core.tron.Tron
 import com.profpay.core.tron.api.TronAccountsApi
 import com.profpay.core.tron.api.TronAddressApi
 import com.profpay.core.tron.api.TronTransactionsApi
 import com.profpay.core.tron.model.BandwidthEstimate
+import com.profpay.core.tron.model.EnergyEstimate
 import com.profpay.core.tron.model.SignedTransactionData
 import com.profpay.core.tron.network.TronUnavailableException
 import com.profpay.data.transfer.api.TransferApi
 import com.profpay.data.transfer.dto.CreateTransferRequest
+import com.profpay.data.transfer.dto.EstimateCommissionRequest
+import com.profpay.data.transfer.dto.EstimateCommissionResponseDto
 import com.profpay.data.transfer.repository.TransferRepositoryImpl
+import com.profpay.domain.config.exception.ConfigError
 import com.profpay.domain.config.model.FeeConfiguration
 import com.profpay.domain.security.PrivateKeyProvider
 import com.profpay.domain.transfer.exception.TransferError
+import com.profpay.domain.transfer.exception.TransferError.FeeConfigurationUnavailable
+import com.profpay.domain.transfer.exception.TransferError.FeeConfigurationUnavailable.Reason
 import com.profpay.domain.transfer.model.EstimateCommissionResult
 import com.profpay.domain.transfer.model.RecipientStatus
 import com.profpay.domain.transfer.model.TransferAuthorization
@@ -49,9 +56,11 @@ import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import retrofit2.Response
 import java.io.IOException
 import java.math.BigDecimal
 import java.math.BigInteger
+import java.net.ConnectException
 import java.net.SocketTimeoutException
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -80,6 +89,57 @@ class TransactionProcessorTest {
             transfers.checkRecipient(sender, "recipient", TokenType.TRX),
         )
         verify(exactly = 1) { addressApi.getCreateNewAccountFeeInSystemContract() }
+    }
+
+    @Test
+    fun usdtCommissionQuoteUsesTransferBandwidthAndReserveBandwidth() = runTest {
+        val transferBytes = 410L
+        val feeBytes = 255L
+        val energy = 65_000L
+        val feeRequest = EstimateCommissionRequest(7L, sender.address, energy, transferBytes + feeBytes)
+        val api = mockk<TransferApi> {
+            coEvery { estimateCommission(feeRequest) } returns
+                Response.success(EstimateCommissionResponseDto("75000", emptyList(), 42))
+        }
+        val transactionApi = mockk<TronTransactionsApi> {
+            every { estimateBandwidth(sender.address, "recipient", any(), debit) } returns BandwidthEstimate(transferBytes)
+            every { estimateEnergy(sender.address, "recipient", any(), debit) } returns EnergyEstimate(energy, BigInteger.ZERO)
+            every { estimateBandwidthTrx("reserve", "fee", any(), BigInteger.valueOf(Long.MAX_VALUE)) } returns BandwidthEstimate(feeBytes)
+        }
+        val accountApi = mockk<TronAccountsApi> {
+            every { hasEnoughBandwidth(sender.address, transferBytes) } returns false
+            every { hasEnoughBandwidth("reserve", feeBytes) } returns false
+        }
+        val processor = TransactionProcessor(
+            addressLocalRepository = mockk(),
+            centralAddressLocalRepository = mockk {
+                coEvery { get() } returns CentralAddressLocal(
+                    address = "reserve",
+                    publicKey = "public",
+                    privateKey = "00",
+                )
+            },
+            profileLocalRepository = mockk { coEvery { getUserId() } returns 7L },
+            recovery = mockk(),
+            transferRepository = TransferRepositoryImpl(api, Json),
+            privateKeyProvider = keys,
+            validateTransfer = ValidateTransferUseCase(mockk()),
+            tron = mockk {
+                every { transactions } returns transactionApi
+                every { accounts } returns accountApi
+            },
+            dispatcher = StandardTestDispatcher(testScheduler),
+            configRepository = mockk {
+                coEvery { getFeeConfiguration() } returns Result.success(FeeConfiguration("fee", 0, 0))
+            },
+            network = mockk(),
+        )
+
+        val estimated = processor.estimateCommission(sender, "recipient", "USDT", debit)
+
+        assertEquals(EstimateCommissionResult("75000", emptyList(), 42), estimated)
+        coVerify(exactly = 1) { api.estimateCommission(feeRequest) }
+        coVerify(exactly = 0) { api.createTransfer(any(), any()) }
     }
 
     @Test
@@ -154,6 +214,32 @@ class TransactionProcessorTest {
         coVerify(exactly = 0) { keys.resolve(any()) }
         coVerify(exactly = 0) { recovery.begin(any(), any(), any(), any(), any()) }
         coVerify(exactly = 0) { api.createTransfer(any(), any()) }
+    }
+
+    @Test
+    fun feeConfigurationNetworkFailureKeepsTheCauseAndPreventsSending() = runTest {
+        val cause = ConfigError.FetchFailed(NetworkError.UnknownError(ConnectException()))
+        assertFeeConfigurationStopsTransfer(
+            StandardTestDispatcher(testScheduler), Result.failure(cause),
+            FeeConfigurationUnavailable(Reason.CONNECTION, cause),
+        )
+    }
+
+    @Test
+    fun missingFeeAddressPreventsQuoteAndSending() = runTest {
+        assertFeeConfigurationStopsTransfer(
+            StandardTestDispatcher(testScheduler), Result.success(FeeConfiguration("", 0, 0)),
+            FeeConfigurationUnavailable(Reason.MISSING),
+        )
+    }
+
+    @Test
+    fun unavailableFeeConfigurationOnTheServerPreventsSending() = runTest {
+        val cause = ConfigError.ServerError(NetworkError.HttpError(503, null))
+        assertFeeConfigurationStopsTransfer(
+            StandardTestDispatcher(testScheduler), Result.failure(cause),
+            FeeConfigurationUnavailable(Reason.UNAVAILABLE, cause),
+        )
     }
 
     @Test
@@ -268,6 +354,31 @@ class TransactionProcessorTest {
         coVerify(exactly = 1) { recovery.discardUnsubmitted(any(), 1) }
     }
 
+    private suspend fun assertFeeConfigurationStopsTransfer(
+        dispatcher: CoroutineDispatcher,
+        configuration: Result<FeeConfiguration>,
+        expected: FeeConfigurationUnavailable,
+    ) {
+        val recovery = mockk<TransferRecovery> {
+            coEvery { previous("root", "sender", "recipient", "TRX", debit) } returns null
+        }
+        val api = mockk<TransferApi>()
+        val signedRecipients = mutableListOf<String>()
+        val processor = trxProcessor(recovery, api, dispatcher, configuration) { signedRecipients.add(it) }
+
+        val quoteFailure = runCatching {
+            processor.estimateCommission(sender, "recipient", "TRX", debit)
+        }.exceptionOrNull()
+        val result = submit(processor, TransferAuthorization(1) { true })
+
+        assertEquals(expected, quoteFailure)
+        assertEquals(TransferUiResult.Failure(expected), result)
+        assertTrue(signedRecipients.isEmpty())
+        coVerify(exactly = 0) { api.estimateCommission(any()) }
+        coVerify(exactly = 0) { recovery.begin(any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { api.createTransfer(any(), any()) }
+    }
+
     private suspend fun submit(processor: WalletTransfers, authorization: TransferAuthorization) =
         processor.sendTransaction("sender", "recipient", debit, fee, token, quote, received, authorization = authorization)
 
@@ -275,6 +386,7 @@ class TransactionProcessorTest {
         recovery: TransferRecovery,
         api: TransferApi,
         dispatcher: CoroutineDispatcher,
+        feeConfiguration: Result<FeeConfiguration> = Result.success(FeeConfiguration("fee", 0, 0)),
         onSign: (recipient: String) -> Unit = {},
     ): WalletTransfers {
         val signed = SignedTransactionData("tx", ByteString.copyFrom(byteArrayOf(1)), 120_000L)
@@ -315,7 +427,7 @@ class TransactionProcessorTest {
             tron = tron,
             dispatcher = dispatcher,
             configRepository = mockk {
-                coEvery { getFeeConfiguration() } returns Result.success(FeeConfiguration("fee", 0, 0))
+                coEvery { getFeeConfiguration() } returns feeConfiguration
             },
             network = mockk { every { state } returns MutableStateFlow(ConnectionState()) },
         )

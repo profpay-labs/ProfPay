@@ -278,6 +278,11 @@ class SendFromWalletViewModel @Inject constructor(
                 }
             } catch (error: CancellationException) {
                 throw error
+            } catch (error: TransferError.FeeConfigurationUnavailable) {
+                ensureActive()
+                if (!authorization.isCurrent() || quoteAuthorization !== authorization) return@launch
+
+                showCommissionError(TransferErrorMapper.toUserMessage(error))
             } catch (_: TransferError.NetworkError) {
                 ensureActive()
                 networkUnavailable()
@@ -339,9 +344,9 @@ class SendFromWalletViewModel @Inject constructor(
         }
     }
 
-    private fun showCommissionError() {
+    private fun showCommissionError(message: String = "Не удалось рассчитать комиссию") {
         _uiState.update {
-            it.copy(isEstimatingCommission = false, warning = "Не удалось рассчитать комиссию")
+            it.copy(readyTransfer = null, isEstimatingCommission = false, warning = message)
         }
     }
 

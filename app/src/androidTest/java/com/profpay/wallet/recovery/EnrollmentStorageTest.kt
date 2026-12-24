@@ -136,7 +136,7 @@ class EnrollmentStorageTest {
         override suspend fun getWalletData(address: String) =
             Result.success(WalletDataResult(10, (1..6).toList(), ""))
     }
-    private val storage = WalletCreationRepositoryImpl(profiles, crypto, db, tron, remote)
+    private val storage = WalletCreationRepositoryImpl(profiles, crypto, db, tron, remote, Dispatchers.IO)
     private val profile = UserProfile(
         userId = 10,
         appId = UUID.randomUUID().toString(),
@@ -165,6 +165,7 @@ class EnrollmentStorageTest {
         ReserveKeyStorage(keyManager, tron),
         AddressLocalRepositoryImpl(addresses),
         keys,
+        Dispatchers.IO,
     )
 
     private fun installationSecret(): InstallationSecret {

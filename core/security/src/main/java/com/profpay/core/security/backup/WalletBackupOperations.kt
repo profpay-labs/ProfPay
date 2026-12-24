@@ -37,7 +37,7 @@ interface WalletBackupOperations {
     suspend fun save(file: PreparedBackup, targets: List<Uri>, requireDrive: Boolean): Pair<BackupHistory, Boolean>
     suspend fun revoke(id: String): BackupHistory
     suspend fun disableAutoBackup()
-    fun isDrive(uri: Uri): Boolean
+    suspend fun isDrive(uri: Uri): Boolean
 
     val hasOpenedArchive: Boolean
     fun prepareDocument(drive: Boolean, expected: BackupInfo?): Document

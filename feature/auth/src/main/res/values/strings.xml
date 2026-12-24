@@ -2,6 +2,7 @@
 <resources>
     <string name="biometric_title">Вход в ProfPay</string>
     <string name="biometric_use_pin">Ввести PIN-код</string>
+    <string name="biometric_confirm_pin">Введите PIN-код, чтобы снова входить по биометрии.</string>
     <string name="pin_app_name">ProfPay</string>
     <string name="pin_change">Смена PIN-кода</string>
     <string name="pin_create">Создайте\nPIN-код</string>

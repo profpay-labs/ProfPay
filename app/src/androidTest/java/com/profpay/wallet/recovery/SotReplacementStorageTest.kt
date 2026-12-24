@@ -46,7 +46,7 @@ class SotReplacementStorageTest {
     private val tron = AddressUtilitiesImpl()
     private val history = Mockito.mock(WalletHistorySync::class.java)
     private val remote = TestWalletApi()
-    private val storage = WalletCreationRepositoryImpl(profiles, crypto, db, tron, remote)
+    private val storage = WalletCreationRepositoryImpl(profiles, crypto, db, tron, remote, Dispatchers.IO)
     private var walletAlias: String? = null
 
     @After

@@ -236,8 +236,10 @@ class SeedWalletOnboardingTest {
             Mockito.mock(TronHttpApi::class.java),
         )
         private val keys = PrivateKeyProviderImpl(addresses, WalletProfileLocalRepositoryImpl(db.getWalletProfileDao()), crypto, tronClient)
-        val reserve = CentralAddressLocalRepositoryImpl(db.getCentralAddressDao(), ReserveKeyStorage(crypto, tron), addresses, keys)
-        val storage = WalletCreationRepositoryImpl(profiles, crypto, db, tron, walletApi)
+        val reserve = CentralAddressLocalRepositoryImpl(
+            db.getCentralAddressDao(), ReserveKeyStorage(crypto, tron), addresses, keys, Dispatchers.IO,
+        )
+        val storage = WalletCreationRepositoryImpl(profiles, crypto, db, tron, walletApi, Dispatchers.IO)
 
         suspend fun onboarding(local: WalletCreationRepository = storage): WalletOnboarding {
             val pin = Mockito.mock(PinManager::class.java)

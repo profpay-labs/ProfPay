@@ -107,7 +107,7 @@ ProfPayWallet/
 
 ### Prerequisites
 
-- Docker installed and running
+- Docker with Buildx installed and running
 - Git
 
 ### Quick Build
@@ -117,9 +117,9 @@ Clone the repository:
     git clone <repository-url>
     cd ProfPayWallet
 
-Make the build script executable and run it:
+Copy the example configuration, fill in your signing settings, then run the build:
 
-    chmod +x docker/build.sh
+    cp docker/.env.example .env
     ./docker/build.sh
 
 The APK will be available at ./build-output/app-release.apk
@@ -128,8 +128,9 @@ The APK will be available at ./build-output/app-release.apk
 
 #### Step 1: Generate Keystore
 
-If you do not have a keystore file, generate one:
+For an update, use the existing release keystore. To create a key for a new app:
 
+    mkdir -p keystore
     keytool -genkeypair -v \
       -keystore keystore/release.jks \
       -keyalg RSA \
@@ -148,13 +149,12 @@ Create a .env file in the project root:
 
 #### Step 3: Build via Docker
 
-Build the Docker image:
+Run the build script from the project directory:
 
-    docker build -f docker/Dockerfile.release -t profpay-builder .
+    ./docker/build.sh
 
-Extract the APK:
-
-    docker run --rm -v $(pwd)/build-output:/out profpay-builder cp /app/app-release.apk /out/
+BuildKit mounts the keystore and signing settings for the Gradle step and exports only the APK.
+If the project has a local `gradle.properties`, the build mounts it for that step too.
 
 #### Step 4: Verify
 
@@ -164,8 +164,8 @@ Extract the APK:
 
 Requirements:
 - Android Studio Ladybug or newer
-- JDK 17
-- Android SDK API 35+
+- JDK 21
+- Android SDK API 36
 
 Debug build:
 
@@ -186,7 +186,7 @@ Required:
 - KEY_PASSWORD: Key password
 
 Optional:
-- BUGFENDER_API_KEY: Bugfender logging key
+- `BUGFENDER_API_KEY`: Bugfender logging key in the local `gradle.properties`
 
 ### Build Types
 

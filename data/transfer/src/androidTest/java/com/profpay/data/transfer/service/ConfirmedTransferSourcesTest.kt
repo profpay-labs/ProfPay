@@ -42,6 +42,7 @@ import java.io.IOException
 import java.math.BigInteger
 import java.util.UUID
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -309,6 +310,37 @@ class ConfirmedTransferSourcesTest {
     }
 
     @Test
+    fun invalidWalletApiPagePreservesHistoryAndCursorUntilCorrected() = runTest {
+        seedWallet()
+        val previous = event(1)
+        savePage(previous)
+
+        val rows = db.getTransactionsDao()
+        val saved = rows.events(previous.txId, WALLET_ID).single()
+        val after = history.position(RECIPIENT)
+        assertEquals(1L, after)
+
+        val valid = event(2).copy(id = after + 1)
+        val invalid = event(3).copy(id = after + 2, amount = "0")
+        val page = HistoryPage(RECIPIENT, listOf(valid, invalid), hasMore = false)
+        val failure = runCatching { history.save(RECIPIENT, after, page) }.exceptionOrNull()
+
+        assertTrue(failure is IllegalArgumentException)
+        assertEquals(saved, rows.events(previous.txId, WALLET_ID).single())
+        assertTrue(rows.events(valid.txId, WALLET_ID).isEmpty())
+        assertTrue(rows.events(invalid.txId, WALLET_ID).isEmpty())
+        assertEquals(after, history.position(RECIPIENT))
+
+        val corrected = invalid.copy(amount = valid.amount)
+        history.save(RECIPIENT, after, page.copy(transfers = listOf(valid, corrected)))
+
+        assertEquals(saved, rows.events(previous.txId, WALLET_ID).single())
+        assertEquals(1, rows.events(valid.txId, WALLET_ID).size)
+        assertEquals(1, rows.events(corrected.txId, WALLET_ID).size)
+        assertEquals(corrected.id, history.position(RECIPIENT))
+    }
+
+    @Test
     fun fallbackRetriesOnlyTheFailedSourceAndKeepsIdsWhenWalletApiRecovers() = runTest {
         seedWallet()
         db.getCentralAddressDao().insertNewCentralAddress(CentralAddressEntity("reserve", "public-reserve", ""))
@@ -371,7 +403,7 @@ class ConfirmedTransferSourcesTest {
             assertEquals(BalanceRefresh(RECIPIENT, RECIPIENT, "USDT", pending.id), pending)
             assertNull(db.getTransactionsDao().historyPosition(RECIPIENT))
 
-            val failure = runCatching { BalanceRefreshSync(db, node).drain() }.exceptionOrNull()
+            val failure = runCatching { BalanceRefreshSync(db, node, Dispatchers.IO).drain() }.exceptionOrNull()
             assertTrue(failure is TronUnavailableException)
             assertEquals(pending, db.getWalletSyncDao().pending(RECIPIENT).single())
 
@@ -382,7 +414,7 @@ class ConfirmedTransferSourcesTest {
             assertEquals(pending, db.getWalletSyncDao().pending(RECIPIENT).single())
 
             Mockito.doReturn(BigInteger.TEN).`when`(node).getUsdtBalance(RECIPIENT)
-            val recovered = BalanceRefreshSync(db, node)
+            val recovered = BalanceRefreshSync(db, node, Dispatchers.IO)
             assertFalse(recovered.drain())
             assertTrue(db.getWalletSyncDao().pending(RECIPIENT).isEmpty())
 
@@ -443,7 +475,7 @@ class ConfirmedTransferSourcesTest {
         assertEquals(event.id, db.getTransactionsDao().historyPosition(reserve))
 
         Mockito.`when`(node.getTrxBalance(reserve)).thenReturn(BigInteger.TEN)
-        assertFalse(BalanceRefreshSync(db, node).drain())
+        assertFalse(BalanceRefreshSync(db, node, Dispatchers.IO).drain())
 
         assertEquals(BigInteger.TEN, db.getCentralAddressDao().getCentralAddress()?.balance)
         assertEquals(before, db.getTransactionsDao().events(event.txId, 0).single())
@@ -475,7 +507,7 @@ class ConfirmedTransferSourcesTest {
             val pending = db.getWalletSyncDao().pending(RECIPIENT).single()
             assertEquals("USDT", pending.token)
 
-            val balanceSync = BalanceRefreshSync(db, node)
+            val balanceSync = BalanceRefreshSync(db, node, Dispatchers.IO)
             val failure = runCatching { balanceSync.drain() }.exceptionOrNull()
             assertTrue(failure is TronUnavailableException)
             assertEquals(pending, db.getWalletSyncDao().pending(RECIPIENT).single())
@@ -487,7 +519,7 @@ class ConfirmedTransferSourcesTest {
             assertEquals(pending, db.getWalletSyncDao().pending(RECIPIENT).single())
             Mockito.doReturn(BigInteger.TEN).`when`(node).getUsdtBalance(RECIPIENT)
 
-            assertFalse(BalanceRefreshSync(db, node).drain())
+            assertFalse(BalanceRefreshSync(db, node, Dispatchers.IO).drain())
 
             val tokens = checkNotNull(db.getAddressDao().findAddressWithTokens(addressId, "Tron")).tokens
             assertEquals(BigInteger.TEN, tokens.single().token.balance)
@@ -544,7 +576,7 @@ class ConfirmedTransferSourcesTest {
         assertEquals(BalanceRefresh("reserve", "reserve", "TRX", pending.id), pending)
 
         Mockito.`when`(node.getTrxBalance("reserve")).thenReturn(BigInteger.TEN)
-        assertFalse(BalanceRefreshSync(db, node).drain())
+        assertFalse(BalanceRefreshSync(db, node, Dispatchers.IO).drain())
         assertEquals(BigInteger.TEN, db.getCentralAddressDao().getCentralAddress()?.balance)
         assertEquals(1, db.getTransactionsDao().events(event.txId, 0).size)
     }

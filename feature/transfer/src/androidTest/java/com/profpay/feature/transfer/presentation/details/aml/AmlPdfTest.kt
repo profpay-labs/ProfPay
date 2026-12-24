@@ -1,14 +1,19 @@
 package com.profpay.feature.transfer.presentation.details.aml
 
+import android.content.ContentUris
 import android.graphics.pdf.PdfDocument
 import android.provider.MediaStore
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.ByteArrayOutputStream
 import java.util.UUID
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AmlPdfTest {
@@ -33,6 +38,42 @@ class AmlPdfTest {
         } finally {
             resolver.delete(uri, null, null)
         }
+    }
+
+    @Test
+    fun cancellationAtPdfHandoffRemovesThePublishedFile() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val resolver = context.contentResolver
+        val id = UUID.randomUUID().toString()
+        var checks = 0
+
+        val saving = launch(start = CoroutineStart.LAZY) {
+            savePdfToDownloads(context, byteArrayOf(1, 2, 3), id) {
+                if (++checks == 3) cancel()
+                true
+            }
+        }
+        saving.start()
+        saving.join()
+
+        assertTrue(saving.isCancelled)
+        assertEquals(3, checks)
+
+        val downloads = MediaStore.Downloads.EXTERNAL_CONTENT_URI
+        val leftovers = requireNotNull(resolver.query(
+            downloads,
+            arrayOf(MediaStore.Downloads._ID),
+            "${MediaStore.Downloads.DISPLAY_NAME} = ?",
+            arrayOf("aml_$id.pdf"),
+            null,
+        )).use { rows ->
+            buildList {
+                while (rows.moveToNext()) add(ContentUris.withAppendedId(downloads, rows.getLong(0)))
+            }
+        }
+        leftovers.forEach { resolver.delete(it, null, null) }
+
+        assertTrue(leftovers.isEmpty())
     }
 
     @Test

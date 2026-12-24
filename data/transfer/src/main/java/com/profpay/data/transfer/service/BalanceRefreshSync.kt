@@ -1,6 +1,7 @@
 package com.profpay.data.transfer.service
 
 import android.util.Log
+import com.profpay.core.common.di.IoDispatcher
 import com.profpay.core.database.AppDatabase
 import com.profpay.core.database.entities.wallet.BalanceRefresh
 import com.profpay.core.tron.api.TronAddressApi
@@ -10,34 +11,38 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
 
 @Singleton
 class BalanceRefreshSync internal constructor(
     private val db: AppDatabase,
     private val addresses: TronAddressApi,
     private val nowMillis: () -> Long,
+    private val io: CoroutineDispatcher,
 ) : RefreshQueuedBalances.Queue {
     @Inject
-    constructor(db: AppDatabase, addresses: TronAddressApi) : this(db, addresses, System::currentTimeMillis)
+    constructor(
+        db: AppDatabase,
+        addresses: TronAddressApi,
+        @IoDispatcher io: CoroutineDispatcher,
+    ) : this(db, addresses, System::currentTimeMillis, io)
 
     private val sync get() = db.getWalletSyncDao()
     private val refreshes = Mutex()
 
     /** Отложенные задачи подберёт следующий периодический или ручной проход. */
-    override suspend fun drain(): Boolean = withContext(Dispatchers.IO) {
+    override suspend fun drain(): Boolean {
         val batch = sync.pendingForBackground(nowMillis(), BATCH_SIZE)
         for (target in batch) {
             refresh(target)
         }
 
-        sync.pendingForBackground(nowMillis(), 1).isNotEmpty()
+        return sync.pendingForBackground(nowMillis(), 1).isNotEmpty()
     }
 
     internal suspend fun refresh(target: BalanceRefresh, isCurrent: suspend () -> Boolean = { true }): Boolean =
@@ -46,7 +51,7 @@ class BalanceRefreshSync internal constructor(
             if (!isCurrent() || !sync.isReady(target.id, nowMillis())) return@withLock true
 
             val balance = try {
-                val value = runInterruptible {
+                val value = runInterruptible(io) {
                     when (target.token) {
                         "TRX" -> addresses.getTrxBalance(target.address)
                         "USDT" -> addresses.getUsdtBalance(target.address)

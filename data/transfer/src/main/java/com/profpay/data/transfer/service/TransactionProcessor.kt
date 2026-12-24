@@ -15,9 +15,12 @@ import com.profpay.core.tron.model.BandwidthEstimate
 import com.profpay.core.tron.model.EnergyEstimate
 import com.profpay.core.tron.model.SignedTransactionData
 import com.profpay.core.tron.network.TronUnavailableException
+import com.profpay.domain.config.exception.ConfigError
 import com.profpay.domain.config.repository.ConfigRepository
 import com.profpay.domain.security.PrivateKeyProvider
 import com.profpay.domain.transfer.exception.TransferError
+import com.profpay.domain.transfer.exception.TransferError.FeeConfigurationUnavailable
+import com.profpay.domain.transfer.exception.TransferError.FeeConfigurationUnavailable.Reason
 import com.profpay.domain.transfer.model.CreateTransferParams
 import com.profpay.domain.transfer.model.EstimateCommissionParams
 import com.profpay.domain.transfer.model.EstimateCommissionResult
@@ -228,7 +231,7 @@ internal class TransactionProcessor @Inject constructor(
                         activationFee = costs.activationFee,
                     ),
                 ).getOrThrow()
-                val feeAddress = getFeeAddress() ?: throw TransferError.FeeAddressUnavailable
+                val feeAddress = requireFeeAddress()
 
                 requireAuthorization(authorization)
                 val (signed, energy, bandwidth) = signTransaction(token, sender, receiver, privateKey, actualAmount)
@@ -310,7 +313,7 @@ internal class TransactionProcessor @Inject constructor(
         try {
             val payer = getCommissionAddressInfo(privateKey, tokenName, sender)
             try {
-                val feeAddress = getFeeAddress() ?: throw TransferError.FeeAddressUnavailable
+                val feeAddress = requireFeeAddress()
                 val (energy, bandwidth) = runInterruptible(dispatcher) {
                     val mainBytes = if (token == TokenType.TRX) {
                         tron.transactions.estimateBandwidthTrx(sender.address, receiver, privateKey, amount).bandwidth
@@ -361,14 +364,23 @@ internal class TransactionProcessor @Inject constructor(
         throw TransferError.NetworkError(error)
     }
 
-    private suspend fun getFeeAddress(): String? =
-        configRepository.getFeeConfiguration().fold(
-            onSuccess = { it.trxFeeAddress },
-            onFailure = {
-                // TODO: Добавить логирование
-                null
-            },
-        )
+    private suspend fun requireFeeAddress(): String {
+        val configuration = configRepository.getFeeConfiguration().getOrElse { failure ->
+            val apiError = (failure as? ConfigError)?.cause ?: failure
+            val cause = (apiError as? NetworkError.UnknownError)?.cause ?: apiError
+            if (cause is CancellationException) throw cause
+
+            val reason = when (cause) {
+                is IOException, is NetworkError.ConnectionError, is NetworkError.TimeoutError -> Reason.CONNECTION
+                else -> Reason.UNAVAILABLE
+            }
+            throw FeeConfigurationUnavailable(reason, failure)
+        }
+
+        if (configuration.trxFeeAddress.isBlank()) throw FeeConfigurationUnavailable(Reason.MISSING)
+
+        return configuration.trxFeeAddress
+    }
 
     private suspend fun signTransaction(
         token: TransferToken,

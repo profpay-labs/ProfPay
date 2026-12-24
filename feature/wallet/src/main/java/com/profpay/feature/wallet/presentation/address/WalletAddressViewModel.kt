@@ -14,6 +14,7 @@ import dagger.assisted.AssistedFactory
 import dagger.assisted.AssistedInject
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -62,12 +63,14 @@ class WalletAddressViewModel @AssistedInject constructor(
     private val _isActivated = MutableStateFlow<Boolean?>(null)
     val isActivated: StateFlow<Boolean?> = _isActivated.asStateFlow()
 
-    fun checkActivation() = viewModelScope.launch(ioDispatcher) {
+    fun checkActivation() = viewModelScope.launch {
         val selected = activeWalletManager.activeWalletSelection.value
         if (entry.first()?.address?.walletId != selected.walletId) return@launch
         if (activeWalletManager.activeWalletSelection.value !== selected) return@launch
 
         val activated = queries.isActivated(address)
+        ensureActive()
+
         if (activeWalletManager.activeWalletSelection.value === selected) {
             _isActivated.value = activated
         }

@@ -3,6 +3,8 @@ package com.profpay.feature.transfer.presentation.send
 import androidx.lifecycle.viewModelScope
 import com.profpay.core.security.lock.AppLockManager
 import com.profpay.domain.transfer.exception.TransferError
+import com.profpay.domain.transfer.exception.TransferError.FeeConfigurationUnavailable
+import com.profpay.domain.transfer.exception.TransferError.FeeConfigurationUnavailable.Reason
 import com.profpay.domain.transfer.model.EstimateCommissionResult
 import com.profpay.domain.transfer.model.RecipientStatus
 import com.profpay.domain.transfer.model.TransferAuthorization
@@ -170,6 +172,45 @@ class SendFromWalletViewModelTest {
             assertNull(viewModel.review.value)
             assertNull(viewModel.uiState.value.readyTransfer)
             assertEquals("Сеть TRON недоступна. Повторите попытку позже.", viewModel.uiState.value.warning)
+            coVerify(exactly = 0) {
+                transfers.sendTransaction(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            }
+        } finally {
+            viewModel.viewModelScope.cancel()
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun feeConfigurationErrorsExplainTheFailureAndInvalidateAnOlderQuote() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        val viewModel = sendViewModel(dispatcher)
+        stubQuote(TokenType.USDT)
+        val cases = listOf(
+            Reason.CONNECTION to "Не удалось загрузить настройки комиссии. Проверьте подключение и повторите попытку.",
+            Reason.MISSING to "Комиссия пока не настроена. Попробуйте позже.",
+        )
+
+        try {
+            viewModel.loadAddressWithTokens(2, "Tron", "USDT")
+            viewModel.updateInputs("recipient", "1", TokenType.USDT)
+            runCurrent()
+            val oldQuote = checkNotNull(viewModel.uiState.value.readyTransfer)
+
+            for ((reason, message) in cases) {
+                coEvery { transfers.estimateCommission(sender, "recipient", "USDT", amount) } throws
+                    FeeConfigurationUnavailable(reason)
+                viewModel.updateInputs("recipient", "1", TokenType.USDT)
+                runCurrent()
+
+                viewModel.openReview(oldQuote)
+                assertEquals(message, viewModel.uiState.value.warning)
+                assertFalse(viewModel.uiState.value.isEstimatingCommission)
+                assertNull(viewModel.uiState.value.readyTransfer)
+                assertNull(viewModel.review.value)
+            }
+
             coVerify(exactly = 0) {
                 transfers.sendTransaction(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
             }

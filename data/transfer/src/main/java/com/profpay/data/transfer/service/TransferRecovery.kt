@@ -100,10 +100,10 @@ internal class TransferRecovery @Inject constructor(
         commissionBalance: BigInteger? = null,
         isAuthorized: () -> Boolean = { true },
     ): Boolean = db.withTransaction {
-        if (!isAuthorized()) throw TransferError.ConfirmationExpired
-        if (attempt.owner != auth.getWalletAddress()) throw TransferError.WalletUnavailable
-        val sender = checkNotNull(db.getAddressDao().getAddressEntityByAddress(attempt.sender))
-        if (db.getAddressDao().getGeneralAddressByWalletId(sender.walletId) != attempt.owner) {
+        requireAuthorization(attempt.owner, isAuthorized)
+        val addresses = db.getAddressDao()
+        val sender = checkNotNull(addresses.getAddressEntityByAddress(attempt.sender))
+        if (addresses.getGeneralAddressByWalletId(sender.walletId) != attempt.owner) {
             throw TransferError.WalletUnavailable
         }
 
@@ -111,48 +111,23 @@ internal class TransferRecovery @Inject constructor(
             return@withTransaction false
         }
 
-        val receiver = db.getAddressDao().getAddressEntityByAddress(attempt.recipient)
-        val tokenId = db.getTokenDao().getTokenIdByAddressIdAndTokenName(
-            checkNotNull(sender.addressId), attempt.token,
-        )
-        attempt.sourceTransactionId?.let { id ->
-            val source = db.getTransactionsDao().transactionForReceipt(id)
-            if (source == null || source.isProcessed || source.walletId != sender.walletId ||
-                source.receiverAddress != attempt.sender || source.tokenName != attempt.token ||
-                source.amount.toString() != attempt.amount ||
-                source.statusCode != TransactionStatusCode.SUCCESS.code
-            ) {
-                throw TransferError.ValidationError("receipt", "Поступление уже обработано или недоступно")
-            }
-            if (attempts.hasPendingReceipt(id)) return@withTransaction false
-        }
+        val receiver = addresses.getAddressEntityByAddress(attempt.recipient)
+        val tokens = db.getTokenDao()
+        val tokenId = tokens.getTokenIdByAddressIdAndTokenName(checkNotNull(sender.addressId), attempt.token)
+        if (!canClaimReceipt(attempt, sender.walletId)) return@withTransaction false
 
         val debit = attempt.amount.toBigInteger()
-        val tokens = db.getTokenDao()
         val remaining = (tokens.balance(tokenId) ?: throw TransferError.TokenNotFound) -
             tokens.reservedAmounts(tokenId).sumOf { it }
         if (remaining < debit) {
-            throw TransferError.AmountExceedsBalance(debit.toTokenAmount().toPlainString(), remaining.toTokenAmount().toPlainString())
+            throw TransferError.AmountExceedsBalance(
+                debit.toTokenAmount().toPlainString(),
+                remaining.toTokenAmount().toPlainString(),
+            )
         }
 
-        val payer = attempt.commissionPayer
-        if (payer != null && commissionBalance != null) {
-            val reserved = attempts.reservedCommissions(payer).sumOf { it.toBigInteger() }
-            val payerToken = db.getAddressDao().getAddressEntityByAddress(payer)?.addressId?.let {
-                tokens.findTokenId(it, "TRX")
-            }
-            val heldTrx = payerToken?.let { tokens.reservedAmounts(it).sumOf { value -> value } } ?: BigInteger.ZERO
-            val activation = db.getAddressActivationDao().find(payer)?.cost?.toBigInteger() ?: BigInteger.ZERO
-            val available = (commissionBalance - reserved - heldTrx - activation).max(BigInteger.ZERO)
-            val required = if (attempt.token == "TRX") debit else commission
-            if (available < required) {
-                throw TransferError.InsufficientFeeBalance(
-                    payer,
-                    required.toTokenAmount().toPlainString(),
-                    available.toTokenAmount().toPlainString(),
-                )
-            }
-        }
+        val requiredTrx = if (attempt.token == "TRX") debit else commission
+        checkCommissionBalance(attempt.commissionPayer, commissionBalance, requiredTrx)
 
         if (attempts.claim(attempt) == -1L) return@withTransaction false
 
@@ -168,9 +143,47 @@ internal class TransferRecovery @Inject constructor(
             status = "Pending", statusCode = TransactionStatusCode.PENDING.code,
         )
         check(db.getTransactionsDao().insertIfMissing(row))
-        if (!isAuthorized()) throw TransferError.ConfirmationExpired
-        if (attempt.owner != auth.getWalletAddress()) throw TransferError.WalletUnavailable
+        requireAuthorization(attempt.owner, isAuthorized)
+
         true
+    }
+
+    private fun requireAuthorization(owner: String, isAuthorized: () -> Boolean) {
+        if (!isAuthorized()) throw TransferError.ConfirmationExpired
+        if (owner != auth.getWalletAddress()) throw TransferError.WalletUnavailable
+    }
+
+    private suspend fun canClaimReceipt(attempt: TransferAttempt, walletId: Long): Boolean {
+        val id = attempt.sourceTransactionId ?: return true
+        val source = db.getTransactionsDao().transactionForReceipt(id)
+        if (source == null || source.isProcessed || source.walletId != walletId ||
+            source.receiverAddress != attempt.sender || source.tokenName != attempt.token ||
+            source.amount.toString() != attempt.amount || source.statusCode != TransactionStatusCode.SUCCESS.code
+        ) {
+            throw TransferError.ValidationError("receipt", "Поступление уже обработано или недоступно")
+        }
+
+        return !attempts.hasPendingReceipt(id)
+    }
+
+    private suspend fun checkCommissionBalance(payer: String?, balance: BigInteger?, required: BigInteger) {
+        if (payer == null || balance == null) return
+
+        val reserved = attempts.reservedCommissions(payer).sumOf { it.toBigInteger() }
+        val tokens = db.getTokenDao()
+        val payerToken = db.getAddressDao().getAddressEntityByAddress(payer)?.addressId?.let {
+            tokens.findTokenId(it, "TRX")
+        }
+        val heldTrx = payerToken?.let { tokens.reservedAmounts(it).sumOf { value -> value } } ?: BigInteger.ZERO
+        val activation = db.getAddressActivationDao().find(payer)?.cost?.toBigInteger() ?: BigInteger.ZERO
+        val available = (balance - reserved - heldTrx - activation).max(BigInteger.ZERO)
+        if (available < required) {
+            throw TransferError.InsufficientFeeBalance(
+                payer,
+                required.toTokenAmount().toPlainString(),
+                available.toTokenAmount().toPlainString(),
+            )
+        }
     }
 
     // Используем только при подтверждённом отказе клиента до отправки HTTP-запроса.
@@ -224,12 +237,7 @@ internal class TransferRecovery @Inject constructor(
         val saved = attempts.byId(attempt.requestId) ?: return null
         saved.outcome?.let { return TransferOutcome.valueOf(it) }
 
-        val canonical = saved.canonicalId?.let { fetchStatus(it) }
-        val status = if (canonical != null && canonical.requestId == saved.canonicalId && canonical.txId == saved.txId) {
-            canonical.copy(requestId = saved.requestId)
-        } else {
-            fetchStatus(saved.requestId) ?: return null
-        }
+        val status = readStatus(saved) ?: return null
         if (auth.getWalletAddress() != saved.owner) return null
         if (status.requestId != saved.requestId || (status.txId != null && status.txId != saved.txId)) return null
 
@@ -250,8 +258,21 @@ internal class TransferRecovery @Inject constructor(
             } else if (!current.accepted && status.txId == current.txId && status.state != State.NOT_FOUND) {
                 attempts.accepted(current.requestId)
             }
+
             result
         }
+    }
+
+    private suspend fun readStatus(attempt: TransferAttempt): TransferRequestStatus? {
+        val canonicalId = attempt.canonicalId
+        if (canonicalId != null) {
+            val status = fetchStatus(canonicalId)
+            if (status != null && status.requestId == canonicalId && status.txId == attempt.txId) {
+                return status.copy(requestId = attempt.requestId)
+            }
+        }
+
+        return fetchStatus(attempt.requestId)
     }
 
     private suspend fun finish(attempt: TransferAttempt, result: TransferOutcome) {

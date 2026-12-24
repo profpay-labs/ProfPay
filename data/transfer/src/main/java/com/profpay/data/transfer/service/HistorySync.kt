@@ -115,26 +115,7 @@ class HistorySync @Inject internal constructor(
     ): Unit = coroutineScope {
         val fallback = rpcHistory.forWallet(walletId)
         val outage = MutableStateFlow<HistoryOutage?>(null)
-        launch {
-            outage.collectLatest { request ->
-                if (request == null) {
-                    fallback.reset()
-                    return@collectLatest
-                }
-
-                while (currentCoroutineContext().isActive) {
-                    var next = 1.minutes
-                    runPhase("Резервная история TRON") {
-                        next = fallback.refresh(request.walletUnavailable, request.reserveAddress) {
-                            isCurrent(request.owner) &&
-                                (request.reserveAddress == null || store.sync.central() == request.reserveAddress)
-                        }
-                    }
-
-                    delay(next)
-                }
-            }
-        }
+        launch { retryFallback(fallback, outage) }
 
         var initial = true
         val periodic = flow {
@@ -152,59 +133,23 @@ class HistorySync @Inject internal constructor(
             try {
                 if (owner == null || addresses.getGeneralAddressByWalletId(walletId) != owner) return@collect
 
-                val queued = if (initial || manual) runPhase("Очередь балансов") {
-                    store.requestBalances(owner, walletId)
-                } else SyncResult.Complete
+                val queued = if (initial || manual) {
+                    runPhase("Очередь балансов") { store.requestBalances(owner, walletId) }
+                } else {
+                    SyncResult.Complete
+                }
                 if (queued == SyncResult.Complete) initial = false
 
                 val reconciled = runPhase("Статус переводов") { check(recovery.reconcile(owner)) }
-                val history = runPhase("История") {
-                    synchronizeHistory(walletId, owner, autoAmlSince, onAutomaticAmlQueued)
-                }
-                if (!isCurrent(owner)) return@collect
-                store.recordHistory(owner, history == SyncResult.Complete)
+                val history = synchronizeSources(walletId, owner, autoAmlSince, onAutomaticAmlQueued)
+                    ?: return@collect
+                outage.value = history.outage(owner)
 
-                val reserve = store.sync.central()
-                val reserveHistory = reserve?.let { address ->
-                    runPhase("История Системного TRX") { synchronizeReserve(owner, address) }
-                }
-                if (!isCurrent(owner)) return@collect
+                if (!synchronizeBalances(owner, history, queued == SyncResult.Complete)) return@collect
 
-                val walletUnavailable = history == SyncResult.ServerUnavailable
-                val reserveUnavailable = reserve?.takeIf { reserveHistory == SyncResult.ServerUnavailable }
-                outage.value = if (walletUnavailable || reserveUnavailable != null) {
-                    HistoryOutage(owner, walletUnavailable, reserveUnavailable)
-                } else {
-                    null
-                }
-
-                val balances = runPhase("Балансы") {
-                    val probe = BalanceRefresh(owner, owner, if (owner == reserve) "USDT" else "TRX")
-                    refreshBalances(owner, probe) { store.sync.pendingWalletBalances(owner, reserve) }
-                }
-                if (!isCurrent(owner)) return@collect
-                store.recordBalances(owner, queued == SyncResult.Complete && balances == SyncResult.Complete)
-
-                if (reserve != null) {
-                    val reserveBalance = if (balances == SyncResult.TronUnavailable) {
-                        balances
-                    } else {
-                        runPhase("Баланс Системного TRX") {
-                            refreshBalances(owner, BalanceRefresh(reserve, reserve, "TRX")) {
-                                store.sync.pendingReserveBalance(owner, reserve)
-                            }
-                        }
-                    }
-                    if (!isCurrent(owner)) return@collect
-
-                    store.recordReserve(
-                        owner, reserve, reserveHistory == SyncResult.Complete && reserveBalance == SyncResult.Complete,
-                    )
-                }
-
-                val historySettled = history == SyncResult.Complete &&
-                    (reserveHistory == null || reserveHistory == SyncResult.Complete)
-                if (reconciled == SyncResult.Complete && historySettled && store.sync.central() == reserve) {
+                if (reconciled == SyncResult.Complete && history.settled &&
+                    store.sync.central() == history.reserveAddress
+                ) {
                     activation.resume()
                 }
             } catch (e: CancellationException) {
@@ -214,6 +159,92 @@ class HistorySync @Inject internal constructor(
             } finally {
                 if (manual) refreshWallet.compareAndSet(walletId, null)
             }
+        }
+    }
+
+    private suspend fun retryFallback(fallback: TransactionSyncService.Session, outages: Flow<HistoryOutage?>) {
+        outages.collectLatest { request ->
+            if (request == null) {
+                fallback.reset()
+                return@collectLatest
+            }
+
+            while (currentCoroutineContext().isActive) {
+                var next = 1.minutes
+                runPhase("Резервная история TRON") {
+                    next = fallback.refresh(request.walletUnavailable, request.reserveAddress) {
+                        isCurrent(request.owner) &&
+                            (request.reserveAddress == null || store.sync.central() == request.reserveAddress)
+                    }
+                }
+
+                delay(next)
+            }
+        }
+    }
+
+    private suspend fun synchronizeSources(
+        walletId: Long,
+        owner: String,
+        autoAmlSince: () -> Long?,
+        onAutomaticAmlQueued: () -> Unit,
+    ): HistorySources? {
+        val wallet = runPhase("История") {
+            synchronizeHistory(walletId, owner, autoAmlSince, onAutomaticAmlQueued)
+        }
+        if (!isCurrent(owner)) return null
+        store.recordHistory(owner, wallet == SyncResult.Complete)
+
+        val reserveAddress = store.sync.central()
+        val reserve = reserveAddress?.let { address ->
+            runPhase("История Системного TRX") { synchronizeReserve(owner, address) }
+        }
+        if (!isCurrent(owner)) return null
+
+        return HistorySources(wallet, reserveAddress, reserve)
+    }
+
+    private suspend fun synchronizeBalances(owner: String, history: HistorySources, queued: Boolean): Boolean {
+        val reserve = history.reserveAddress
+        val balances = runPhase("Балансы") {
+            val probe = BalanceRefresh(owner, owner, if (owner == reserve) "USDT" else "TRX")
+            refreshBalances(owner, probe) { store.sync.pendingWalletBalances(owner, reserve) }
+        }
+        if (!isCurrent(owner)) return false
+        store.recordBalances(owner, queued && balances == SyncResult.Complete)
+
+        if (reserve == null) return true
+
+        val reserveBalance = if (balances == SyncResult.TronUnavailable) {
+            balances
+        } else {
+            runPhase("Баланс Системного TRX") {
+                refreshBalances(owner, BalanceRefresh(reserve, reserve, "TRX")) {
+                    store.sync.pendingReserveBalance(owner, reserve)
+                }
+            }
+        }
+        if (!isCurrent(owner)) return false
+
+        val successful = history.reserve == SyncResult.Complete && reserveBalance == SyncResult.Complete
+        store.recordReserve(owner, reserve, successful)
+        return true
+    }
+
+    private data class HistorySources(
+        val wallet: SyncResult,
+        val reserveAddress: String?,
+        val reserve: SyncResult?,
+    ) {
+        val settled: Boolean
+            get() = wallet == SyncResult.Complete && (reserve == null || reserve == SyncResult.Complete)
+
+        fun outage(owner: String): HistoryOutage? {
+            val walletUnavailable = wallet == SyncResult.ServerUnavailable
+            val reserveUnavailable = reserveAddress?.takeIf { reserve == SyncResult.ServerUnavailable }
+            if (!walletUnavailable && reserveUnavailable == null) return null
+
+            return HistoryOutage(owner, walletUnavailable, reserveUnavailable)
         }
     }
 
@@ -255,7 +286,8 @@ class HistorySync @Inject internal constructor(
         var after = store.position(address)
         do {
             val page = fetchPage(HistoryRequest(after))
-            check(isCurrent(address) && page.address == address)
+            check(isCurrent(address))
+            page.validate(address, after)
 
             // Добавляем адрес до сохранения курсора, даже если на странице пока нет переводов.
             page.derivedIndices?.let { indices ->

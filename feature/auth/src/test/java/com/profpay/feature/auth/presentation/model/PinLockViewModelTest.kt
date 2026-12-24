@@ -1,16 +1,23 @@
 package com.profpay.feature.auth.presentation.model
 
+import com.profpay.core.security.biometric.BiometricLoginKey
 import com.profpay.core.security.lock.AppLockManager
+import com.profpay.domain.config.repository.BiometricSettings
+import com.profpay.domain.config.repository.BiometricSettingsRepository
 import com.profpay.domain.security.repository.PinManager
 import com.profpay.domain.security.repository.PinMatch
 import com.profpay.domain.security.repository.WalletPrivacy
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import java.io.IOException
+import javax.crypto.Cipher
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
@@ -28,12 +35,21 @@ class PinLockViewModelTest {
     private val dispatcher = StandardTestDispatcher()
     private val pins = mockk<PinManager>()
     private val lock = AppLockManager(pins)
-    private val model = PinLockViewModel(pins, lock, dispatcher, mockk(), WalletPrivacy { false })
+    private val settings = MutableStateFlow(BiometricSettings(enabled = true, hidden = false))
+    private val biometrics = mockk<BiometricSettingsRepository>()
+    private val biometricKey = mockk<BiometricLoginKey>()
+    private val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+    private var privateMode = false
+    private val model = PinLockViewModel(pins, lock, dispatcher, biometrics, WalletPrivacy { privateMode }, biometricKey)
 
     @Before
     fun setUp() {
         Dispatchers.setMain(dispatcher)
         coEvery { pins.hasPin() } returns true
+        every { biometrics.settings } returns settings
+        every { biometricKey.prepare() } returns cipher
+        every { biometricKey.authenticate(cipher) } returns true
+        every { biometricKey.bindAfterPin() } returns true
     }
 
     @After
@@ -110,9 +126,10 @@ class PinLockViewModelTest {
     fun delayedKeypadAndBiometricResultsCannotUnlockAfterStop() = runTest {
         model.onForeground(0, deviceUnlocked = true)
         runCurrent()
+        assertTrue(model.prepareBiometric(forPinChange = false) === cipher)
         model.onBackground()
 
-        model.unlockWithBiometric()
+        model.completeBiometric(cipher)
         model.validatePin("test")
         runCurrent()
 
@@ -122,7 +139,10 @@ class PinLockViewModelTest {
 
         model.onForeground(1_000L, deviceUnlocked = true)
         runCurrent()
+        model.completeBiometric(cipher)
+        runCurrent()
         assertEquals(LockState.RequireUnlock, model.lockState.value)
+        verify(exactly = 0) { biometricKey.authenticate(any()) }
     }
 
     @Test
@@ -132,7 +152,9 @@ class PinLockViewModelTest {
         assertTrue(lock.isLocked.value)
         assertEquals(LockState.RequireUnlock, model.lockState.value)
 
-        model.unlockWithBiometric()
+        assertTrue(model.prepareBiometric(forPinChange = false) === cipher)
+        model.completeBiometric(cipher)
+        runCurrent()
 
         assertFalse(lock.isLocked.value)
         assertEquals(LockState.None, model.lockState.value)
@@ -151,25 +173,44 @@ class PinLockViewModelTest {
     @Test
     fun changingPinHasNoSideEffectsOnTheGlobalLock() = runTest {
         lock.unlock()
-        val settings = PinLockViewModel(pins, lock, dispatcher, mockk(), WalletPrivacy { false })
-        assertFalse(lock.isLocked.value)
+        val session = lock.unlockedSession.value
+        assertTrue(model.prepareBiometric(forPinChange = true) === cipher)
+        model.completeBiometric(cipher)
+        runCurrent()
+        assertEquals(PinUiState.Success, model.uiState.value)
+        assertTrue(lock.unlockedSession.value === session)
 
+        model.resetState()
+        assertTrue(model.prepareBiometric(forPinChange = true) === cipher)
         lock.lock()
-        settings.unlockWithBiometric()
+        model.completeBiometric(cipher)
+        runCurrent()
+
         assertTrue(lock.isLocked.value)
+        assertEquals(PinUiState.Idle, model.uiState.value)
     }
 
     @Test
     fun privateTapRequiresCurrentPinEvenAfterPickerOrBiometricCallback() = runTest {
-        lock.unlock()
         model.onForeground(0L, deviceUnlocked = true)
+        runCurrent()
+        assertTrue(model.prepareBiometric(forPinChange = false) === cipher)
+
+        model.requireNotificationPin()
+        model.completeBiometric(cipher)
+        runCurrent()
+        assertEquals(null, model.prepareBiometric(forPinChange = false))
+        verify(exactly = 0) { biometricKey.authenticate(any()) }
+
+        // Результат проводника также не может снять обязательный ввод PIN.
+        lock.unlock()
         val document = checkNotNull(lock.beginDocumentReturn(1L) { true })
 
         model.requireNotificationPin()
         lock.documentReturned(document)
         model.onForeground(2L, deviceUnlocked = true)
         runCurrent()
-        model.unlockWithBiometric()
+        model.completeBiometric(cipher)
         model.acceptHandoff()
         assertTrue(lock.isLocked.value)
         assertEquals(LockState.RequireUnlock, model.lockState.value)
@@ -185,6 +226,69 @@ class PinLockViewModelTest {
         runCurrent()
         assertFalse(lock.isLocked.value)
         assertFalse(model.notificationPinOnly.value)
+    }
+
+    @Test
+    fun missingOrInvalidatedKeyCanOnlyBeBoundAfterTheCorrectPin() = runTest {
+        every { biometricKey.prepare() } returns null
+        coEvery { pins.login("wrong") } returns PinMatch.Denied
+        coEvery { pins.login("current") } returns PinMatch.Current
+        model.onForeground(0L, deviceUnlocked = true)
+        runCurrent()
+
+        assertEquals(null, model.prepareBiometric(forPinChange = false))
+        model.validatePin("wrong")
+        runCurrent()
+        assertTrue(lock.isLocked.value)
+        verify(exactly = 0) { biometricKey.bindAfterPin() }
+
+        model.resetState()
+        model.validatePin("current")
+        runCurrent()
+
+        assertFalse(lock.isLocked.value)
+        verify(exactly = 1) { biometricKey.bindAfterPin() }
+    }
+
+    @Test
+    fun missingOrUnusableCryptoResultLeavesTheSessionLocked() = runTest {
+        every { biometricKey.authenticate(cipher) } returns false
+        model.onForeground(0L, deviceUnlocked = true)
+        runCurrent()
+        assertTrue(model.prepareBiometric(forPinChange = false) === cipher)
+
+        model.completeBiometric(null)
+        assertTrue(model.prepareBiometric(forPinChange = false) === cipher)
+        model.completeBiometric(Cipher.getInstance("AES/GCM/NoPadding"))
+        runCurrent()
+        verify(exactly = 0) { biometricKey.authenticate(any()) }
+
+        assertTrue(model.prepareBiometric(forPinChange = false) === cipher)
+        model.completeBiometric(cipher)
+        runCurrent()
+        assertTrue(lock.isLocked.value)
+        assertTrue(model.prepareBiometric(forPinChange = false) === cipher)
+    }
+
+    @Test
+    fun secondarySpaceAndDisabledSettingsDoNotUseTheBiometricKey() = runTest {
+        privateMode = true
+        coEvery { pins.login("current") } returns PinMatch.Current
+        model.onForeground(0L, deviceUnlocked = true)
+        runCurrent()
+        assertEquals(null, model.prepareBiometric(forPinChange = false))
+        model.validatePin("current")
+        runCurrent()
+
+        privateMode = false
+        settings.value = BiometricSettings(enabled = false, hidden = false)
+        model.onBackground()
+        model.onForeground(1L, deviceUnlocked = true)
+        runCurrent()
+        assertEquals(null, model.prepareBiometric(forPinChange = false))
+
+        verify(exactly = 0) { biometricKey.prepare() }
+        verify(exactly = 0) { biometricKey.bindAfterPin() }
     }
 
     @Test

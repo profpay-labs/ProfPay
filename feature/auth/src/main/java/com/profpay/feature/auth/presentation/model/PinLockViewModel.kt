@@ -3,6 +3,7 @@ package com.profpay.feature.auth.presentation.model
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.profpay.core.common.di.IoDispatcher
+import com.profpay.core.security.biometric.BiometricLoginKey
 import com.profpay.core.security.lock.AppLockManager
 import com.profpay.domain.config.repository.BiometricSettingsRepository
 import com.profpay.domain.security.repository.PinManager
@@ -10,6 +11,7 @@ import com.profpay.domain.security.repository.PinMatch
 import com.profpay.domain.security.repository.PinRetryAfter
 import com.profpay.domain.security.repository.WalletPrivacy
 import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.crypto.Cipher
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -28,6 +30,7 @@ class PinLockViewModel @Inject constructor(
     @param:IoDispatcher private val io: CoroutineDispatcher,
     private val biometrics: BiometricSettingsRepository,
     private val privacy: WalletPrivacy,
+    private val biometricKey: BiometricLoginKey,
 ) : ViewModel() {
     private val _uiState = MutableStateFlow<PinUiState>(PinUiState.Idle)
     val uiState = _uiState.asStateFlow()
@@ -43,9 +46,16 @@ class PinLockViewModel @Inject constructor(
 
     private var operation: Job? = null
     private var backgrounded = false
+    private var biometricAttempt: BiometricAttempt? = null
+
+    private class BiometricAttempt(val session: AppLockManager.UnlockedSession?) {
+        var cipher: Cipher? = null
+        var finishing = false
+    }
 
     fun onBackground(screenOff: Boolean = false) {
         backgrounded = true
+        cancelBiometric()
         if (screenOff) appLockManager.lock() else appLockManager.onBackground()
 
         operation?.cancel()
@@ -70,6 +80,7 @@ class PinLockViewModel @Inject constructor(
     fun checkPinState() {
         if (backgrounded) return
 
+        cancelBiometric()
         operation?.cancel()
         _lockState.value = LockState.Checking
         _uiState.value = PinUiState.Idle
@@ -87,6 +98,7 @@ class PinLockViewModel @Inject constructor(
 
     fun requireNotificationPin() {
         _notificationPinOnly.value = true
+        cancelBiometric()
         appLockManager.lock()
 
         if (_lockState.value != LockState.RequireUnlock && _lockState.value != LockState.Switching) {
@@ -94,16 +106,69 @@ class PinLockViewModel @Inject constructor(
         }
     }
 
-    fun unlockWithBiometric() {
-        if (backgrounded || _notificationPinOnly.value || _uiState.value == PinUiState.Loading) return
+    internal suspend fun prepareBiometric(forPinChange: Boolean): Cipher? {
+        if (biometricAttempt != null) return null
 
-        operation?.cancel()
-        complete(LockState.RequireUnlock)
+        val session = if (forPinChange) appLockManager.unlockedSession.value ?: return null else null
+        val attempt = BiometricAttempt(session)
+        if (!canUseBiometric(attempt)) return null
+        biometricAttempt = attempt
+
+        try {
+            val cipher = withContext(io) { biometricKey.prepare() } ?: return null
+            if (biometricAttempt !== attempt || !canUseBiometric(attempt)) return null
+
+            attempt.cipher = cipher
+            return cipher
+        } finally {
+            if (biometricAttempt === attempt && attempt.cipher == null) cancelBiometric()
+        }
+    }
+
+    internal fun completeBiometric(cipher: Cipher?) {
+        val attempt = biometricAttempt ?: return
+        if (attempt.finishing) return
+        if (cipher == null || cipher !== attempt.cipher || !canUseBiometric(attempt)) {
+            cancelBiometric()
+            return
+        }
+
+        attempt.finishing = true
+        viewModelScope.launch {
+            try {
+                val authenticated = withContext(io) { biometricKey.authenticate(cipher) }
+                if (!authenticated || biometricAttempt !== attempt || !canUseBiometric(attempt)) return@launch
+
+                operation?.cancel()
+                if (attempt.session == null) {
+                    complete(LockState.RequireUnlock)
+                } else {
+                    _uiState.value = PinUiState.Success
+                }
+            } finally {
+                if (biometricAttempt === attempt) cancelBiometric()
+            }
+        }
+    }
+
+    internal fun cancelBiometric() {
+        biometricAttempt = null
+    }
+
+    private fun canUseBiometric(attempt: BiometricAttempt): Boolean {
+        if (backgrounded || _notificationPinOnly.value || _uiState.value == PinUiState.Loading) return false
+        if (privacy.isPrivate() || !biometrics.settings.value.enabled) return false
+
+        val current = appLockManager.unlockedSession.value
+        if (attempt.session != null) return current === attempt.session
+
+        return current == null && _lockState.value == LockState.RequireUnlock
     }
 
     fun acceptHandoff() {
         if (backgrounded || _notificationPinOnly.value) return
 
+        cancelBiometric()
         operation?.cancel()
         appLockManager.unlock()
         _lockState.value = LockState.None
@@ -117,13 +182,25 @@ class PinLockViewModel @Inject constructor(
         // Отложенный ввод с клавиатуры не должен завершать вход после onStop.
         if (backgrounded || !_uiState.compareAndSet(PinUiState.Idle, PinUiState.Loading)) return
 
+        cancelBiometric()
         operation = viewModelScope.launch {
             try {
                 if (creating) {
-                    withContext(io) { pinManager.savePin(pin) }
+                    withContext(io) {
+                        pinManager.savePin(pin)
+                        ensureActive()
+                        bindBiometricsAfterPin()
+                    }
                     complete(LockState.RequireCreation)
                 } else if (_lockState.value == LockState.RequireUnlock) {
-                    when (withContext(io) { pinManager.login(pin) }) {
+                    val result = withContext(io) {
+                        val match = pinManager.login(pin)
+                        ensureActive()
+                        if (match == PinMatch.Current) bindBiometricsAfterPin()
+
+                        match
+                    }
+                    when (result) {
                         PinMatch.Current -> {
                             _notificationPinOnly.value = false
                             complete(LockState.RequireUnlock)
@@ -132,10 +209,16 @@ class PinLockViewModel @Inject constructor(
                         PinMatch.Other -> _lockState.value = LockState.Switching
                         PinMatch.Denied -> _uiState.value = PinUiState.ValidationFailed
                     }
-                } else if (withContext(io) { pinManager.validatePin(pin) }) {
-                    complete(LockState.RequireUnlock)
                 } else {
-                    _uiState.value = PinUiState.ValidationFailed
+                    val valid = withContext(io) {
+                        val matches = pinManager.validatePin(pin)
+                        ensureActive()
+                        if (matches) bindBiometricsAfterPin()
+
+                        matches
+                    }
+                    if (valid) complete(LockState.RequireUnlock)
+                    else _uiState.value = PinUiState.ValidationFailed
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -154,6 +237,10 @@ class PinLockViewModel @Inject constructor(
                 _uiState.value = PinUiState.Error("Не удалось $action PIN-код. Повторите попытку.")
             }
         }
+    }
+
+    private fun bindBiometricsAfterPin() {
+        if (!privacy.isPrivate() && biometrics.settings.value.enabled) biometricKey.bindAfterPin()
     }
 
     private fun complete(expected: LockState) {

@@ -1,9 +1,16 @@
 package com.profpay.wallet.presentation.ui.screens.settings
 
 import android.content.ClipboardManager
+import android.content.ContentProvider
+import android.content.ContentResolver
+import android.content.ContentValues
 import android.content.Context
+import android.content.ContextWrapper
+import android.database.Cursor
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Bundle
+import android.os.CancellationSignal
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -26,6 +33,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.SemanticsActions
@@ -130,6 +138,9 @@ import java.io.File
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -1646,6 +1657,70 @@ class SettingsProfileTest {
         compose.runOnIdle {
             assertTrue(password.toCharArray().contentEquals(submitted))
             submitted?.fill('\u0000')
+        }
+    }
+
+    @Test
+    fun closingRecoveryFileCancelsTheProviderNameQuery() {
+        val started = AtomicBoolean()
+        val cancelled = AtomicBoolean()
+        val releaseQuery = CountDownLatch(1)
+        val provider = object : ContentProvider() {
+            override fun onCreate() = true
+
+            override fun query(
+                uri: Uri,
+                projection: Array<out String>?,
+                queryArgs: Bundle?,
+                cancellationSignal: CancellationSignal?,
+            ): Cursor? {
+                cancellationSignal?.setOnCancelListener {
+                    cancelled.set(true)
+                    releaseQuery.countDown()
+                }
+                started.set(true)
+                releaseQuery.await(10, TimeUnit.SECONDS)
+
+                return null
+            }
+
+            override fun query(
+                uri: Uri,
+                projection: Array<out String>?,
+                selection: String?,
+                selectionArgs: Array<out String>?,
+                sortOrder: String?,
+            ): Cursor? = error("Expected the query overload with a cancellation signal")
+
+            override fun getType(uri: Uri): String? = null
+            override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+            override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?) = 0
+            override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?) = 0
+        }
+
+        val resolver = ContentResolver.wrap(provider)
+        val context = object : ContextWrapper(compose.activity) {
+            override fun getContentResolver() = resolver
+        }
+        var showing by mutableStateOf(true)
+        try {
+            screen {
+                CompositionLocalProvider(LocalContext provides context) {
+                    if (showing) {
+                        ProfileRecoveryFileDialog(
+                            fileToOpen = Uri.parse("content://profpay-fixture/recovery"),
+                            dismiss = { showing = false },
+                            confirm = {},
+                        )
+                    }
+                }
+            }
+
+            compose.waitUntil(5_000) { started.get() }
+            compose.runOnIdle { showing = false }
+            compose.waitUntil(5_000) { cancelled.get() }
+        } finally {
+            releaseQuery.countDown()
         }
     }
 

@@ -7,6 +7,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.res.stringResource
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -36,6 +37,7 @@ fun LockScreen(
     val canEdit = uiState == PinUiState.Idle
     val inputPinCode = remember { mutableStateListOf<Int>() }
     var isError by remember { mutableStateOf(false) }
+    var biometricNeedsPin by rememberSaveable { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
 
     // Обработка состояний от ViewModel
@@ -71,7 +73,11 @@ fun LockScreen(
     }
 
     val biometricLogin = if (biometricEnabled && !pinOnly) {
-        rememberBiometricLogin(onAuthenticated = viewModel::unlockWithBiometric)
+        rememberBiometricLogin(
+            viewModel = viewModel,
+            forPinChange = goingBack,
+            onPinRequired = { biometricNeedsPin = true },
+        )
     } else {
         null
     }
@@ -80,7 +86,11 @@ fun LockScreen(
         prompt = if (goingBack) stringResource(R.string.pin_enter_current) else stringResource(R.string.pin_enter),
         frame = frame,
         enteredDigits = inputPinCode.size,
-        hint = cooldown?.let { stringResource(R.string.pin_retry_in_seconds, it.seconds.toString()) },
+        hint = when {
+            cooldown != null -> stringResource(R.string.pin_retry_in_seconds, cooldown.seconds.toString())
+            biometricEnabled && biometricNeedsPin && !pinOnly -> stringResource(R.string.biometric_confirm_pin)
+            else -> null
+        },
         canDelete = canEdit && inputPinCode.isNotEmpty(),
         snackbarHostState = snackbarHostState,
         isError = isError,

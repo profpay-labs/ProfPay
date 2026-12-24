@@ -172,17 +172,10 @@ class TransactionsImpl internal constructor(private val solidity: TrustedSolidit
 
                 wrapper.enableLocalCreate(blockId, expireTime)
 
-                val transfer = createTransferFunction(toAddress, amount)
-                val builder: TransactionBuilder = wrapper.triggerCall(
-                    fromAddress,
-                    USDT_CONTRACT_ADDRESS,
-                    transfer,
-                )
-                builder.setFeeLimit(TRC20_FEE_LIMIT)
-                builder.setMemo("")
+                val simulated = buildUsdtTransaction(wrapper, fromAddress, toAddress, amount)
 
-                // triggerCall возвращает ret из симуляции.
-                val unsignedTxn = builder.build().toBuilder().clearRet().build()
+                // Результат симуляции не должен попасть в подписанный перевод.
+                val unsignedTxn = simulated.toBuilder().clearRet().build()
                 val signedTxn: Chain.Transaction = wrapper.signTransaction(unsignedTxn)
                 val txidHex = calculateTxId(signedTxn)
 
@@ -272,16 +265,8 @@ class TransactionsImpl internal constructor(private val solidity: TrustedSolidit
             val wrapper = node.client(ByteUtils.formatHex(privateKey))
 
             try {
-                val transfer = createTransferFunction(toAddress, amount)
-                val builder: TransactionBuilder = wrapper.triggerCall(
-                    fromAddress,
-                    USDT_CONTRACT_ADDRESS,
-                    transfer,
-                )
-                builder.setFeeLimit(TRC20_FEE_LIMIT)
-                builder.setMemo("")
-
-                val signedTxn: Chain.Transaction = wrapper.signTransaction(builder.build())
+                val simulated = buildUsdtTransaction(wrapper, fromAddress, toAddress, amount)
+                val signedTxn = wrapper.signTransaction(simulated)
                 val bandwidthRequired = wrapper.estimateBandwidth(signedTxn)
 
                 BandwidthEstimate(bandwidth = bandwidthRequired + BANDWIDTH_BUFFER)
@@ -352,6 +337,21 @@ class TransactionsImpl internal constructor(private val solidity: TrustedSolidit
     // ══════════════════════════════════════════════════════════════════════
     // Private helpers
     // ══════════════════════════════════════════════════════════════════════
+
+    private fun buildUsdtTransaction(
+        wrapper: ApiWrapper,
+        fromAddress: String,
+        toAddress: String,
+        amount: BigInteger,
+    ): Chain.Transaction {
+        val transfer = createTransferFunction(toAddress, amount)
+        val simulated = wrapper.triggerConstantContract(fromAddress, USDT_CONTRACT_ADDRESS, transfer)
+
+        return TransactionBuilder(simulated.transaction)
+            .setFeeLimit(TRC20_FEE_LIMIT)
+            .setMemo("")
+            .build()
+    }
 
     private fun createTransferFunction(toAddress: String, amount: BigInteger): Function {
         return Function(

@@ -11,6 +11,7 @@ import com.profpay.core.network.client.RetrofitFactory
 import com.profpay.core.network.auth.WalletRequestAuthorizationRejected
 import com.profpay.core.tron.api.TronAddressApi
 import com.profpay.core.tron.network.TronUnavailableException
+import com.profpay.data.transfer.api.ConfirmedTransfer
 import com.profpay.data.transfer.api.HistoryApi
 import com.profpay.data.transfer.api.HistoryPage
 import com.profpay.domain.user.repository.local.ProfileLocalRepository
@@ -24,6 +25,7 @@ import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
 import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
@@ -106,7 +108,7 @@ class HistorySyncTest {
         every { db.getWalletSyncDao() } returns queue
         coEvery { queue.isReady(any(), any()) } returns true
         coEvery { queue.deferBalanceRequest(any(), any(), any(), any()) } returns Unit
-        val balanceRefresh = BalanceRefreshSync(db, balances)
+        val balanceRefresh = BalanceRefreshSync(db, balances, Dispatchers.Unconfined)
         every { balances.getTrxBalance("first") } returns BigInteger.TEN
         every { balances.getUsdtBalance("second") } returns BigInteger.ONE
 
@@ -203,6 +205,28 @@ class HistorySyncTest {
             store.save("owner", 0L, rotated, any(), any())
         }
         observer.cancelAndJoin()
+    }
+
+    @Test
+    fun invalidEventRejectsTheEntirePageBeforeSynchronizingCells() = runTest {
+        val after = 4L
+        val valid = ConfirmedTransfer(5L, "a".repeat(64), "log:0", 3L, 10L, "sender", "owner", "USDT", "1")
+        val invalid = page.copy(
+            transfers = listOf(valid, valid.copy(id = 6L, txId = "b".repeat(64), amount = "0")),
+            derivedIndices = listOf(1, 7, 3, 4, 5, 6),
+        )
+        coEvery { store.position("owner") } returns after
+        coEvery { api.page(match { it.after == after }) } returns invalid
+
+        backgroundScope.launch { sync.observe(1) }
+        runCurrent()
+
+        coVerify(exactly = 1) { api.page(match { it.after == after }) }
+        coVerify(exactly = 0) { wallets.synchronizeCells(any(), any(), any()) }
+        coVerify(exactly = 0) { store.save(any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { activation.resume() }
+        coVerify(exactly = 0) { fallback.refresh(any(), any(), any()) }
+        coVerify(exactly = 1) { store.recordHistory("owner", false) }
     }
 
     @Test

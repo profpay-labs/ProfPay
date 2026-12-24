@@ -54,6 +54,15 @@ sealed class TransferError : Exception() {
         override val message: String = "Failed to retrieve fee address from configuration"
     }
 
+    data class FeeConfigurationUnavailable(
+        val reason: Reason,
+        override val cause: Throwable? = null,
+    ) : TransferError() {
+        override val message: String = "Transfer fee configuration unavailable: $reason"
+
+        enum class Reason { CONNECTION, MISSING, UNAVAILABLE }
+    }
+
     /**
      * Некорректные данные запроса
      */

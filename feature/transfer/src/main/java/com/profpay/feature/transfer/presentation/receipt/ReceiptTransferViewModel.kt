@@ -17,12 +17,13 @@ import java.math.BigInteger
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 @HiltViewModel
 internal class ReceiptTransferViewModel @Inject constructor(
@@ -86,9 +87,8 @@ internal class ReceiptTransferViewModel @Inject constructor(
         _review.value = null
 
         return try {
-            val confirmed = withContext(ioDispatcher) {
-                transfers.prepare(addressWithTokens, amount, tokenName, receiptId, authorization)
-            }
+            val confirmed = transfers.prepare(addressWithTokens, amount, tokenName, receiptId, authorization)
+            currentCoroutineContext().ensureActive()
 
             if (preparation !== started || !authorization.isCurrent()) {
                 return quoteError(TransferError.ConfirmationExpired)

@@ -1,6 +1,7 @@
 package com.profpay.data.wallet.repository
 
 import androidx.room.withTransaction
+import com.profpay.core.common.di.IoDispatcher
 import com.profpay.core.database.AppDatabase
 import com.profpay.core.database.entities.wallet.AddressActivationRequest
 import com.profpay.core.database.entities.wallet.AddressEntity
@@ -19,7 +20,7 @@ import com.profpay.domain.wallet.repository.WalletCreationRepository
 import com.profpay.domain.wallet.repository.WalletRepository
 import java.math.BigInteger
 import javax.inject.Inject
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 
 class WalletCreationRepositoryImpl @Inject constructor(
@@ -28,6 +29,7 @@ class WalletCreationRepositoryImpl @Inject constructor(
     private val database: AppDatabase,
     private val tron: TronAddressApi,
     private val remote: WalletRepository,
+    @param:IoDispatcher private val io: CoroutineDispatcher,
 ) : WalletCreationRepository {
 
     override fun getWalletAlias(addressesData: WalletAddressesData): String? {
@@ -43,7 +45,7 @@ class WalletCreationRepositoryImpl @Inject constructor(
         val walletAlias = getWalletAlias(addressesData)
             ?: throw IllegalStateException("Главный адрес кошелька не найден")
 
-        val (iv, cipherText) = withContext(Dispatchers.IO) {
+        val (iv, cipherText) = withContext(io) {
             cryptoManager.encrypt(walletAlias, addressesData.entropy)
         }
 

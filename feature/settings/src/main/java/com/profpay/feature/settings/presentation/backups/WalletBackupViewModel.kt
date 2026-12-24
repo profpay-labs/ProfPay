@@ -30,14 +30,12 @@ import java.io.IOException
 import javax.crypto.AEADBadTagException
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 class PickBackup(
     val origin: Session,
@@ -94,11 +92,11 @@ class WalletBackupViewModel @Inject constructor(
         val session = documentAccess.current() ?: throw DocumentAccessExpired()
 
         documentAccess.whileCurrent(session) {
-            val history = withContext(Dispatchers.IO) { operations.history() }
+            val history = operations.history()
             documentAccess.requireCurrent(session)
             mutable.update { it.copy(history = history) }
 
-            val status = withContext(Dispatchers.IO) { operations.saveStatus() }
+            val status = operations.saveStatus()
             documentAccess.requireCurrent(session)
             mutable.update {
                 it.copy(autoEnabled = status.autoEnabled, paused = status.paused, pendingSave = status.pending)
@@ -146,7 +144,7 @@ class WalletBackupViewModel @Inject constructor(
     }
 
     fun create(drive: Boolean = false, automatic: Boolean = false) = execute {
-        val contents = withContext(Dispatchers.IO) { operations.inventory() }
+        val contents = operations.inventory()
         check(contents.wallets.isNotEmpty())
         navigate(BackupPage.Create)
         select(contents)
@@ -178,7 +176,7 @@ class WalletBackupViewModel @Inject constructor(
     }
 
     fun disableAuto() = execute {
-        withContext(Dispatchers.IO) { operations.disableAutoBackup() }
+        operations.disableAutoBackup()
         mutable.update { it.copy(autoEnabled = false, paused = false) }
     }
 
@@ -204,9 +202,7 @@ class WalletBackupViewModel @Inject constructor(
                     val state = current
                     val reserve = state.reserve.takeIf { state.includeReserve }
                     val file = documentAccess.whileCurrent(session) {
-                        withContext(Dispatchers.IO) {
-                            operations.prepare(state.selected, reserve, value, state.automatic)
-                        }
+                        operations.prepare(state.selected, reserve, value, state.automatic)
                     }
 
                     prepared = PreparedCopy(file, state.automatic, state.drive, session)
@@ -314,7 +310,9 @@ class WalletBackupViewModel @Inject constructor(
 
     private suspend fun saveDocument(copy: PreparedCopy, session: Session, uri: Uri) {
         if (copy.automatic && copy.targets.size < 2) {
-            if (!operations.isDrive(uri)) throw WrongDrive()
+            val drive = documentAccess.whileCurrent(session) { operations.isDrive(uri) }
+            if (!drive) throw WrongDrive()
+
             check(uri !in copy.targets)
             copy.targets.add(uri)
             copy.session = session
@@ -325,9 +323,7 @@ class WalletBackupViewModel @Inject constructor(
         copy.targets.add(uri)
         try {
             val (history, enabled) = documentAccess.whileCurrent(session) {
-                withContext(Dispatchers.IO) {
-                    operations.save(copy.file, copy.targets.toList(), copy.drive)
-                }
+                operations.save(copy.file, copy.targets.toList(), copy.drive)
             }
             mutable.update { it.copy(history = history, autoEnabled = enabled, pendingSave = false) }
             navigate(BackupPage.Saved)
@@ -400,7 +396,7 @@ class WalletBackupViewModel @Inject constructor(
 
     fun revoke() = execute {
         val file = checkNotNull(current.file)
-        val result = withContext(Dispatchers.IO) { operations.revoke(file.id) }
+        val result = operations.revoke(file.id)
         mutable.update { it.copy(history = result) }
         navigate(BackupPage.Revoked)
     }

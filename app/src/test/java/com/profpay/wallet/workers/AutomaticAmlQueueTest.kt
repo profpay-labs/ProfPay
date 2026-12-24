@@ -15,6 +15,7 @@ import com.profpay.core.database.dao.wallet.WalletSyncDao
 import com.profpay.core.database.entities.ProfileEntity
 import com.profpay.core.database.entities.wallet.AddressEntity
 import com.profpay.core.database.entities.wallet.AutomaticAmlJob
+import com.profpay.core.database.entities.wallet.PendingAmlTransactionEntity
 import com.profpay.core.database.entities.wallet.ShownNotification
 import com.profpay.core.database.notification.NotificationDelivery
 import com.profpay.core.network.auth.WalletAuthProvider
@@ -239,6 +240,59 @@ class AutomaticAmlQueueTest {
 
         assertTrue(drain())
         assertTrue(checkNotNull(stored).submissionStarted)
+        coVerify(exactly = 0) { payments.pay(any(), any(), any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun manualReviewDefersStatusChecksWithoutSubmittingAnotherPayment() = runTest {
+        val review = AmlReport(0L, "", 0.0, AmlStatus.REVIEW_REQUIRED, emptyList(), 0L)
+        coEvery { reports(job.userId, job.address, job.txId, job.token, any(), any(), any()) } returns
+            Result.success(review)
+
+        assertTrue(drain())
+        val waiting = checkNotNull(stored)
+        assertTrue(waiting.submissionStarted)
+        assertEquals(now + 3_600_000L, waiting.retryAt)
+        coVerify(exactly = 1) { sync.claim(match { it.eventId == "aml-auto:${job.txId}" }) }
+
+        now = waiting.retryAt - 1
+        assertTrue(drain())
+        coVerify(exactly = 1) { reports(job.userId, job.address, job.txId, job.token, any(), any(), any()) }
+
+        now = waiting.retryAt
+        coEvery { reports(job.userId, job.address, job.txId, job.token, any(), any(), any()) } returns
+            Result.failure(AmlError.ReportNotFound(job.txId))
+        assertTrue(drain())
+
+        assertTrue(checkNotNull(stored).submissionStarted)
+        coVerify(exactly = 0) { payments.pay(any(), any(), any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun reportErrorOnlyClosesTheMatchingLocalPaymentAttempt() = runTest {
+        val attempt = PendingAmlTransactionEntity(
+            id = 42L,
+            txid = job.txId,
+            address = job.address,
+            token = job.token,
+            paymentTxId = "current-payment",
+        )
+        val failed = AmlReport(0L, "", 0.0, AmlStatus.ERROR, emptyList(), 0L, paymentTxId = "older-payment")
+        coEvery { pendingPayments.blockingPayment(job.txId, job.address, job.token) } returns attempt
+        coEvery { reports(job.userId, job.address, job.txId, job.token, any(), any(), any()) } returnsMany listOf(
+            Result.success(failed),
+            Result.success(failed.copy(paymentTxId = attempt.paymentTxId)),
+        )
+
+        assertTrue(drain())
+        assertTrue(checkNotNull(stored).submissionStarted)
+        coVerify(exactly = 0) { pendingPayments.markAsError(any()) }
+
+        now = checkNotNull(stored).retryAt
+        assertFalse(drain())
+
+        assertNull(stored)
+        coVerify(exactly = 1) { pendingPayments.markAsError(42L) }
         coVerify(exactly = 0) { payments.pay(any(), any(), any(), any(), any(), any(), any()) }
     }
 

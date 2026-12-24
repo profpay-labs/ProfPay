@@ -1,6 +1,7 @@
 package com.profpay.feature.transfer.presentation.model
 
 import com.profpay.domain.transfer.exception.TransferError
+import com.profpay.domain.transfer.exception.TransferError.FeeConfigurationUnavailable.Reason
 import com.profpay.domain.transfer.model.TransferOutcome
 import com.profpay.domain.transfer.model.TransferUiResult
 import com.profpay.wallet.presentation.ui.shared.utils.feeAmount
@@ -67,6 +68,11 @@ object TransferErrorMapper {
             "Комиссия должна быть больше 0"
         is TransferError.FeeAddressUnavailable ->
             "Не удалось получить адрес для комиссии"
+        is TransferError.FeeConfigurationUnavailable -> when (error.reason) {
+            Reason.CONNECTION -> "Не удалось загрузить настройки комиссии. Проверьте подключение и повторите попытку."
+            Reason.MISSING -> "Комиссия пока не настроена. Попробуйте позже."
+            Reason.UNAVAILABLE -> "Настройки комиссии временно недоступны. Попробуйте позже."
+        }
         is TransferError.ServerError ->
             "Ошибка сервера при отправке"
         is TransferError.TransferRejected ->

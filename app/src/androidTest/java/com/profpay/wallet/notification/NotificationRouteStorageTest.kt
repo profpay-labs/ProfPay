@@ -22,6 +22,7 @@ import com.profpay.core.database.entities.wallet.NotificationTransferHint
 import com.profpay.core.database.entities.wallet.ShownNotification
 import com.profpay.core.database.entities.wallet.TransactionEntity
 import com.profpay.core.database.entities.wallet.WalletProfileEntity
+import com.profpay.core.security.biometric.BiometricLoginKey
 import com.profpay.core.security.lock.AppLockManager
 import com.profpay.data.market.repository.local.ExchangeRatesLocalRepositoryImpl
 import com.profpay.data.transfer.repository.NotificationRepository
@@ -99,6 +100,7 @@ class NotificationRouteStorageTest {
                 io = Dispatchers.IO,
                 biometrics = Mockito.mock(BiometricSettingsRepository::class.java),
                 privacy = WalletPrivacy { true },
+                biometricKey = BiometricLoginKey(),
             )
 
             withDatabase(name) { db ->
@@ -113,7 +115,6 @@ class NotificationRouteStorageTest {
                 try {
                     withTimeout(5_000) { pin.lockState.first { it == LockState.RequireUnlock } }
                     assertTrue(pin.notificationPinOnly.value)
-                    withContext(Dispatchers.Main.immediate) { pin.unlockWithBiometric() }
                     assertTrue(lock.isLocked.value)
                     assertNull(withTimeoutOrNull(200) { destinations.receive() })
 

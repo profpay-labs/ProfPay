@@ -2,6 +2,8 @@ package com.profpay.feature.transfer.presentation.receipt
 
 import androidx.lifecycle.viewModelScope
 import com.profpay.core.security.lock.AppLockManager
+import com.profpay.domain.transfer.exception.TransferError.FeeConfigurationUnavailable
+import com.profpay.domain.transfer.exception.TransferError.FeeConfigurationUnavailable.Reason
 import com.profpay.domain.transfer.model.EstimateCommissionResult
 import com.profpay.domain.transfer.model.TransferOutcome
 import com.profpay.domain.transfer.model.TransferUiResult
@@ -90,6 +92,38 @@ class TransferConfirmationViewModelTest {
             viewModel.consumeTransferEvent()
             runCurrent()
             coVerify(exactly = 1) { transfers.acknowledgeConfirmation("request") }
+        } finally {
+            viewModel.viewModelScope.cancel()
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun missingFeeConfigurationPreventsMovingAReceiptToTheMainAddress() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        val addresses = mockk<AddressLocalRepository> {
+            coEvery { getGeneralAddressByWalletId(1) } returns "main"
+        }
+        val viewModel = ReceiptTransferViewModel(MoveReceiptToMainAddress(addresses, transfers), access, dispatcher)
+        coEvery { transfers.commissionPayer(sender, "USDT") } returns "reserve"
+        coEvery { transfers.estimateCommission(sender, "main", "USDT", amount) } returns quote
+
+        try {
+            viewModel.prepareTransaction(wallet, amount, "USDT", 8)
+            val oldReview = checkNotNull(viewModel.review.value)
+
+            coEvery { transfers.estimateCommission(sender, "main", "USDT", amount) } throws
+                FeeConfigurationUnavailable(Reason.MISSING)
+            val result = viewModel.prepareTransaction(wallet, amount, "USDT", 8)
+            viewModel.onConfirmTransaction(oldReview)
+            runCurrent()
+
+            assertEquals(CommissionUiState.Error("Комиссия пока не настроена. Попробуйте позже."), result)
+            assertNull(viewModel.review.value)
+            coVerify(exactly = 0) {
+                transfers.sendTransaction(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            }
         } finally {
             viewModel.viewModelScope.cancel()
             Dispatchers.resetMain()

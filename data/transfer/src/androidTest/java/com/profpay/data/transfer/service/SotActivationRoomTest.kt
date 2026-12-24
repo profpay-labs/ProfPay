@@ -274,6 +274,27 @@ class SotActivationRoomTest {
     }
 
     @Test
+    fun lostServerReservationResponseKeepsTheSignedAttemptAfterRestart(): Unit = runBlocking {
+        recordDeposit()
+        onAcquired.set { throw IOException("Reservation response lost") }
+
+        newActivation().resume()
+
+        assertEquals(Activation(signed.txid, signed.expiresAtMillis), serverReservation.get())
+        assertEquals(signed.txid, db.getAddressActivationDao().find(RESERVE)?.txId)
+        assertEquals(0, sends.get())
+
+        reopen()
+        newActivation().resume()
+
+        assertEquals(signed.txid, db.getAddressActivationDao().find(RESERVE)?.txId)
+        assertEquals(listOf(CELL), db.getAddressActivationDao().queued(RESERVE))
+        assertEquals(0, sends.get())
+        Mockito.verify(transactions).activationCanBeReleased(signed.txid, signed.expiresAtMillis)
+        Mockito.verify(transactions).getSignedTrxTransaction(RESERVE, CELL, byteArrayOf(), BigInteger.valueOf(1_000))
+    }
+
+    @Test
     fun activationInsertFailureRollsBackTheDepositAndBalanceRequest() = runBlocking {
         db.openHelper.writableDatabase.execSQL(
             """

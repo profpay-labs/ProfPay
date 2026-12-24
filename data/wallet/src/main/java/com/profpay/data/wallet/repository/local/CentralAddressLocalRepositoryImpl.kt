@@ -1,6 +1,7 @@
 package com.profpay.data.wallet.repository.local
 
 import android.util.Log
+import com.profpay.core.common.di.IoDispatcher
 import com.profpay.core.database.dao.wallet.CentralAddressDao
 import com.profpay.core.database.dao.wallet.CentralAddressMetadata
 import com.profpay.core.database.entities.wallet.CentralAddressEntity
@@ -15,7 +16,7 @@ import java.math.BigInteger
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
@@ -29,6 +30,7 @@ class CentralAddressLocalRepositoryImpl @Inject constructor(
     private val keys: ReserveKeyStorage,
     private val addresses: AddressLocalRepository,
     private val privateKeys: PrivateKeyProvider,
+    @param:IoDispatcher private val io: CoroutineDispatcher,
 ) : CentralAddressLocalRepository {
     private val writes = Mutex()
 
@@ -79,12 +81,14 @@ class CentralAddressLocalRepositoryImpl @Inject constructor(
         }
     }
 
-    override suspend fun get(): CentralAddressLocal? = withContext(Dispatchers.IO) { dao.getCentralAddress()?.open() }
+    override suspend fun get(): CentralAddressLocal? = withContext(io) {
+        dao.getCentralAddress()?.open()
+    }
 
     override fun observeSummary(): Flow<CentralAddressSummary?> =
         dao.observeMetadata(ReserveKeyStorage.PREFIX).map { row ->
             row?.let { CentralAddressSummary(it.address, it.balance, it.keyAvailable()) }
-        }.flowOn(Dispatchers.IO)
+        }.flowOn(io)
 
     private fun CentralAddressMetadata.keyAvailable(): Boolean = try {
         keys.keyAvailable(address, encrypted, storedKeyLength)

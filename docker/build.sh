@@ -1,79 +1,102 @@
 #!/bin/bash
 
-set -e
+set -euo pipefail
 
-# Colors for output
-RED='\033[0;31m'
-GREEN='\033[0;32m'
-YELLOW='\033[1;33m'
-NC='\033[0m' # No Color
+trim() {
+    local value=$1
+    value=${value#"${value%%[![:space:]]*}"}
+    printf '%s' "${value%"${value##*[![:space:]]}"}"
+}
 
-echo -e "${GREEN}🚀 ProfPayWallet Release Builder${NC}"
-echo "=================================="
+project_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
+cd -- "$project_dir"
 
-# Check if .env file exists
-if [ ! -f ".env" ]; then
-    echo -e "${RED}❌ Error: .env file not found!${NC}"
-    echo ""
-    echo "Please create a .env file with the following content:"
-    echo ""
-    echo "KEYSTORE_FILE=path/to/your/keystore.jks"
-    echo "KEYSTORE_PASSWORD=your_keystore_password"
-    echo "KEY_ALIAS=your_key_alias"
-    echo "KEY_PASSWORD=your_key_password"
-    echo ""
+if [[ ! -r .env ]]; then
+    printf 'Create .env from docker/.env.example before building.\n' >&2
     exit 1
 fi
 
-# Load .env file
-export $(grep -v '^#' .env | xargs)
+declare -A signing
+while IFS= read -r line || [[ -n $line ]]; do
+    [[ $line == *=* ]] || continue
 
-# Validate required variables
-if [ -z "$KEYSTORE_FILE" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
-    echo -e "${RED}❌ Error: Missing required environment variables in .env${NC}"
+    name=$(trim "${line%%=*}")
+    case "$name" in
+        KEYSTORE_FILE|KEYSTORE_PASSWORD|KEY_ALIAS|KEY_PASSWORD)
+            signing[$name]=$(trim "${line#*=}")
+            ;;
+    esac
+done < .env
+
+for name in KEYSTORE_FILE KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+    if [[ -z ${signing[$name]:-} ]]; then
+        printf 'Missing %s in .env.\n' "$name" >&2
+        exit 1
+    fi
+done
+
+if [[ ! -f ${signing[KEYSTORE_FILE]} || ! -r ${signing[KEYSTORE_FILE]} ]]; then
+    printf 'KEYSTORE_FILE must point to a readable keystore.\n' >&2
     exit 1
 fi
 
-# Check if keystore file exists
-if [ ! -f "$KEYSTORE_FILE" ]; then
-    echo -e "${RED}❌ Error: Keystore file not found: $KEYSTORE_FILE${NC}"
-    exit 1
+keystore=$(realpath -- "${signing[KEYSTORE_FILE]}")
+build_dir=$(mktemp -d)
+trap 'rm -rf -- "$build_dir"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+cp docker/Dockerfile.release "$build_dir/Dockerfile.release"
+cp .dockerignore "$build_dir/Dockerfile.release.dockerignore"
+
+local_inputs=("$keystore" "$(realpath -- .env)")
+if [[ -f gradle.properties ]]; then
+    local_inputs+=("$(realpath -- gradle.properties)")
 fi
 
-echo -e "${YELLOW}📦 Building Docker image...${NC}"
+# Exclude resolved paths even when a local secret is linked under another name.
+for path in "${local_inputs[@]}"; do
+    [[ $path == "$project_dir/"* ]] || continue
 
-# Build Docker image with build args
-docker build \
-    -f docker/Dockerfile.release \
-    --build-arg KEYSTORE_FILE="$KEYSTORE_FILE" \
-    --build-arg KEYSTORE_PASSWORD="$KEYSTORE_PASSWORD" \
-    --build-arg KEY_ALIAS="$KEY_ALIAS" \
-    --build-arg KEY_PASSWORD="$KEY_PASSWORD" \
-    -t telegramwallet-builder \
+    pattern=${path#"$project_dir/"}
+    pattern=${pattern//\\/\\\\}
+    pattern=${pattern//\[/\\[}
+    pattern=${pattern//\*/\\*}
+    pattern=${pattern//\?/\\?}
+    pattern=${pattern// /[ ]}
+    pattern=${pattern//$'\t'/[$'\t']}
+    pattern=${pattern//$'\n'/?}
+    printf '\n/%s\n' "$pattern" >> "$build_dir/Dockerfile.release.dockerignore"
+done
+
+ln -s -- "$keystore" "$build_dir/release-keystore"
+(
+    umask 077
+    printf '%s\n' \
+        'KEYSTORE_FILE=/run/secrets/release_keystore' \
+        "KEYSTORE_PASSWORD=${signing[KEYSTORE_PASSWORD]}" \
+        "KEY_ALIAS=${signing[KEY_ALIAS]}" \
+        "KEY_PASSWORD=${signing[KEY_PASSWORD]}" > "$build_dir/signing.env"
+)
+
+secrets=(
+    --secret "id=release_keystore,src=$build_dir/release-keystore"
+    --secret "id=release_signing_env,src=$build_dir/signing.env"
+)
+if [[ -f gradle.properties ]]; then
+    ln -s -- "$project_dir/gradle.properties" "$build_dir/gradle.properties"
+    secrets+=(--secret "id=local_gradle_properties,src=$build_dir/gradle.properties")
+fi
+
+printf 'Building Release APK…\n'
+# BuildKit does not invalidate cached steps when the signing secrets change.
+docker buildx build \
+    --file "$build_dir/Dockerfile.release" \
+    --no-cache-filter builder \
+    "${secrets[@]}" \
+    --output "type=local,dest=$build_dir/apk" \
     .
 
-echo -e "${YELLOW}📥 Extracting APK...${NC}"
-
-# Create output directory
-mkdir -p ./build-output
-
-# Extract APK from container
-docker run --rm \
-    -v "$(pwd)/build-output:/out" \
-    telegramwallet-builder \
-    cp /app/app-release.apk /out/
-
-# Get APK info
-APK_PATH="./build-output/app-release.apk"
-if [ -f "$APK_PATH" ]; then
-    APK_SIZE=$(du -h "$APK_PATH" | cut -f1)
-    echo ""
-    echo -e "${GREEN}✅ Build successful!${NC}"
-    echo "=================================="
-    echo -e "📱 APK Location: ${YELLOW}$APK_PATH${NC}"
-    echo -e "📦 APK Size: ${YELLOW}$APK_SIZE${NC}"
-    echo ""
-else
-    echo -e "${RED}❌ Build failed! APK not found.${NC}"
-    exit 1
-fi
+mkdir -p build-output
+mv -f -- "$build_dir/apk/app-release.apk" build-output/app-release.apk
+printf 'APK saved to %s/build-output/app-release.apk\n' "$project_dir"

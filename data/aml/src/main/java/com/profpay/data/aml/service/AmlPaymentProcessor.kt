@@ -9,6 +9,7 @@ import com.profpay.core.network.exception.ApiException
 import com.profpay.core.network.exception.NetworkError
 import com.profpay.core.network.monitor.NetworkMonitor
 import com.profpay.core.tron.Tron
+import com.profpay.core.tron.model.SignedTransactionData
 import com.profpay.core.tron.network.TronUnavailableException
 import com.profpay.domain.aml.exception.AmlError
 import com.profpay.domain.aml.model.AmlPaymentQuote
@@ -21,7 +22,9 @@ import com.profpay.domain.aml.usecase.AmlPaymentOutcome
 import com.profpay.domain.aml.usecase.PayAmlReport
 import com.profpay.domain.aml.usecase.ProcessAmlPaymentUseCase
 import com.profpay.domain.user.repository.local.ProfileLocalRepository
+import com.profpay.domain.wallet.model.local.CentralAddressLocal
 import com.profpay.domain.wallet.repository.local.CentralAddressLocalRepository
+import java.math.BigInteger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.sync.Mutex
@@ -64,6 +67,7 @@ class AmlPaymentProcessor @Inject constructor(
             if (!canSubmit() || !authorization.isCurrent() || network.state.value.issue != null) {
                 return@withLock AmlPaymentOutcome.Unavailable
             }
+
             val asset = tokenName?.uppercase() ?: "USDT"
             if (pending.blockingPayment(txId, address, asset) != null) return@withLock AmlPaymentOutcome.Pending
 
@@ -83,25 +87,14 @@ class AmlPaymentProcessor @Inject constructor(
 
             if (quote.payerAddress != payer.address) return@withLock AmlPaymentOutcome.PayerChanged
             if (amount.signum() <= 0) return@withLock AmlPaymentOutcome.Rejected(AmlError.QuoteChanged)
-            val balance = try {
-                tron.addressUtilities.getTrxBalance(payer.address)
-            } catch (_: TronUnavailableException) {
-                return@withLock AmlPaymentOutcome.Rejected(AmlError.ChainUnavailable)
-            }
-            if (balance < amount) {
-                return@withLock AmlPaymentOutcome.InsufficientBalance(amount)
-            }
 
-            val key = ByteUtils.parseHex(payer.privateKey)
             val (signed, bandwidth) = try {
-                val signed = tron.transactions.getSignedTrxTransaction(payer.address, quote.paymentAddress, key, amount)
-                val estimate = tron.transactions.estimateBandwidthTrx(payer.address, quote.paymentAddress, key, amount)
+                val balance = tron.addressUtilities.getTrxBalance(payer.address)
+                if (balance < amount) return@withLock AmlPaymentOutcome.InsufficientBalance(amount)
 
-                signed to estimate.bandwidth
+                signPayment(payer, quote, amount)
             } catch (_: TronUnavailableException) {
                 return@withLock AmlPaymentOutcome.Rejected(AmlError.ChainUnavailable)
-            } finally {
-                key.fill(0)
             }
 
             if (profiles.getUserId() != userId) return@withLock AmlPaymentOutcome.Unavailable
@@ -113,25 +106,15 @@ class AmlPaymentProcessor @Inject constructor(
                 return@withLock AmlPaymentOutcome.Rejected(AmlError.PaymentExpired)
             }
 
-            // Сохраняем идентификатор попытки до отправки, чтобы сверить исход после перезапуска.
-            val paymentId = pending.insert(
-                PendingAmlTransactionLocal(
+            saveAndSubmit(
+                attempt = PendingAmlTransactionLocal(
                     txId = txId,
                     address = address,
                     token = asset,
                     paymentTxId = signed.txid,
                     paymentExpiresAtMillis = signed.expiresAtMillis,
                 ),
-                automatic = automatic,
-            )
-            if (paymentId == -1L) return@withLock AmlPaymentOutcome.Pending
-            if (!submission.isCurrent()) {
-                pending.markAsError(paymentId)
-                return@withLock AmlPaymentOutcome.Unavailable
-            }
-
-            val result = submitPayment(
-                ProcessAmlPaymentUseCase.Params(
+                request = ProcessAmlPaymentUseCase.Params(
                     userId = userId,
                     txHash = txId,
                     address = address,
@@ -142,29 +125,55 @@ class AmlPaymentProcessor @Inject constructor(
                     quotedServiceFeeSun = quote.serviceFeeSun,
                     authorization = submission,
                 ),
-            )
-
-            result.fold(
-                onSuccess = { response ->
-                    if (response.status == PaymentStatus.FAILED) {
-                        pending.markAsError(paymentId)
-                        AmlPaymentOutcome.Rejected()
-                    } else {
-                        AmlPaymentOutcome.Accepted
-                    }
-                },
-                onFailure = { error ->
-                    when {
-                        error is CancellationException -> throw error
-                        error.isDefinitiveRejection() -> {
-                            pending.markAsError(paymentId)
-                            AmlPaymentOutcome.Rejected(error)
-                        }
-                        else -> AmlPaymentOutcome.Pending
-                    }
-                },
+                automatic = automatic,
             )
         }
+    }
+
+    private fun signPayment(
+        payer: CentralAddressLocal,
+        quote: AmlPaymentQuote,
+        amount: BigInteger,
+    ): Pair<SignedTransactionData, Long> {
+        val key = ByteUtils.parseHex(payer.privateKey)
+        try {
+            val signed = tron.transactions.getSignedTrxTransaction(payer.address, quote.paymentAddress, key, amount)
+            val estimate = tron.transactions.estimateBandwidthTrx(payer.address, quote.paymentAddress, key, amount)
+
+            return signed to estimate.bandwidth
+        } finally {
+            key.fill(0)
+        }
+    }
+
+    private suspend fun saveAndSubmit(
+        attempt: PendingAmlTransactionLocal,
+        request: ProcessAmlPaymentUseCase.Params,
+        automatic: Boolean,
+    ): AmlPaymentOutcome {
+        // Сохраняем идентификатор попытки до отправки, чтобы сверить исход после перезапуска.
+        val paymentId = pending.insert(attempt, automatic)
+        if (paymentId == -1L) return AmlPaymentOutcome.Pending
+        if (!request.authorization.isCurrent()) {
+            pending.markAsError(paymentId)
+            return AmlPaymentOutcome.Unavailable
+        }
+
+        return submitPayment(request).fold(
+            onSuccess = { response ->
+                if (response.status != PaymentStatus.FAILED) return@fold AmlPaymentOutcome.Accepted
+
+                pending.markAsError(paymentId)
+                AmlPaymentOutcome.Rejected()
+            },
+            onFailure = { error ->
+                if (error is CancellationException) throw error
+                if (!error.isDefinitiveRejection()) return@fold AmlPaymentOutcome.Pending
+
+                pending.markAsError(paymentId)
+                AmlPaymentOutcome.Rejected(error)
+            },
+        )
     }
 
     private fun Throwable.isDefinitiveRejection(): Boolean = when (this) {

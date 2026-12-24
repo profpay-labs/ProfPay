@@ -1,5 +1,6 @@
 package com.profpay.data.transfer.service
 
+import android.os.Looper
 import androidx.room.Room
 import androidx.test.platform.app.InstrumentationRegistry
 import com.profpay.core.database.AppDatabase
@@ -13,10 +14,13 @@ import com.profpay.core.tron.network.TronUnavailableException
 import java.io.IOException
 import java.math.BigInteger
 import java.util.UUID
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -45,6 +49,23 @@ class BalanceRefreshQueueTest {
     fun tearDown() {
         db.close()
         context.deleteDatabase(databaseName)
+    }
+
+    @Test
+    fun foregroundRefreshReadsTronOffTheMainThread(): Unit = runBlocking {
+        val tokenId = addAddress(1, "wallet")
+        queue.enqueue(listOf(BalanceRefresh("first", "wallet", "TRX")))
+        val target = queue.pending("first").single()
+        Mockito.`when`(node.getTrxBalance("wallet")).thenAnswer {
+            assertNotSame(Looper.getMainLooper().thread, Thread.currentThread())
+            BigInteger.TEN
+        }
+
+        val refreshed = withContext(Dispatchers.Main) { refresh().refresh(target) }
+
+        assertTrue(refreshed)
+        assertEquals(BigInteger.TEN, db.getTokenDao().balance(tokenId))
+        assertTrue(queue.pending("first").isEmpty())
     }
 
     @Test
@@ -132,7 +153,7 @@ class BalanceRefreshQueueTest {
         return db.getTokenDao().insert(TokenEntity(addressId = id, tokenName = "TRX", balance = BigInteger.ONE))
     }
 
-    private fun refresh() = BalanceRefreshSync(db, node) { now }
+    private fun refresh() = BalanceRefreshSync(db, node, nowMillis = { now }, io = Dispatchers.IO)
 
     private fun reserveTask() = BalanceRefresh("reserve", "reserve", "TRX")
 }

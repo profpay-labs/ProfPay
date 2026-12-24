@@ -2,6 +2,7 @@ package com.profpay.feature.settings.presentation.security.recovery
 
 import android.content.ContentResolver
 import android.net.Uri
+import android.os.CancellationSignal
 import android.provider.OpenableColumns
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -23,7 +24,9 @@ import com.profpay.core.security.profile.ProfileRecoveryFile.Companion.MIN_PASSW
 import com.profpay.wallet.presentation.ui.theme.isGraphite
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.resume
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -34,6 +37,7 @@ fun ProfileRecoveryFileDialog(
     confirm: (CharArray) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    val resolver = LocalContext.current.contentResolver
 
     ModalBottomSheet(
         onDismissRequest = dismiss,
@@ -47,10 +51,9 @@ fun ProfileRecoveryFileDialog(
         tonalElevation = 0.dp,
     ) {
         key(fileToOpen) {
-            val resolver = LocalContext.current.contentResolver
             val fileName by produceState<String?>(null, fileToOpen) {
                 if (fileToOpen != null) {
-                    value = withContext(Dispatchers.IO) { resolver.displayName(fileToOpen) }
+                    value = resolver.displayName(fileToOpen)
                 }
             }
 
@@ -66,9 +69,19 @@ fun ProfileRecoveryFileDialog(
     }
 }
 
-private fun ContentResolver.displayName(uri: Uri): String? {
+private suspend fun ContentResolver.displayName(uri: Uri): String? = withContext(Dispatchers.IO) {
+    suspendCancellableCoroutine { continuation ->
+        val signal = CancellationSignal()
+        continuation.invokeOnCancellation { signal.cancel() }
+        if (!continuation.isActive) return@suspendCancellableCoroutine
+
+        continuation.resume(queryDisplayName(uri, signal))
+    }
+}
+
+private fun ContentResolver.queryDisplayName(uri: Uri, signal: CancellationSignal): String? {
     try {
-        query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+        query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, signal)?.use { cursor ->
             val column = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
             if (column < 0 || !cursor.moveToFirst()) return null
 
