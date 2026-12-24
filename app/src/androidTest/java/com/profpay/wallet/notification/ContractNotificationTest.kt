@@ -24,7 +24,6 @@ import com.profpay.core.database.AppDatabase
 import com.profpay.core.database.entities.wallet.ShownNotification
 import com.profpay.core.network.monitor.NetworkMonitor
 import com.profpay.core.security.lock.AppLockManager
-import com.profpay.core.tron.Tron
 import com.profpay.data.transfer.repository.NotificationRepository
 import com.profpay.domain.contract.model.Deal
 import com.profpay.domain.contract.model.DealParticipant
@@ -81,7 +80,6 @@ class ContractNotificationTest {
             val lock = AppLockManager(mock())
             val notifications = NotificationOpenViewModel(NotificationRepository(database), lock)
             val network = NetworkMonitor(context)
-            val tron = Tron(mock(), mock(), mock(), mock(), mock(), mock(), mock())
             val contracts = mock<SmartContractLocalRepository>()
             val profile = mock<AppStateRepository>()
             Mockito.`when`(contracts.observe()).thenReturn(flowOf(null))
@@ -115,7 +113,7 @@ class ContractNotificationTest {
                                             addressLocalRepository = mock(),
                                             smartContractLocalRepository = contracts,
                                             walletProfiles = mock(),
-                                            tron = tron,
+                                            overviewReader = mock(),
                                             ioDispatcher = Dispatchers.IO,
                                             network = network,
                                             appState = profile,

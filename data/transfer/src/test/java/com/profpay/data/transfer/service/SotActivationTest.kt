@@ -49,6 +49,7 @@ class SotActivationTest {
     private val api = mockk<ReserveApi>()
     private val tron = mockk<Tron>()
     private val transactions = mockk<TronTransactionsApi>()
+    private val funding = mockk<VerifyReserveFunding>()
 
     @Before
     fun setUp() {
@@ -89,7 +90,7 @@ class SotActivationTest {
         every { transactions.activationCanBeReleased("other", 120_000L) } returns false
 
         val activation = SotActivation(
-            db, auth, lock, wallets, central, tron, profiles, factory, StandardTestDispatcher(testScheduler),
+            db, auth, lock, wallets, central, tron, profiles, funding, factory, StandardTestDispatcher(testScheduler),
         )
         activation.resume()
 
@@ -111,12 +112,12 @@ class SotActivationTest {
         coEvery { dao.finishRequest("reserve", "cell") } returns Unit
         val dispatcher = StandardTestDispatcher(testScheduler)
 
-        SotActivation(db, auth, lock, wallets, central, tron, profiles, factory, dispatcher).resume()
+        SotActivation(db, auth, lock, wallets, central, tron, profiles, funding, factory, dispatcher).resume()
 
         coVerify(exactly = 0) { dao.finishRequest(any(), any()) }
         verify(exactly = 0) { transactions.broadcastSignedTrx(any(), any()) }
 
-        SotActivation(db, auth, lock, wallets, central, tron, profiles, factory, dispatcher).resume()
+        SotActivation(db, auth, lock, wallets, central, tron, profiles, funding, factory, dispatcher).resume()
 
         coVerify(exactly = 1) { dao.finishRequest("reserve", "cell") }
         coVerify(exactly = 0) { api.activation(match { it.next != null }, any()) }
@@ -125,12 +126,31 @@ class SotActivationTest {
     }
 
     @Test
+    fun unavailableFundingKeepsPreviousRequestWithoutSigning() = runTest {
+        val chain = mockk<TronAddressApi>()
+        every { tron.addressUtilities } returns chain
+        coEvery { api.activation(any(), any()) } returns ActivationResult(false, null)
+        coEvery { chain.isAddressActivatedOnSolidChain("cell", 0) } returns false
+        coEvery { chain.isAddressActivated("cell") } returns false
+        coEvery { funding.availableBalance("reserve") } returns null
+
+        val activation = SotActivation(
+            db, auth, lock, wallets, central, tron, profiles, funding, factory, StandardTestDispatcher(testScheduler),
+        )
+        activation.resume()
+
+        coVerify(exactly = 1) { funding.availableBalance("reserve") }
+        coVerify(exactly = 0) { dao.finishRequest(any(), any()) }
+        verify(exactly = 0) { transactions.getSignedTrxTransaction(any(), any(), any(), any()) }
+    }
+
+    @Test
     fun unavailableCoordinationLeavesRequestQueuedWithoutBroadcast() = runTest {
         val authorization = slot<WalletRequestAuthorization>()
         coEvery { api.activation(any(), capture(authorization)) } throws IOException()
 
         val activation = SotActivation(
-            db, auth, lock, wallets, central, tron, profiles, factory, StandardTestDispatcher(testScheduler),
+            db, auth, lock, wallets, central, tron, profiles, funding, factory, StandardTestDispatcher(testScheduler),
         )
         activation.resume()
 

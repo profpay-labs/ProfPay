@@ -8,6 +8,7 @@ import com.profpay.domain.user.model.AppState
 import com.profpay.domain.user.repository.AppStateRepository
 import com.profpay.domain.user.repository.InstallationEnrollment
 import com.profpay.domain.wallet.repository.local.CentralAddressLocalRepository
+import com.profpay.wallet.BuildConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
@@ -22,7 +23,7 @@ class AppInitializer @Inject constructor(
     @param:IoDispatcher private val ioDispatcher: CoroutineDispatcher,
 ) {
     suspend fun initialize() = withContext(ioDispatcher) {
-        if (WalletSpace.current == WalletSpace.Primary) {
+        if (WalletSpace.current == WalletSpace.Primary && BuildConfig.BUGFENDER_API_KEY.isNotBlank()) {
             Bugfender.setDeviceBoolean("app.first_started", appStateRepository.getAppState() == AppState.NotRegistered)
         }
 

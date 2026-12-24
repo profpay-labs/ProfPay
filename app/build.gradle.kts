@@ -1,5 +1,4 @@
 import dev.detekt.gradle.Detekt
-import io.sentry.android.gradle.instrumentation.logcat.LogcatLevel
 import java.util.Properties
 
 plugins {
@@ -55,23 +54,29 @@ tasks.withType<Detekt>().configureEach {
 //    toolVersion = "0.8.10"
 // }
 
+val verificationBuild = providers.gradleProperty("profpayVerificationBuild")
+    .map(String::toBooleanStrict)
+    .orElse(false)
+    .get()
+
 sentry {
+    if (verificationBuild) {
+        includeProguardMapping.set(false)
+        autoUploadProguardMapping.set(false)
+        autoUploadSourceContext.set(false)
+    }
+
     tracingInstrumentation {
         enabled.set(true)
 
         logcat {
-            enabled.set(true)
-            minLevel.set(LogcatLevel.ERROR)
+            enabled.set(false)
         }
     }
 }
 
-ksp {
-    arg("room.schemaLocation", "$projectDir/schemas")
-}
-
 val envFile = rootProject.file(".env")
-if (envFile.exists()) {
+if (!verificationBuild && envFile.exists()) {
     envFile.readLines().forEach { line ->
         if (line.isNotBlank() && !line.startsWith("#")) {
             val parts = line.split("=", limit = 2)
@@ -109,16 +114,18 @@ android {
     namespace = "com.profpay.wallet"
     compileSdk = 36
 
-    signingConfigs {
-        create("release") {
-            storeFile = file(System.getProperty("KEYSTORE_FILE")
-                ?: throw RuntimeException("❌ KEYSTORE_FILE is not set. Check your .env file."))
-            storePassword = System.getProperty("KEYSTORE_PASSWORD")
-                ?: throw RuntimeException("❌ KEYSTORE_PASSWORD is not set. Check your .env file.")
-            keyAlias = System.getProperty("KEY_ALIAS")
-                ?: throw RuntimeException("❌ KEY_ALIAS is not set. Check your .env file.")
-            keyPassword = System.getProperty("KEY_PASSWORD")
-                ?: throw RuntimeException("❌ KEY_PASSWORD is not set. Check your .env file.")
+    if (!verificationBuild) {
+        signingConfigs {
+            create("release") {
+                storeFile = file(System.getProperty("KEYSTORE_FILE")
+                    ?: throw RuntimeException("❌ KEYSTORE_FILE is not set. Check your .env file."))
+                storePassword = System.getProperty("KEYSTORE_PASSWORD")
+                    ?: throw RuntimeException("❌ KEYSTORE_PASSWORD is not set. Check your .env file.")
+                keyAlias = System.getProperty("KEY_ALIAS")
+                    ?: throw RuntimeException("❌ KEY_ALIAS is not set. Check your .env file.")
+                keyPassword = System.getProperty("KEY_PASSWORD")
+                    ?: throw RuntimeException("❌ KEY_PASSWORD is not set. Check your .env file.")
+            }
         }
     }
 
@@ -133,21 +140,23 @@ android {
 //        PATCH: Исправление ошибок и незначительные улучшения без изменения функциональности.
         versionName = "3.6.3" // MAJOR.MINOR.PATCH
 
+        buildConfigField("Boolean", "IS_VERIFICATION_BUILD", verificationBuild.toString())
+        val bugfenderKey = if (verificationBuild) "" else providers.gradleProperty("BUGFENDER_API_KEY").orElse("").get()
+        buildConfigField("String", "BUGFENDER_API_KEY", "\"${bugfenderKey}\"")
+
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
             useSupportLibrary = true
         }
-        javaCompileOptions {
-            annotationProcessorOptions {
-                arguments["room.schemaLocation"] = "$projectDir/schemas"
-            }
-        }
-
-        buildConfigField("String", "BUGFENDER_API_KEY", "\"${project.findProperty("BUGFENDER_API_KEY") ?: ""}\"")
     }
 
     buildTypes {
         release {
+            if (verificationBuild) {
+                applicationIdSuffix = ".verification"
+                versionNameSuffix = "-verification"
+            }
+
             isDebuggable = false
             isMinifyEnabled = true
             isShrinkResources = true
@@ -156,9 +165,8 @@ android {
                 "proguard-rules.pro"
             )
 
-            signingConfig = signingConfigs.getByName("release")
+            signingConfig = if (verificationBuild) null else signingConfigs.getByName("release")
             buildConfigField("Boolean", "IS_STAGING", "false")
-            buildConfigField("String", "BUGFENDER_API_KEY", "\"${project.findProperty("BUGFENDER_API_KEY") ?: ""}\"")
         }
         debug {
             isDebuggable = true
@@ -169,19 +177,18 @@ android {
 
             signingConfig = signingConfigs.getByName("debug")
             buildConfigField("Boolean", "IS_STAGING", "false")
-            buildConfigField("String", "BUGFENDER_API_KEY", "\"${project.findProperty("BUGFENDER_API_KEY") ?: ""}\"")
         }
         create("staging") {
             initWith(getByName("release"))
+            matchingFallbacks += listOf("release")
             isDebuggable = true
             isMinifyEnabled = false
             isShrinkResources = false
             applicationIdSuffix = ".staging"
             versionNameSuffix = "-staging"
 
-            signingConfig = signingConfigs.getByName("release")
+            signingConfig = signingConfigs.getByName(if (verificationBuild) "debug" else "release")
             buildConfigField("Boolean", "IS_STAGING", "true")
-            buildConfigField("String", "BUGFENDER_API_KEY", "\"${project.findProperty("BUGFENDER_API_KEY") ?: ""}\"")
         }
     }
     compileOptions {
@@ -229,13 +236,6 @@ kotlin {
     }
 }
 
-project.configurations.configureEach {
-    resolutionStrategy {
-        force("androidx.emoji2:emoji2-views-helper:1.3.0")
-        force("androidx.emoji2:emoji2:1.3.0")
-    }
-}
-
 buildscript {
     repositories {
         google()
@@ -254,7 +254,6 @@ dependencies {
     // Core модули
     implementation(project(":core:network"))
     implementation(project(":core:security"))
-    implementation(project(":core:crypto"))
     implementation(project(":core:tron"))
     implementation(project(":core:database"))
     implementation(project(":core:ui"))
@@ -301,10 +300,7 @@ dependencies {
     implementation(libs.androidx.hilt.navigation.compose)
     implementation(libs.androidx.graphics.shapes)
     implementation(libs.androidx.work.runtime)
-    implementation(libs.accompanist.systemuicontroller)
     implementation(libs.core.ktx)
-    implementation(libs.showcase.layout.compose)
-    implementation(libs.androidx.ui.text.google.fonts)
 
     // -------------------------------------------------
     // Dependency Injection (Hilt)
@@ -326,7 +322,6 @@ dependencies {
     // -------------------------------------------------
     // Room
     implementation(libs.room.runtime)
-    ksp(libs.room.compiler)
     implementation(libs.room.ktx)
     implementation(libs.paging.compose)
 
@@ -396,6 +391,7 @@ dependencies {
     testRuntimeOnly(libs.junit.platform.launcher)
     testImplementation(libs.mockito.kotlin)
     testImplementation(libs.kotlin.test)
+    androidTestImplementation(project(":core:crypto"))
     androidTestImplementation(libs.mockito.android)
     androidTestImplementation(libs.androidx.room.testing)
     androidTestImplementation(libs.kotlin.bip39)
@@ -406,9 +402,4 @@ dependencies {
     // -------------------------------------------------
     debugImplementation(libs.androidx.ui.tooling)
     debugImplementation(libs.androidx.ui.test.manifest)
-
-    // -------------------------------------------------
-    // Annotation Processor
-    // -------------------------------------------------
-    annotationProcessor(libs.room.compiler)
 }

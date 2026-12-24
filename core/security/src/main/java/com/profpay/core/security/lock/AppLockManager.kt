@@ -12,7 +12,10 @@ class AppLockManager @Inject constructor(
 ) {
     class UnlockedSession internal constructor(val returnedDocument: DocumentReturn? = null)
 
-    class DocumentReturn internal constructor(internal val startedAt: Long) {
+    class DocumentReturn internal constructor(
+        internal val startedAt: Long,
+        internal val isOwnerCurrent: () -> Boolean,
+    ) {
         internal var returned = false
     }
 
@@ -40,14 +43,19 @@ class AppLockManager @Inject constructor(
         cancelDocumentReturn()
     }
 
-    fun beginDocumentReturn(elapsedMillis: Long): DocumentReturn? {
+    fun beginDocumentReturn(elapsedMillis: Long, isOwnerCurrent: () -> Boolean): DocumentReturn? {
         if (_isLocked.value) return null
 
-        return DocumentReturn(elapsedMillis).also { _pendingDocument.value = it }
+        return DocumentReturn(elapsedMillis, isOwnerCurrent).also { _pendingDocument.value = it }
     }
 
     fun documentReturned(document: DocumentReturn): Boolean {
         if (_pendingDocument.value !== document || document.returned) return false
+
+        if (!document.isOwnerCurrent()) {
+            cancelDocumentReturn(document)
+            return false
+        }
 
         document.returned = true
         return true
@@ -78,7 +86,7 @@ class AppLockManager @Inject constructor(
 
         if (!deviceUnlocked) {
             lock()
-        } else if (document?.returned == true && quickReturn) {
+        } else if (document?.returned == true && quickReturn && document.isOwnerCurrent()) {
             openSession(document)
         } else {
             cancelDocumentReturn()

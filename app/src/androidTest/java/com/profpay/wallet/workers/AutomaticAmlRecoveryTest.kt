@@ -14,6 +14,9 @@ import com.profpay.core.database.entities.wallet.WalletProfileEntity
 import com.profpay.core.database.notification.NotificationDelivery
 import com.profpay.core.network.auth.WalletAuthProvider
 import com.profpay.core.security.lock.AppLockManager
+import com.profpay.core.tron.impl.TransferReceiptVerifier
+import com.profpay.core.tron.impl.TransferClaim
+import com.profpay.core.tron.impl.TransferVerification
 import com.profpay.data.aml.service.AutomaticAmlQueue
 import com.profpay.data.config.repository.AutoAmlPreferences
 import com.profpay.data.config.repository.AutoAmlSettingsRepositoryImpl
@@ -180,12 +183,17 @@ class AutomaticAmlRecoveryTest {
         lock = AppLockManager(Mockito.mock(PinManager::class.java)).apply { unlock() }
     }
 
-    private suspend fun runQueue(): Boolean =
-        AutomaticAmlQueue(
-            db, wallets, lock, auth, reports, payments, WalletPrivacy { false },
+    private suspend fun runQueue(): Boolean {
+        val receipts = Mockito.mock(TransferReceiptVerifier::class.java)
+        val claim = TransferClaim(TRANSFER, "log:0", "sender", RECEIVER, "USDT", 2_000_000.toBigInteger(), 1L)
+        Mockito.`when`(receipts.verify(claim)).thenReturn(TransferVerification.Confirmed("log:0"))
+
+        return AutomaticAmlQueue(
+            db, wallets, lock, auth, reports, payments, receipts, WalletPrivacy { false },
             AutoAmlSettingsRepositoryImpl(preferences),
             NotificationDelivery(db), AutomaticAmlQueue.Notifications { _, _ -> true },
         ).drain { now }
+    }
 
     private companion object {
         const val TRANSFER = "test-incoming"

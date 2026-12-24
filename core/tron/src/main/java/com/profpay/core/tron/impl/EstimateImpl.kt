@@ -20,7 +20,6 @@ import org.tron.trident.abi.datatypes.Type
 import org.tron.trident.abi.datatypes.Utf8String
 import org.tron.trident.abi.datatypes.generated.Uint256
 import org.tron.trident.core.ApiWrapper
-import org.tron.trident.core.key.KeyPair
 
 @Singleton
 class EstimateImpl @Inject constructor() : TronEstimateApi {
@@ -142,7 +141,7 @@ class EstimateImpl @Inject constructor() : TronEstimateApi {
         contractAddress: String,
     ): TransactionCostEstimate {
         return TronNodeManager.executeWithFailover { node ->
-            val wrapper = node.client(KeyPair.generate().toPrivateKey())
+            val wrapper = node.client()
 
             try {
                 // Estimate energy
@@ -194,7 +193,7 @@ class EstimateImpl @Inject constructor() : TronEstimateApi {
         try {
             wrapper.close()
         } catch (e: Exception) {
-            Log.w(TAG, "Failed to close ApiWrapper: $e")
+            Log.w(TAG, "Failed to close ApiWrapper: ${e.javaClass.simpleName}")
         }
     }
 

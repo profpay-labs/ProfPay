@@ -82,7 +82,7 @@ class PushEventHandler @Inject constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: RuntimeException) {
-                Sentry.captureException(error)
+                Sentry.captureMessage("Notification delivery failed (${error.javaClass.simpleName})")
                 false
             }
         }

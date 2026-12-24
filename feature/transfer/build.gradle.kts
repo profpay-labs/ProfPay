@@ -44,7 +44,7 @@ dependencies {
     implementation(project(":core:common"))
     implementation(project(":core:network"))
     implementation(project(":core:security"))
-    implementation(project(":core:tron"))
+    testImplementation(project(":core:tron"))
     implementation(project(":core:ui"))
     implementation(project(":domain:market"))
     implementation(project(":domain:user"))

@@ -8,7 +8,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
-import org.tron.trident.core.ApiWrapper
+import org.tron.trident.core.ApiWrapperBuilder
 
 class TronUnavailableException(cause: Throwable) : Exception("TRON unavailable", cause)
 
@@ -16,8 +16,13 @@ data class TronNode(
     val grpc: String,
     val solidityGrpc: String,
 ) {
-    internal fun client(key: String, timeoutMillis: Int = 8_000) =
-        ApiWrapper(grpc, solidityGrpc, key, timeoutMillis)
+    internal fun client(key: String? = null, timeoutMillis: Int = 8_000) =
+        ApiWrapperBuilder(grpc)
+            .withGrpcEndpointSolidity(solidityGrpc)
+            .withTLS()
+            .withTimeout(timeoutMillis.toLong())
+            .apply { if (key != null) withPrivateKey(key) }
+            .build()
 }
 
 /**
@@ -27,7 +32,7 @@ data class TronNode(
 object TronNodeManager {
 
     private val nodes = buildList {
-        add(TronNode("45.137.214.148:59151", "45.137.214.148:50061"))
+        add(TronNode("tron-grpc.profpay.me:443", BuildConfig.TRON_TRUSTED_SOLIDITY_GRPC))
         if (BuildConfig.TRON_BACKUP_GRPC.isNotBlank()) {
             add(TronNode(BuildConfig.TRON_BACKUP_GRPC, BuildConfig.TRON_BACKUP_SOLIDITY_GRPC))
         }

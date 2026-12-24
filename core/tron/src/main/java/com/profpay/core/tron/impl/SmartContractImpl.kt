@@ -138,7 +138,7 @@ class SmartContractImpl @Inject constructor(
         try {
             wrapper.close()
         } catch (e: Exception) {
-            Log.w(TAG, "Failed to close ApiWrapper: $e")
+            Log.w(TAG, "Failed to close ApiWrapper: ${e.javaClass.simpleName}")
         }
     }
 

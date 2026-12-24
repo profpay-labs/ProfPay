@@ -10,10 +10,12 @@ import com.profpay.core.tron.api.TronStakingApi
 import com.profpay.core.tron.api.TronTransactionsApi
 import com.profpay.core.tron.impl.AccountsImpl
 import com.profpay.core.tron.impl.AddressUtilitiesImpl
+import com.profpay.core.tron.impl.ConfirmedTransferVerifier
 import com.profpay.core.tron.impl.EstimateImpl
 import com.profpay.core.tron.impl.SmartContractImpl
 import com.profpay.core.tron.impl.StakingImpl
 import com.profpay.core.tron.impl.TransactionsImpl
+import com.profpay.core.tron.impl.TransferReceiptVerifier
 import com.profpay.core.tron.impl.TronHttpApiImpl
 import dagger.Binds
 import dagger.Module
@@ -25,6 +27,9 @@ import javax.inject.Singleton
 @Module
 @InstallIn(SingletonComponent::class)
 abstract class TronBindingsModule {
+
+    @Binds
+    abstract fun bindTransferReceiptVerifier(impl: ConfirmedTransferVerifier): TransferReceiptVerifier
 
     @Binds
     @Singleton

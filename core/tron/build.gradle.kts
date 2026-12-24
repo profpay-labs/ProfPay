@@ -6,13 +6,32 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
+val dnsName = Regex("(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\\.)+[a-zA-Z][a-zA-Z0-9-]{0,62}")
+
+fun isTlsTarget(target: String): Boolean {
+    val host = target.substringBeforeLast(':')
+    val port = target.substringAfterLast(':', "")
+
+    return host.length <= 253 && dnsName.matches(host) &&
+        port.all(Char::isDigit) && port.toIntOrNull() in 1..65535
+}
+
 val backupGrpc = providers.gradleProperty("tronBackupGrpc").orElse("").get()
 val backupSolidityGrpc = providers.gradleProperty("tronBackupSolidityGrpc").orElse("").get()
-val grpcEndpoint = Regex("[A-Za-z0-9.-]+:[0-9]{1,5}")
+val trustedSolidityGrpc = providers.gradleProperty("tronTrustedSolidityGrpc")
+    .orElse("tron-solidity.profpay.me:443").get()
+val trustedBackupSolidityGrpc = providers.gradleProperty("tronTrustedBackupSolidityGrpc").orElse("").get()
+
 require(
     (backupGrpc.isEmpty() && backupSolidityGrpc.isEmpty()) ||
-        (grpcEndpoint.matches(backupGrpc) && grpcEndpoint.matches(backupSolidityGrpc))
-) { "Configure both TRON backup gRPC endpoints as host:port" }
+        (isTlsTarget(backupGrpc) && isTlsTarget(backupSolidityGrpc))
+) { "Configure both TRON backup gRPC endpoints as TLS DNS name:port (1..65535), or leave both empty" }
+require(isTlsTarget(trustedSolidityGrpc)) {
+    "Set tronTrustedSolidityGrpc to a TLS DNS name:port (1..65535)"
+}
+require(trustedBackupSolidityGrpc.isEmpty() || isTlsTarget(trustedBackupSolidityGrpc)) {
+    "Set tronTrustedBackupSolidityGrpc to a TLS DNS name:port (1..65535), or leave it empty"
+}
 
 android {
     namespace = "com.profpay.core.tron"
@@ -27,6 +46,8 @@ android {
 
         buildConfigField("String", "TRON_BACKUP_GRPC", "\"$backupGrpc\"")
         buildConfigField("String", "TRON_BACKUP_SOLIDITY_GRPC", "\"$backupSolidityGrpc\"")
+        buildConfigField("String", "TRON_TRUSTED_SOLIDITY_GRPC", "\"$trustedSolidityGrpc\"")
+        buildConfigField("String", "TRON_TRUSTED_BACKUP_SOLIDITY_GRPC", "\"$trustedBackupSolidityGrpc\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         consumerProguardFiles("consumer-rules.pro")
@@ -55,7 +76,10 @@ dependencies {
     implementation(libs.okhttp)
 
     // TRON SDK
-    implementation(libs.trident)
+    implementation(libs.trident) {
+        exclude(group = "io.grpc", module = "grpc-netty")
+        exclude(group = "io.grpc", module = "grpc-netty-shaded")
+    }
     implementation(libs.kotlin.bip39)
     implementation(files("libs/bitcoinj-core-0.17-SNAPSHOT.jar"))
 

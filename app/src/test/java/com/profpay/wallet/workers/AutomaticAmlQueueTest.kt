@@ -4,6 +4,10 @@ import android.content.Context
 import android.content.SharedPreferences
 import com.profpay.core.database.AppDatabase
 import com.profpay.core.database.dao.ProfileDao
+import com.profpay.core.database.dao.TransactionsDao
+import com.profpay.core.database.entities.wallet.TransactionEntity
+import com.profpay.core.tron.impl.TransferReceiptVerifier
+import com.profpay.core.tron.impl.TransferVerification
 import com.profpay.core.database.dao.wallet.AddressDao
 import com.profpay.core.database.dao.wallet.AutomaticAmlJobDao
 import com.profpay.core.database.dao.wallet.PendingAmlTransactionDao
@@ -70,6 +74,7 @@ class AutomaticAmlQueueTest {
     private val lock = AppLockManager(mockk()).apply { unlock() }
     private val reports = mockk<GetAmlReportUseCase>()
     private val payments = mockk<PayAmlReport>()
+    private val receipts = mockk<TransferReceiptVerifier>()
 
     @BeforeEach
     fun setUp() {
@@ -80,6 +85,17 @@ class AutomaticAmlQueueTest {
         every { database.getAutomaticAmlJobDao() } returns jobs
         every { database.getProfileDao() } returns profiles
         every { database.getAddressDao() } returns addresses
+        val transactions = mockk<TransactionsDao>()
+        every { database.getTransactionsDao() } returns transactions
+        val deposit = TransactionEntity(
+            txId = job.txId, walletId = job.walletId, eventKey = "log:0",
+            senderAddressId = null, receiverAddressId = 2L,
+            senderAddress = "sender", receiverAddress = job.address, tokenName = job.token,
+            amount = 2_000_000.toBigInteger(), timestamp = job.createdAt, status = "Success",
+            type = 0, statusCode = 1,
+        )
+        coEvery { transactions.events(job.txId, job.walletId) } returns listOf(deposit)
+        coEvery { receipts.verify(any()) } returns TransferVerification.Confirmed(deposit.eventKey)
         every { database.getPendingAmlTransactionDao() } returns pendingPayments
         every { database.getWalletSyncDao() } returns sync
         every { NotificationUtils.showNotification(any(), any(), any(), any(), any(), any()) } returns true
@@ -126,6 +142,17 @@ class AutomaticAmlQueueTest {
         assertTrue(checkNotNull(stored).submissionStarted)
         assertEquals(now + 60_000L, checkNotNull(stored).retryAt)
         coVerify(exactly = 1) { payments.pay(any(), any(), any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun restartKeepsUnverifiedDepositWithoutStartingPayment() = runTest {
+        coEvery { receipts.verify(any()) } returns TransferVerification.Unavailable
+
+        assertTrue(drain())
+
+        assertFalse(checkNotNull(stored).submissionStarted)
+        assertEquals(now + 60_000L, checkNotNull(stored).retryAt)
+        coVerify(exactly = 0) { payments.pay(any(), any(), any(), any(), any(), any(), any()) }
     }
 
     @Test
@@ -292,7 +319,7 @@ class AutomaticAmlQueueTest {
     }
 
     private suspend fun drain(): Boolean = AutomaticAmlQueue(
-        database, wallets, lock, auth, reports, payments,
+        database, wallets, lock, auth, reports, payments, receipts,
         WalletPrivacy { EmergencyPrivacy.active(context) }, AutoAmlSettingsRepositoryImpl(preferences),
         NotificationDelivery(database),
         WalletQueueNotifications(context, mockk(), mockk()),

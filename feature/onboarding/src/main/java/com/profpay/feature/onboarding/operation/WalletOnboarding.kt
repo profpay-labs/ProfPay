@@ -1,7 +1,6 @@
 package com.profpay.feature.onboarding.operation
 
 import android.content.ContentResolver
-import android.database.sqlite.SQLiteException
 import android.net.Uri
 import com.profpay.core.security.lock.WalletDocumentAccess
 import com.profpay.core.security.profile.ProfileRecoveryFile
@@ -62,8 +61,6 @@ class WalletOnboarding @Inject constructor(
             wallets.setActiveWallet(id)
             NextStep.Ready
         } catch (_: IOException) {
-            NextStep.ChooseWallet
-        } catch (_: SQLiteException) {
             NextStep.ChooseWallet
         }
     }

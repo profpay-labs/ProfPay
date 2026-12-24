@@ -6,7 +6,6 @@ import com.profpay.core.common.converter.toTokenAmount
 import com.profpay.core.common.di.IoDispatcher
 import com.profpay.core.network.exception.NetworkError
 import com.profpay.core.network.monitor.NetworkMonitor
-import com.profpay.core.tron.network.TronUnavailableException
 import com.profpay.domain.aml.exception.AmlError
 import com.profpay.domain.aml.model.AmlPaymentQuote
 import com.profpay.domain.aml.model.AmlRequestAuthorization
@@ -242,8 +241,6 @@ internal class AmlDetailsViewModel @Inject constructor(
                 showPayment(card, result)
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: TronUnavailableException) {
-                update(card) { it.copy(payment = AmlPaymentUiEvent.Error("Оплата AML", "Сеть TRON недоступна")) }
             } catch (_: Exception) {
                 update(card) { it.copy(payment = AmlPaymentUiEvent.Error("Оплата AML", "Не удалось завершить запрос")) }
             } finally {
@@ -370,6 +367,7 @@ internal class AmlDetailsViewModel @Inject constructor(
         is AmlError.ReportNotFound -> "Отчёт AML не найден"
         is AmlError.ProviderUnavailable -> "Сервис AML временно недоступен"
         AmlError.QuoteChanged -> "Стоимость изменилась. Проверьте сумму и подтвердите оплату заново."
+        AmlError.ChainUnavailable -> "Сеть TRON недоступна"
         AmlError.BandwidthUnavailable -> "Ресурс Bandwidth недоступен. Оплата не отправлена."
         AmlError.PayerBusy -> "Системный TRX занят другой операцией. Попробуйте позже."
         AmlError.PaymentExpired -> "Истёк срок оплаты. Проверьте стоимость и попробуйте снова."

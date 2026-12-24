@@ -57,7 +57,7 @@ class PushReceiver : BroadcastReceiver(), CoroutineScope {
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                Sentry.captureException(error)
+                Sentry.captureMessage("Push processing failed (${error.javaClass.simpleName})")
             } finally {
                 pendingResult?.finish()
             }

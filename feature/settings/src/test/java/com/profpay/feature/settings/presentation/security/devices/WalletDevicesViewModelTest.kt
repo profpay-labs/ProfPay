@@ -13,7 +13,9 @@ import com.profpay.domain.user.model.LinkedDevice
 import com.profpay.domain.user.model.LoginAlert
 import com.profpay.domain.user.model.PendingProfileDevice
 import com.profpay.domain.user.model.ProfileProtectionStatus
+import com.profpay.domain.user.repository.ProfileDeviceAccess
 import com.profpay.domain.user.repository.ProfileProtectionRepository
+import com.profpay.domain.user.usecase.ProfileDeviceOperations
 import com.profpay.domain.wallet.ActiveWalletManager
 import com.profpay.feature.settings.presentation.security.devices.notices.DeviceFeedback
 import com.profpay.feature.settings.security.devices.WalletDeviceAccess
@@ -72,7 +74,12 @@ class WalletDevicesViewModelTest {
         every { auth.getWalletAddress() } returns "wallet"
         coEvery { repository.load(any(), null) } returns status
 
-        access = WalletDeviceAccess(repository, wallets, auth, lock, file, WalletDocumentAccess(wallets, lock))
+        val operations = ProfileDeviceOperations(repository) { walletId, isCurrent ->
+            auth.awaitWalletAddress(walletId)?.let { wallet ->
+                ProfileDeviceAccess(wallet) { isCurrent() && auth.getWalletAddress() == wallet }
+            }
+        }
+        access = WalletDeviceAccess(operations, wallets, auth, lock, file, WalletDocumentAccess(wallets, lock))
         model = WalletDevicesViewModel(access, lock, network)
     }
 

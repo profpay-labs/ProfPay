@@ -7,6 +7,7 @@ import com.profpay.core.tron.model.BandwidthEstimate
 import com.profpay.core.tron.model.EnergyEstimate
 import com.profpay.core.tron.model.SignedTransactionData
 import com.profpay.core.tron.network.TronNodeManager
+import com.profpay.core.tron.network.TrustedSolidityRpc
 import org.bitcoinj.base.internal.ByteUtils
 import org.tron.trident.abi.FunctionEncoder
 import org.tron.trident.api.GrpcAPI
@@ -31,7 +32,10 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
-class TransactionsImpl @Inject constructor() : TronTransactionsApi {
+class TransactionsImpl internal constructor(private val solidity: TrustedSolidityRpc) : TronTransactionsApi {
+    @Inject
+    constructor() : this(TrustedSolidityRpc.configured)
+
 
     // ══════════════════════════════════════════════════════════════════════
     // Transfers
@@ -99,23 +103,16 @@ class TransactionsImpl @Inject constructor() : TronTransactionsApi {
         }
 
     override fun activationCanBeReleased(txId: String, expiresAt: Long): Boolean =
-        TronNodeManager.executeWithFailover { node ->
-            val api = node.client(KeyPair.generate().toPrivateKey())
-            try {
-                val stub = api.blockingStubSolidity
-                val id = GrpcAPI.BytesMessage.newBuilder().setValue(ApiWrapper.parseHex(txId)).build()
-                val confirmed = stub.getTransactionById(id)
-                if (confirmed.hasRawData() && calculateTxId(confirmed).equals(txId, ignoreCase = true)) {
-                    return@executeWithFailover true
-                }
-
-                val solid = stub.getNowBlock2(GrpcAPI.EmptyMessage.getDefaultInstance())
-
-                solid.blockHeader.rawData.timestamp > expiresAt
-            } finally {
-                safeClose(api)
+        solidity.read { stub ->
+            val id = GrpcAPI.BytesMessage.newBuilder().setValue(ApiWrapper.parseHex(txId)).build()
+            val confirmed = stub.getTransactionById(id)
+            if (confirmed.hasRawData()) {
+                return@read calculateTxId(confirmed).equals(txId, ignoreCase = true)
             }
-        }
+
+            val solid = stub.getNowBlock2(GrpcAPI.EmptyMessage.getDefaultInstance())
+            solid.blockHeader.rawData.timestamp > expiresAt
+        } ?: false
 
     override fun getSignedTrxTransaction(
         fromAddress: String,
@@ -403,7 +400,7 @@ class TransactionsImpl @Inject constructor() : TronTransactionsApi {
         try {
             wrapper.close()
         } catch (e: Exception) {
-            Log.w(TAG, "Failed to close ApiWrapper: $e")
+            Log.w(TAG, "Failed to close ApiWrapper: ${e.javaClass.simpleName}")
         }
     }
 

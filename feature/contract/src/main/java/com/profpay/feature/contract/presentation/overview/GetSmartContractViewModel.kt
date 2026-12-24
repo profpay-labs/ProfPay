@@ -2,16 +2,15 @@ package com.profpay.feature.contract.presentation.overview
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.profpay.core.common.converter.toTokenAmount
 import com.profpay.core.common.di.IoDispatcher
 import com.profpay.core.network.monitor.NetworkMonitor
-import com.profpay.core.tron.Tron
 import com.profpay.domain.contract.model.Deal
 import com.profpay.domain.contract.model.local.SmartContractLocal
 import com.profpay.domain.contract.operation.ContractDeployment
 import com.profpay.domain.contract.operation.ContractDeploymentResult
 import com.profpay.domain.contract.operation.DealOperationResult
 import com.profpay.domain.contract.operation.DealOperations
+import com.profpay.domain.contract.repository.ContractOverviewReader
 import com.profpay.domain.contract.repository.DealsRepository
 import com.profpay.domain.contract.repository.SmartContractLocalRepository
 import com.profpay.domain.user.model.AppState
@@ -58,7 +57,7 @@ constructor(
     private val addressLocalRepository: AddressLocalRepository,
     private val smartContractLocalRepository: SmartContractLocalRepository,
     private val walletProfiles: WalletProfileLocalRepository,
-    private val tron: Tron,
+    private val overviewReader: ContractOverviewReader,
     @param:IoDispatcher private val ioDispatcher: CoroutineDispatcher,
     private val network: NetworkMonitor,
     appState: AppStateRepository,
@@ -100,9 +99,9 @@ constructor(
         }
 
         viewModelScope.launch(ioDispatcher) {
-            combine(smartContractLocalRepository.observe(), network.state) { contract, state ->
-                contract to (state.issue == null)
-            }.distinctUntilChanged().collectLatest { (contract, online) ->
+            combine(smartContractLocalRepository.observe(), network.state, profile) { contract, state, current ->
+                Triple(contract, state.issue == null, current)
+            }.distinctUntilChanged().collectLatest { (contract, online, _) ->
                 loadOverview(contract, online)
             }
         }
@@ -116,9 +115,7 @@ constructor(
             if (!online || name.isEmpty()) return@coroutineScope
 
             val address = addressLocalRepository.getGeneralAddressByWalletId(CONTRACT_WALLET_ID)
-            val activated = readTron("Проверка активации") {
-                tron.addressUtilities.isAddressActivated(address)
-            }
+            val activated = overviewReader.isWalletActivated(address)
             _overview.value = ContractOverview(walletName = name, activated = activated)
             return@coroutineScope
         }
@@ -128,30 +125,13 @@ constructor(
         if (!online) return@coroutineScope
 
         launch {
-            val balance = readTron("Баланс контракта") {
-                tron.addressUtilities.getUsdtBalance(address).toTokenAmount()
-            }
+            val balance = overviewReader.balance(address)
             _overview.update { it?.copy(balance = balance) }
         }
         launch {
-            val counts = readTron("Статистика контракта") {
-                tron.smartContracts.multiSigRead.getContractStats(
-                    ownerAddress = contract.ownerAddress.ifBlank { address },
-                    privateKey = "",
-                    contractAddress = address,
-                )
-            }
-            _overview.update { it?.copy(openDeals = counts?.first, closedDeals = counts?.second) }
+            val counts = overviewReader.counts(contract)
+            _overview.update { it?.copy(openDeals = counts?.open, closedDeals = counts?.closed) }
         }
-    }
-
-    private suspend fun <T> readTron(operation: String, read: suspend () -> T): T? = try {
-        read()
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (error: Exception) {
-        android.util.Log.w("Contract", "Не удалось получить данные TRON. $operation (${error.javaClass.simpleName})")
-        null
     }
 
     internal fun refreshDeals() {
@@ -174,7 +154,14 @@ constructor(
 
         quoteJob = viewModelScope.launch {
             val commission = withContext(ioDispatcher) {
-                readTron("Расчёт комиссии контракта") { deployment.quote().getOrThrow() }
+                try {
+                    deployment.quote().getOrThrow()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    android.util.Log.w("Contract", "Не удалось рассчитать комиссию (${error.javaClass.simpleName})")
+                    null
+                }
             }
 
             _stateEstimateResourcePrice.value = EstimateResourcePriceResult(commission = commission ?: 0L)

@@ -16,7 +16,7 @@ import com.profpay.core.database.entities.wallet.ShownNotification
 import com.profpay.core.database.entities.wallet.TransactionEntity
 import com.profpay.core.database.notification.NotificationDelivery
 import com.profpay.core.security.privacy.EmergencyPrivacy
-import com.profpay.core.tron.impl.ConfirmedTransferVerifier
+import com.profpay.core.tron.impl.TransferReceiptVerifier
 import com.profpay.core.tron.impl.TransferVerification
 import com.profpay.core.tron.network.TronUnavailableException
 import com.profpay.data.config.repository.AutoAmlPreferences
@@ -62,7 +62,7 @@ class IncomingPushQueueTest {
     private val profiles = mockk<ProfileDao>()
     private val transactions = mockk<TransactionsDao>()
     private val sync = mockk<WalletSyncDao>()
-    private val verifier = mockk<ConfirmedTransferVerifier>()
+    private val verifier = mockk<TransferReceiptVerifier>()
     private val reserve = mockk<CentralAddressLocalRepository>()
     private val processor = mockk<IncomingTransactionProcessor>()
     private val autoAml = mockk<AutomaticAmlScheduler>(relaxUnitFun = true)
@@ -171,7 +171,7 @@ class IncomingPushQueueTest {
         assertFalse(queue().drain())
 
         coVerifyOrder {
-            pushes.confirm(pending.id, key)
+            pushes.confirm(pending.id, "tls:$key")
             processor.processNewTransaction(event.txid, event.to, event.from, event.to, event.amount,
                 "USDT", event.blockTimestamp, true, key)
             transactions.events(event.txid, 1L)
@@ -182,6 +182,23 @@ class IncomingPushQueueTest {
         verify(exactly = 1) {
             NotificationUtils.showNotification(context, "Получено 5 USDT", any(), NoticeKind.Income, "${event.txid}:$key", any())
         }
+    }
+
+    @Test
+    fun legacyReceiptCannotStartPaidWorkWhileTrustedSourceIsUnavailable() = runBlocking {
+        val first = queue()
+        val key = "log:2"
+        first.enqueue(event.copy(eventKey = key).toIncomingTransferPush())
+        val pending = stored.values.single()
+        stored[pending.id] = pending.copy(verifiedKey = key)
+        coEvery { transactions.events(event.txid, 1L) } returns listOf(historyRow(key))
+        coEvery { verifier.verify(any()) } throws TronUnavailableException(IOException())
+
+        assertTrue(queue().drain())
+
+        assertEquals(pending.id, stored.values.single().id)
+        coVerify(exactly = 1) { verifier.verify(any()) }
+        assertNoEffects()
     }
 
     @Test

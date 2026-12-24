@@ -9,6 +9,7 @@ import com.profpay.core.network.exception.ApiException
 import com.profpay.core.network.exception.NetworkError
 import com.profpay.core.network.monitor.NetworkMonitor
 import com.profpay.core.tron.Tron
+import com.profpay.core.tron.network.TronUnavailableException
 import com.profpay.domain.aml.exception.AmlError
 import com.profpay.domain.aml.model.AmlPaymentQuote
 import com.profpay.domain.aml.model.AmlRequestAuthorization
@@ -82,7 +83,12 @@ class AmlPaymentProcessor @Inject constructor(
 
             if (quote.payerAddress != payer.address) return@withLock AmlPaymentOutcome.PayerChanged
             if (amount.signum() <= 0) return@withLock AmlPaymentOutcome.Rejected(AmlError.QuoteChanged)
-            if (tron.addressUtilities.getTrxBalance(payer.address) < amount) {
+            val balance = try {
+                tron.addressUtilities.getTrxBalance(payer.address)
+            } catch (_: TronUnavailableException) {
+                return@withLock AmlPaymentOutcome.Rejected(AmlError.ChainUnavailable)
+            }
+            if (balance < amount) {
                 return@withLock AmlPaymentOutcome.InsufficientBalance(amount)
             }
 
@@ -92,6 +98,8 @@ class AmlPaymentProcessor @Inject constructor(
                 val estimate = tron.transactions.estimateBandwidthTrx(payer.address, quote.paymentAddress, key, amount)
 
                 signed to estimate.bandwidth
+            } catch (_: TronUnavailableException) {
+                return@withLock AmlPaymentOutcome.Rejected(AmlError.ChainUnavailable)
             } finally {
                 key.fill(0)
             }

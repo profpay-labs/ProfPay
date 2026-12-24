@@ -11,6 +11,7 @@ import com.profpay.data.wallet.operation.ReplaceSotOperation
 import com.profpay.data.wallet.operation.RevealWalletSeedOperation
 import com.profpay.data.wallet.operation.SystemTrxOperation
 import com.profpay.data.wallet.repository.ReissueCentralAddressRepositoryImpl
+import com.profpay.data.wallet.repository.WalletAddressQueriesImpl
 import com.profpay.data.wallet.repository.WalletCreationRepositoryImpl
 import com.profpay.data.wallet.repository.WalletGenerationRepositoryImpl
 import com.profpay.data.wallet.repository.WalletRepositoryImpl
@@ -21,6 +22,7 @@ import com.profpay.domain.security.PrivateKeyProvider
 import com.profpay.domain.security.repository.EmergencyAccess
 import com.profpay.domain.wallet.ActiveWalletManager
 import com.profpay.domain.wallet.repository.ReissueCentralAddressRepository
+import com.profpay.domain.wallet.repository.WalletAddressQueries
 import com.profpay.domain.wallet.repository.WalletCreationRepository
 import com.profpay.domain.wallet.repository.WalletGenerationRepository
 import com.profpay.domain.wallet.repository.WalletRepository
@@ -37,6 +39,9 @@ import javax.inject.Singleton
 @Module
 @InstallIn(SingletonComponent::class)
 abstract class WalletDataModule {
+
+    @Binds
+    abstract fun bindWalletAddressQueries(impl: WalletAddressQueriesImpl): WalletAddressQueries
 
     @Binds
     @Singleton

@@ -2,6 +2,7 @@ name: Android architecture
 
 on:
   pull_request:
+  workflow_dispatch:
   push:
     branches:
       - master
@@ -10,12 +11,32 @@ permissions:
   contents: read
 
 jobs:
-  presentation-imports:
-    name: Presentation imports
+  architecture:
+    name: Architecture and offline tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Verify the BitcoinJ binary used by core TRON
+        run: sha256sum --strict --check scripts/bitcoinj.sha256
       - name: Check presentation imports
-        run: python3 scripts/check_presentation_imports.py
+        run: python3 -B scripts/check_presentation_imports.py
+
+      - name: Test architecture and release safeguards
+        run: python3 -B -m unittest discover -s scripts -p 'test_*.py'
+      - name: Resolve Android and JVM variants
+        run: |
+          ./gradlew --no-daemon --no-configuration-cache --max-workers=1 --no-parallel \
+            -PprofpayVerificationBuild=true -I scripts/gradle-architecture.init.gradle writeArchitectureGraph
+          python3 -B scripts/check_gradle_architecture.py build/reports/architecture/gradle-graph.json
+      - name: Test trust, payment recovery and backup behavior
+        run: |
+          ./gradlew --no-daemon --max-workers=1 --no-parallel -PprofpayVerificationBuild=true \
+            -I scripts/gradle-architecture.init.gradle architectureUnitTests :app:compileDebugAndroidTestKotlin
+      - name: Check release network reachability
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          ./gradlew --no-daemon --max-workers=1 --no-parallel -PprofpayVerificationBuild=true :app:assembleRelease
+          python3 -B scripts/check_gradle_architecture.py build/reports/architecture/gradle-graph.json \
+            --release-mapping app/build/outputs/mapping/release/mapping.txt

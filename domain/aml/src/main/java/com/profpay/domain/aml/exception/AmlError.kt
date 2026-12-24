@@ -12,6 +12,8 @@ sealed class AmlError : Exception() {
 
     data object BandwidthUnavailable : AmlError()
 
+    data object ChainUnavailable : AmlError()
+
     data object PayerBusy : AmlError()
 
     data object PaymentExpired : AmlError()

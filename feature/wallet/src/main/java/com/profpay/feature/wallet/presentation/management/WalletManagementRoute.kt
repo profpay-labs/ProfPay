@@ -1,6 +1,5 @@
 package com.profpay.feature.wallet.presentation.management
 
-import android.database.sqlite.SQLiteException
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.LocalContext
@@ -11,6 +10,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.profpay.core.ui.components.layout.CustomScaffoldWallet
 import com.profpay.core.ui.components.navigation.CustomTopAppBar
 import com.profpay.domain.wallet.exception.WalletSelectionUnavailable
+import com.profpay.domain.wallet.exception.WalletStorageFailure
 import com.profpay.feature.wallet.R
 import com.profpay.wallet.presentation.ui.components.custom.rememberWalletMessages
 import java.io.IOException
@@ -32,7 +32,7 @@ fun WalletManagementRoute(
     suspend fun changeWallet(action: suspend () -> Unit) {
         try {
             action()
-        } catch (_: SQLiteException) {
+        } catch (_: WalletStorageFailure) {
             messages.critical(
                 resources.getString(R.string.wallet_management_database_error),
                 resources.getString(R.string.wallet_management_database_message),

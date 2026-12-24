@@ -1,9 +1,11 @@
 package com.profpay.data.wallet.repository.local
 
+import android.database.sqlite.SQLiteException
 import com.profpay.core.database.dao.wallet.WalletProfileDao
 import com.profpay.data.wallet.mapper.WalletProfileMapper.toDomain
 import com.profpay.data.wallet.mapper.WalletProfileMapper.toEntity
 import com.profpay.data.wallet.mapper.WalletProfileMapper.toSummary
+import com.profpay.domain.wallet.exception.WalletStorageFailure
 import com.profpay.domain.wallet.model.local.WalletCipherData
 import com.profpay.domain.wallet.model.local.WalletProfileLocal
 import com.profpay.domain.wallet.model.local.WalletProfileSummary
@@ -38,7 +40,11 @@ class WalletProfileLocalRepositoryImpl @Inject constructor(
     }
 
     override suspend fun updateName(id: Long, newName: String) {
-        walletProfileDao.updateNameById(id, newName)
+        try {
+            walletProfileDao.updateNameById(id, newName)
+        } catch (failure: SQLiteException) {
+            throw WalletStorageFailure(failure)
+        }
     }
 
     override suspend fun hasAny(): Boolean {

@@ -38,15 +38,14 @@ class WalletDocumentAccess @Inject constructor(
     fun begin(origin: Session? = current(), elapsedMillis: Long = SystemClock.elapsedRealtime()): Request? {
         if (origin == null || !isCurrent(origin)) return null
 
-        return lock.beginDocumentReturn(elapsedMillis)?.let { Request(origin, it) }
+        val token = lock.beginDocumentReturn(elapsedMillis) {
+            wallets.activeWalletSelection.value === origin.selection
+        } ?: return null
+
+        return Request(origin, token)
     }
 
     fun returned(request: Request): Boolean {
-        if (wallets.activeWalletSelection.value !== request.origin.selection) {
-            cancel(request)
-            return false
-        }
-
         if (!lock.documentReturned(request.token)) return false
 
         request.delivered = true

@@ -44,7 +44,7 @@ class PinLockViewModelTest {
     @Test
     fun documentReturnIsBoundToOneLaunchAndOneResume() = runTest {
         lock.unlock()
-        val document = checkNotNull(lock.beginDocumentReturn(100))
+        val document = checkNotNull(lock.beginDocumentReturn(100) { true })
         model.onBackground()
         assertTrue(lock.isLocked.value)
 
@@ -66,7 +66,7 @@ class PinLockViewModelTest {
     fun lateOrAbsentResultAndDeviceLockAlwaysRequirePin() = runTest {
         for (scenario in listOf("expired", "missing", "screenOff", "keyguard", "failedLaunch")) {
             lock.unlock()
-            val document = checkNotNull(lock.beginDocumentReturn(0))
+            val document = checkNotNull(lock.beginDocumentReturn(0) { true })
             if (scenario == "failedLaunch") lock.cancelDocumentReturn(document)
             model.onBackground()
 
@@ -163,7 +163,7 @@ class PinLockViewModelTest {
     fun privateTapRequiresCurrentPinEvenAfterPickerOrBiometricCallback() = runTest {
         lock.unlock()
         model.onForeground(0L, deviceUnlocked = true)
-        val document = checkNotNull(lock.beginDocumentReturn(1L))
+        val document = checkNotNull(lock.beginDocumentReturn(1L) { true })
 
         model.requireNotificationPin()
         lock.documentReturned(document)

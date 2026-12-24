@@ -2,7 +2,7 @@ package com.profpay.wallet.presentation.ui.screens.wallet
 
 import androidx.lifecycle.SavedStateHandle
 import androidx.navigation.toRoute
-import com.profpay.core.tron.api.TronAddressApi
+import com.profpay.domain.wallet.repository.WalletAddressQueries
 import com.profpay.domain.market.model.BinanceSymbol
 import com.profpay.domain.market.repository.ExchangeRatesLocalRepository
 import com.profpay.domain.wallet.ActiveWalletManager
@@ -89,7 +89,7 @@ class WalletDetailRoutesTest {
             .toRoute<WalletAddress>()
         val viewModel = WalletAddressViewModel(
             addresses, transactions, active, route.address, route.tokenName,
-            Mockito.mock(TronAddressApi::class.java), Dispatchers.IO,
+            Mockito.mock(WalletAddressQueries::class.java), Dispatchers.IO,
         )
         withTimeout(5_000) { viewModel.state.first { it is WalletAddressState.Ready } }
         assertEquals("TRX", viewModel.initialTokenName)

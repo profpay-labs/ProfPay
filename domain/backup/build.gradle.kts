@@ -13,6 +13,9 @@ kotlin {
 }
 
 dependencies {
+    testImplementation(libs.junit)
+    testImplementation(libs.mockk)
+
     implementation(project(":domain:user"))
     implementation(project(":domain:wallet"))
 

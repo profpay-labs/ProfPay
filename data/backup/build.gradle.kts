@@ -52,6 +52,7 @@ dependencies {
     testImplementation(project(":domain:security"))
     testImplementation(project(":feature:settings"))
     testImplementation(libs.junit.jupiter)
+    testImplementation(libs.lifecycle.viewmodel.ktx)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.mockk)
     testRuntimeOnly(libs.junit.platform.launcher)

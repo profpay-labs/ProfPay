@@ -13,6 +13,7 @@ import com.profpay.core.database.entities.wallet.WalletProfileEntity
 import com.profpay.data.wallet.local.ActiveWalletManagerImpl
 import com.profpay.domain.wallet.ActiveWalletManager.Companion.NO_WALLET_ID
 import com.profpay.domain.wallet.exception.WalletSelectionUnavailable
+import com.profpay.domain.wallet.exception.WalletStorageFailure
 import java.util.UUID
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
@@ -54,7 +55,11 @@ class WalletSelectionStorageTest {
                 }
 
                 val failure = runCatching { manager.deleteWallet(1) }.exceptionOrNull()
-                assertTrue(failure is SQLiteConstraintException)
+                assertTrue(failure is WalletStorageFailure)
+                assertTrue(failure?.cause is SQLiteConstraintException)
+                val failedSwitch = runCatching { manager.setActiveWallet(2) }.exceptionOrNull()
+                assertTrue(failedSwitch is WalletStorageFailure)
+                assertTrue(failedSwitch?.cause is SQLiteConstraintException)
                 assertSame(original, manager.activeWalletSelection.value)
                 assertEquals(1L, manager.activeWalletIdFlow.value)
                 assertEquals(1L, db.getActiveWalletSelectionDao().current()?.walletId)

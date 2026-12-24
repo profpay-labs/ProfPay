@@ -1,12 +1,9 @@
 package com.profpay.feature.wallet.presentation.receive
 
-import android.database.sqlite.SQLiteException
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.profpay.core.tron.api.TronAddressApi
 import com.profpay.domain.wallet.model.local.WalletAddressLocal
-import com.profpay.domain.wallet.repository.local.AddressLocalRepository
-import com.profpay.domain.wallet.repository.local.WalletProfileLocalRepository
+import com.profpay.domain.wallet.repository.WalletAddressQueries
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedFactory
 import dagger.assisted.AssistedInject
@@ -30,9 +27,7 @@ sealed interface ReceiveState {
 class ReceiveViewModel @AssistedInject constructor(
     @Assisted addressId: Long,
     @Assisted tokenName: String,
-    addresses: AddressLocalRepository,
-    wallets: WalletProfileLocalRepository,
-    tron: TronAddressApi,
+    queries: WalletAddressQueries,
 ) : ViewModel() {
     @AssistedFactory
     interface Factory {
@@ -40,18 +35,7 @@ class ReceiveViewModel @AssistedInject constructor(
     }
 
     val state = flow {
-        // Имя берём у владельца выбранной соты, даже если активный кошелёк уже сменился.
-        val result = try {
-            val cell = addresses.getById(addressId)
-            if (cell == null || !tron.isValidTronAddress(cell.address)) {
-                ReceiveState.Unavailable
-            } else {
-                ReceiveState.Ready(cell, wallets.getNameById(cell.walletId), tokenName)
-            }
-        } catch (_: SQLiteException) {
-            ReceiveState.Unavailable
-        }
-
-        emit(result)
+        val address = queries.receiveAddress(addressId)
+        emit(address?.let { ReceiveState.Ready(it.cell, it.walletName, tokenName) } ?: ReceiveState.Unavailable)
     }.stateIn(viewModelScope, SharingStarted.Eagerly, ReceiveState.Loading)
 }

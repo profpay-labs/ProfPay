@@ -64,6 +64,21 @@ class WalletDocumentAccessTest {
     }
 
     @Test
+    fun walletChangeAfterResultPreventsAutomaticUnlock() = runTest {
+        val request = checkNotNull(access.begin(elapsedMillis = 100L))
+        lock.onBackground()
+        assertTrue(access.returned(request))
+
+        selection.value = ActiveWalletManager.Selection(2L)
+        selection.value = ActiveWalletManager.Selection(1L)
+        lock.onForeground(elapsedMillis = 101L, deviceUnlocked = true)
+
+        assertTrue(lock.isLocked.value)
+        val result = runCatching { access.awaitSession(request) }
+        assertInstanceOf(DocumentAccessExpired::class.java, result.exceptionOrNull())
+    }
+
+    @Test
     fun manualUnlockCannotAuthorizeAPreviousResult() = runTest {
         val request = checkNotNull(access.begin(elapsedMillis = 100L))
         lock.onBackground()

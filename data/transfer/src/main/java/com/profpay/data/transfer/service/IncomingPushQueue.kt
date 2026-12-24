@@ -5,7 +5,7 @@ import com.profpay.core.database.AppDatabase
 import com.profpay.core.database.entities.wallet.IncomingPush
 import com.profpay.core.database.entities.wallet.NotificationTransferHint
 import com.profpay.core.database.notification.NotificationDelivery
-import com.profpay.core.tron.impl.ConfirmedTransferVerifier
+import com.profpay.core.tron.impl.TransferReceiptVerifier
 import com.profpay.core.tron.impl.TransferClaim
 import com.profpay.core.tron.impl.TransferVerification
 import com.profpay.core.tron.network.TronUnavailableException
@@ -26,7 +26,7 @@ import kotlinx.coroutines.sync.withLock
 @Singleton
 class IncomingPushQueue @Inject constructor(
     private val db: AppDatabase,
-    private val verifier: ConfirmedTransferVerifier,
+    private val verifier: TransferReceiptVerifier,
     private val centralAddresses: CentralAddressLocalRepository,
     private val transfers: IncomingTransactionProcessor,
     private val privacy: WalletPrivacy,
@@ -104,10 +104,16 @@ class IncomingPushQueue @Inject constructor(
             return
         }
 
-        val key = push.verifiedKey ?: when (val result = verifier.verify(push.claim())) {
+        val trustedKey = push.verifiedKey?.takeIf { it.startsWith(TRUSTED_RECEIPT_PREFIX) }
+            ?.removePrefix(TRUSTED_RECEIPT_PREFIX)
+        val key = trustedKey ?: when (val result = verifier.verify(push.claim())) {
             is TransferVerification.Confirmed -> {
-                pushes.confirm(push.id, result.eventKey)
+                pushes.confirm(push.id, TRUSTED_RECEIPT_PREFIX + result.eventKey)
                 result.eventKey
+            }
+            TransferVerification.Unavailable -> {
+                defer(push)
+                return
             }
             TransferVerification.AwaitingReceipt -> {
                 if (System.currentTimeMillis() - push.receivedAt >= RECEIPT_WAIT_LIMIT) {
@@ -196,10 +202,11 @@ class IncomingPushQueue @Inject constructor(
     }
 
     private fun IncomingPush.claim() =
-        TransferClaim(txId, eventKey, sender, recipient, token, amount.toBigInteger(), blockTimestamp)
+        TransferClaim(txId, verifiedKey ?: eventKey, sender, recipient, token, amount.toBigInteger(), blockTimestamp)
 
     private companion object {
         const val BATCH_SIZE = 20
+        const val TRUSTED_RECEIPT_PREFIX = "tls:"
         val SUPPORTED_TOKENS = setOf("TRX", "USDT")
         val RETRY_DELAY = 30.seconds.inWholeMilliseconds
         val RECEIPT_WAIT_LIMIT = 7.days.inWholeMilliseconds

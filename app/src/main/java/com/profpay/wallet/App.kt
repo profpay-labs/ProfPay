@@ -39,7 +39,7 @@ class App : Application(), Configuration.Provider {
     override fun onCreate() {
         super.onCreate()
 
-        if (WalletSpace.current != WalletSpace.Primary) return
+        if (BuildConfig.IS_VERIFICATION_BUILD || WalletSpace.current != WalletSpace.Primary) return
 
         initializePushNotifications()
         initializeWorkers()
@@ -52,8 +52,9 @@ class App : Application(), Configuration.Provider {
             options.tracesSampleRate = 0.3
             options.isEnableAutoSessionTracking = true
             options.isEnableUserInteractionTracing = true
-            options.isEnableUserInteractionBreadcrumbs = true
+            options.isEnableUserInteractionBreadcrumbs = false
             options.isAttachScreenshot = false
+            options.protectWalletTelemetry()
         }
     }
 
@@ -71,9 +72,8 @@ class App : Application(), Configuration.Provider {
     }
 
     private fun initializeBugfender() {
-        Bugfender.init(this, BuildConfig.BUGFENDER_API_KEY, BuildConfig.DEBUG, true)
-        Bugfender.enableCrashReporting()
-        Bugfender.enableUIEventLogging(this)
-        Bugfender.enableLogcatLogging()
+        if (BuildConfig.BUGFENDER_API_KEY.isBlank()) return
+
+        Bugfender.init(this, BuildConfig.BUGFENDER_API_KEY, false, false)
     }
 }

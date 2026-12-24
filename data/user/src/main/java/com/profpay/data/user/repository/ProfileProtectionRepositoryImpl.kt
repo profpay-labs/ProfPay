@@ -1,6 +1,7 @@
 package com.profpay.data.user.repository
 
 import com.profpay.core.network.auth.WalletRequestAuthorization
+import com.profpay.core.network.exception.ApiException
 import com.profpay.core.network.exception.safeApiCall
 import com.profpay.data.user.api.UserApi
 import com.profpay.data.user.dto.BackupCommandDto
@@ -8,6 +9,7 @@ import com.profpay.data.user.dto.DeviceStatusRequest
 import com.profpay.data.user.dto.ProfileDeviceDecision
 import com.profpay.data.user.dto.RecoveryFileRequest
 import com.profpay.data.user.mapper.toDomain
+import com.profpay.domain.user.exception.ProfileDeviceAccessDenied
 import com.profpay.domain.user.model.BackupHistory
 import com.profpay.domain.user.model.BackupRegistration
 import com.profpay.domain.user.model.DeviceStatus
@@ -33,12 +35,20 @@ internal class ProfileProtectionRepositoryImpl @Inject constructor(
     override suspend fun setRecoveryFile(access: ProfileDeviceAccess, code: String) =
         safeApiCall(json) {
             api.setRecoveryFile(RecoveryFileRequest(code), access.authorization())
-        }.getOrThrow().toDomain()
+        }.getOrThrowDeviceAccess().toDomain()
 
     override suspend fun decideDevice(access: ProfileDeviceAccess, id: String, approve: Boolean, mergeToken: String?) =
         safeApiCall(json) {
             api.decideDevice(ProfileDeviceDecision(id, approve, mergeToken), access.authorization())
-        }.getOrThrow().toDomain()
+        }.getOrThrowDeviceAccess().toDomain()
+
+    private fun <T> Result<T>.getOrThrowDeviceAccess(): T = getOrElse { failure ->
+        throw when ((failure as? ApiException)?.errorCode) {
+            "PROFILE_FIRST_DEVICE_REQUIRED" -> ProfileDeviceAccessDenied.FirstDeviceRequired
+            "PROFILE_DEVICE_REQUIRED" -> ProfileDeviceAccessDenied.TrustedDeviceRequired
+            else -> failure
+        }
+    }
 
     private fun ProfileDeviceAccess.authorization() = WalletRequestAuthorization(wallet, isCurrent)
 

@@ -4,6 +4,10 @@ import android.util.Log
 import com.profpay.core.database.AppDatabase
 import com.profpay.core.database.entities.wallet.AutomaticAmlJob
 import com.profpay.core.database.entities.wallet.NotificationTransferHint
+import com.profpay.core.database.entities.wallet.TransactionStatusCode
+import com.profpay.core.tron.impl.TransferReceiptVerifier
+import com.profpay.core.tron.impl.TransferClaim
+import com.profpay.core.tron.impl.TransferVerification
 import com.profpay.core.database.notification.NotificationDelivery
 import com.profpay.core.network.auth.WalletAuthProvider
 import com.profpay.core.security.lock.AppLockManager
@@ -33,6 +37,7 @@ class AutomaticAmlQueue @Inject constructor(
     private val auth: WalletAuthProvider,
     private val reports: GetAmlReportUseCase,
     private val payments: PayAmlReport,
+    private val receipts: TransferReceiptVerifier,
     private val privacy: WalletPrivacy,
     private val settings: AutoAmlSettingsRepository,
     private val delivery: NotificationDelivery,
@@ -162,6 +167,17 @@ class AutomaticAmlQueue @Inject constructor(
         if (expired(job, nowMillis())) return Outcome.NeedsAttention
         if (!eligibleSinceEnabled(job)) return Outcome.Complete
 
+        // Старые push-задания могли быть сохранены до перехода на доверенный транспорт.
+        // Для истории допуск уже получен через авторизованный Wallet API.
+        if (!job.fromHistory) {
+            when (verifyDeposit(job, authorization)) {
+                is TransferVerification.Confirmed -> Unit
+                TransferVerification.AwaitingReceipt, TransferVerification.Unavailable -> return Outcome.Retry
+                TransferVerification.Rejected -> return Outcome.NeedsAttention
+            }
+        }
+        if (!authorization.isCurrent() || !enabled()) return Outcome.Retry
+
         val payment = try {
             payments.pay(
                 job.address,
@@ -185,9 +201,40 @@ class AutomaticAmlQueue @Inject constructor(
                 Outcome.Retry
             }
             AmlPaymentOutcome.Unavailable, AmlPaymentOutcome.PayerChanged -> Outcome.Retry
-            is AmlPaymentOutcome.Rejected -> if (payment.error == AmlError.PayerBusy) Outcome.Retry else Outcome.NeedsAttention
+            is AmlPaymentOutcome.Rejected -> when (payment.error) {
+                AmlError.PayerBusy, AmlError.ChainUnavailable -> Outcome.Retry
+                else -> Outcome.NeedsAttention
+            }
             is AmlPaymentOutcome.InsufficientBalance -> Outcome.NeedsAttention
         }
+    }
+
+    private suspend fun verifyDeposit(
+        job: AutomaticAmlJob,
+        authorization: AmlRequestAuthorization,
+    ): TransferVerification {
+        val rows = database.getTransactionsDao().events(job.txId, job.walletId)
+        val deposits = rows.filter {
+            it.receiverAddress == job.address && it.tokenName == job.token &&
+                it.statusCode == TransactionStatusCode.SUCCESS.index && it.amount.signum() > 0
+        }
+
+        var retry = false
+        for (row in deposits) {
+            if (!authorization.isCurrent()) return TransferVerification.Unavailable
+
+            val claim = TransferClaim(
+                row.txId, row.eventKey.ifBlank { "legacy" }, row.senderAddress,
+                row.receiverAddress, row.tokenName, row.amount, row.timestamp,
+            )
+            when (val proof = receipts.verify(claim)) {
+                is TransferVerification.Confirmed -> return proof
+                TransferVerification.AwaitingReceipt, TransferVerification.Unavailable -> retry = true
+                TransferVerification.Rejected -> Unit
+            }
+        }
+
+        return if (retry) TransferVerification.Unavailable else TransferVerification.Rejected
     }
 
     private fun eligibleSinceEnabled(job: AutomaticAmlJob): Boolean =

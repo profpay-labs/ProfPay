@@ -50,6 +50,7 @@ interface AddressDao {
         blockchainName: String,
     ): Flow<AddressWithTokens>
 
+    @Transaction
     @Query(
         "SELECT * FROM addresses " +
             "WHERE addresses.address_id = :addressId " +

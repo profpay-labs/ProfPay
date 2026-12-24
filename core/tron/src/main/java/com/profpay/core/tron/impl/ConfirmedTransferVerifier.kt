@@ -2,18 +2,15 @@ package com.profpay.core.tron.impl
 
 import com.google.protobuf.ByteString
 import com.profpay.core.tron.api.TronAddressApi
-import com.profpay.core.tron.network.TronNodeManager
+import com.profpay.core.tron.network.TrustedSolidityRpc
 import io.grpc.Status
 import io.grpc.StatusRuntimeException
-import io.grpc.ManagedChannelBuilder
 import java.math.BigInteger
 import java.security.MessageDigest
-import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
 import org.tron.trident.api.GrpcAPI
-import org.tron.trident.api.WalletSolidityGrpc
 import org.tron.trident.core.ApiWrapper
 import org.tron.trident.proto.Chain
 import org.tron.trident.proto.Contract
@@ -32,12 +29,24 @@ data class TransferClaim(
 sealed interface TransferVerification {
     data class Confirmed(val eventKey: String) : TransferVerification
     data object AwaitingReceipt : TransferVerification
+    data object Unavailable : TransferVerification
     data object Rejected : TransferVerification
 }
 
-class ConfirmedTransferVerifier @Inject constructor(private val addresses: TronAddressApi) {
+interface TransferReceiptVerifier {
+    suspend fun verify(claim: TransferClaim): TransferVerification
+    suspend fun confirmedTrxBalance(address: String): BigInteger?
+}
+
+class ConfirmedTransferVerifier internal constructor(
+    private val addresses: TronAddressApi,
+    private val rpc: TrustedSolidityRpc,
+) : TransferReceiptVerifier {
+    @Inject
+    constructor(addresses: TronAddressApi) : this(addresses, TrustedSolidityRpc.configured)
+
     // Проверка через solidity RPC не требует ключа кошелька.
-    suspend fun verify(claim: TransferClaim): TransferVerification = runInterruptible(Dispatchers.IO) {
+    override suspend fun verify(claim: TransferClaim): TransferVerification = runInterruptible(Dispatchers.IO) {
         if (claim.amount.signum() <= 0 || !TX_ID.matches(claim.txId) ||
             !addresses.isValidTronAddress(claim.sender) || !addresses.isValidTronAddress(claim.recipient)
         ) return@runInterruptible TransferVerification.Rejected
@@ -47,26 +56,24 @@ class ConfirmedTransferVerifier @Inject constructor(private val addresses: TronA
             .setValue(ApiWrapper.parseHex(claim.txId))
             .build()
 
-        TronNodeManager.executeWithFailover { node ->
-            val channel = ManagedChannelBuilder.forTarget(node.solidityGrpc).usePlaintext().build()
-
+        rpc.read { stub ->
             try {
-                val stub = WalletSolidityGrpc.newBlockingStub(channel)
-                val info = stub.withDeadlineAfter(5, TimeUnit.SECONDS).getTransactionInfoById(request)
+                val info = stub.getTransactionInfoById(request)
 
                 if (info.id.isEmpty || info.blockNumber <= 0) {
-                    return@executeWithFailover TransferVerification.AwaitingReceipt
+                    return@read TransferVerification.AwaitingReceipt
                 }
 
-                if (info.id != request.value || info.blockTimeStamp != claim.timestamp || info.resultValue != 0) {
-                    return@executeWithFailover TransferVerification.Rejected
+                if (info.id != request.value) throw Status.DATA_LOSS.asRuntimeException()
+                if (info.blockTimeStamp != claim.timestamp || info.resultValue != 0) {
+                    return@read TransferVerification.Rejected
                 }
 
                 val key = when (claim.token) {
                     "USDT" -> verifyUsdt(claim, info)
                     "TRX" -> {
-                        val tx = stub.withDeadlineAfter(5, TimeUnit.SECONDS).getTransactionById(request)
-                        if (!tx.hasRawData()) return@executeWithFailover TransferVerification.AwaitingReceipt
+                        val tx = stub.getTransactionById(request)
+                        if (!tx.hasRawData()) return@read TransferVerification.AwaitingReceipt
 
                         val verified = verifyTrx(claim, info, tx)
                         if (verified && claim.eventKey == "legacy") "trx" else claim.eventKey.takeIf { verified }
@@ -79,9 +86,18 @@ class ConfirmedTransferVerifier @Inject constructor(private val addresses: TronA
                 if (error.status.code != Status.Code.NOT_FOUND) throw error
 
                 TransferVerification.AwaitingReceipt
-            } finally {
-                channel.shutdownNow()
             }
+        } ?: TransferVerification.Unavailable
+    }
+
+    override suspend fun confirmedTrxBalance(address: String): BigInteger? = runInterruptible(Dispatchers.IO) {
+        val request = GrpcAPI.AccountAddressMessage.newBuilder()
+            .setAddress(ApiWrapper.parseAddress(address))
+            .build()
+
+        rpc.read { stub ->
+            val account = stub.getAccount(request)
+            account.balance.toBigInteger().takeIf { account.address == request.address }
         }
     }
 
@@ -107,7 +123,8 @@ class ConfirmedTransferVerifier @Inject constructor(private val addresses: TronA
 
     private fun verifyTrx(claim: TransferClaim, info: Response.TransactionInfo, tx: Chain.Transaction): Boolean {
         val hash = MessageDigest.getInstance("SHA-256").digest(tx.rawData.toByteArray())
-        if (!hash.contentEquals(info.id.toByteArray()) || tx.retList.singleOrNull()?.contractRet?.name != "SUCCESS") return false
+        if (!hash.contentEquals(info.id.toByteArray())) throw Status.DATA_LOSS.asRuntimeException()
+        if (tx.retList.singleOrNull()?.contractRet?.name != "SUCCESS") return false
 
         val from = ApiWrapper.parseAddress(claim.sender)
         val to = ApiWrapper.parseAddress(claim.recipient)

@@ -1,6 +1,7 @@
 package com.profpay.data.transfer.service
 
 import com.google.protobuf.ByteString
+import com.profpay.core.common.converter.toTokenAmount
 import com.profpay.core.database.entities.wallet.TransferAttempt
 import com.profpay.core.network.auth.WalletRequestAuthorization
 import com.profpay.core.network.auth.WalletRequestAuthorizationRejected
@@ -23,6 +24,7 @@ import com.profpay.domain.transfer.model.RecipientStatus
 import com.profpay.domain.transfer.model.TransferAuthorization
 import com.profpay.domain.transfer.model.TransferOutcome
 import com.profpay.domain.transfer.model.TransferUiResult
+import com.profpay.domain.transfer.usecase.ValidateTransferUseCase
 import com.profpay.domain.transfer.usecase.WalletTransfers
 import com.profpay.domain.wallet.model.TokenType
 import com.profpay.domain.wallet.model.local.CentralAddressLocal
@@ -104,6 +106,75 @@ class TransactionProcessorTest {
     private val quote = EstimateCommissionResult(fee.toString(), emptyList(), 1)
     private val keys = mockk<PrivateKeyProvider> {
         coEvery { resolve(sender) } returns ByteArray(32)
+    }
+
+    @Test
+    fun unsupportedTokenFailsBeforeResolvingKeysOrCreatingARequest() = runTest {
+        val recovery = mockk<TransferRecovery>()
+        val api = mockk<TransferApi>()
+        val processor = trxProcessor(recovery, api, StandardTestDispatcher(testScheduler))
+
+        val result = processor.sendTransaction(
+            "sender", "recipient", debit, fee, token.copy(tokenName = "unsupported"), quote, received,
+            authorization = TransferAuthorization(1) { true },
+        )
+
+        assertEquals(TransferUiResult.Failure(TransferError.TokenNotFound), result)
+        coVerify(exactly = 0) { keys.resolve(any()) }
+        coVerify(exactly = 0) { recovery.previous(any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { api.createTransfer(any(), any()) }
+    }
+
+    @Test
+    fun invalidAmountsAndCommissionsNeverOpenTheSigningKey() = runTest {
+        val recovery = mockk<TransferRecovery> {
+            coEvery { previous("root", "sender", "recipient", "TRX", any()) } returns null
+        }
+        val api = mockk<TransferApi>()
+        val processor = trxProcessor(recovery, api, StandardTestDispatcher(testScheduler))
+        val authorization = TransferAuthorization(1) { true }
+        val aboveNativeLimit = BigInteger.valueOf(Long.MAX_VALUE) + BigInteger.ONE
+
+        for ((amount, commission) in listOf(
+            -debit to fee, aboveNativeLimit to fee, debit to BigInteger.ZERO, debit to aboveNativeLimit,
+        )) {
+            val result = processor.sendTransaction(
+                "sender", "recipient", amount, commission, token, quote, received,
+                authorization = authorization,
+            )
+
+            val error = (result as TransferUiResult.Failure).error
+            assertTrue(error is TransferError.ValidationError || error == TransferError.InvalidCommission)
+        }
+
+        val estimateError = runCatching {
+            processor.estimateCommission(sender, "recipient", "TRX", aboveNativeLimit)
+        }.exceptionOrNull()
+        assertTrue(estimateError is TransferError.ValidationError)
+        coVerify(exactly = 0) { keys.resolve(any()) }
+        coVerify(exactly = 0) { recovery.begin(any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { api.createTransfer(any(), any()) }
+    }
+
+    @Test
+    fun lockingDuringMainSigningPreventsSigningTheCommission() = runTest {
+        var unlocked = true
+        val signatures = mutableListOf<String>()
+        val recovery = mockk<TransferRecovery> {
+            coEvery { previous("root", "sender", "recipient", "TRX", debit) } returns null
+        }
+        val api = mockk<TransferApi>()
+        val processor = trxProcessor(recovery, api, StandardTestDispatcher(testScheduler)) { recipient ->
+            signatures.add(recipient)
+            unlocked = false
+        }
+
+        val result = submit(processor, TransferAuthorization(1) { unlocked })
+
+        assertEquals(TransferUiResult.Failure(TransferError.ConfirmationExpired), result)
+        assertEquals(listOf("recipient"), signatures)
+        coVerify(exactly = 0) { recovery.begin(any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { api.createTransfer(any(), any()) }
     }
 
     @Test
@@ -204,6 +275,7 @@ class TransactionProcessorTest {
         recovery: TransferRecovery,
         api: TransferApi,
         dispatcher: CoroutineDispatcher,
+        onSign: (recipient: String) -> Unit = {},
     ): WalletTransfers {
         val signed = SignedTransactionData("tx", ByteString.copyFrom(byteArrayOf(1)), 120_000L)
         val addressApi = mockk<TronAddressApi> {
@@ -212,7 +284,10 @@ class TransactionProcessorTest {
         }
         val transactionApi = mockk<TronTransactionsApi> {
             every { estimateBandwidthTrx(any(), any(), any(), any()) } returns BandwidthEstimate(200)
-            every { getSignedTrxTransaction(any(), any(), any(), any()) } returns signed
+            every { getSignedTrxTransaction(any(), any(), any(), any()) } answers {
+                onSign(secondArg())
+                signed
+            }
         }
         val accountApi = mockk<TronAccountsApi> {
             every { hasEnoughBandwidth("sender", 200) } returns true
@@ -233,7 +308,10 @@ class TransactionProcessorTest {
             recovery = recovery,
             transferRepository = TransferRepositoryImpl(api, Json),
             privateKeyProvider = keys,
-            validateTransfer = mockk { coEvery { validate(any()) } returns Result.success(Unit) },
+            validateTransfer = ValidateTransferUseCase(mockk {
+                coEvery { isAddressActivated("sender") } returns true
+                coEvery { getTrxBalance("sender") } returns debit.toTokenAmount()
+            }),
             tron = tron,
             dispatcher = dispatcher,
             configRepository = mockk {

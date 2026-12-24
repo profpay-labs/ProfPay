@@ -14,6 +14,7 @@ import com.profpay.core.tron.model.AddressGenerateResult
 import com.profpay.core.tron.model.AddressesWithKeysForM
 import com.profpay.core.tron.model.DerivedKeyData
 import com.profpay.core.tron.network.TronNodeManager
+import com.profpay.core.tron.network.TrustedSolidityRpc
 import java.math.BigInteger
 import java.security.MessageDigest
 import java.security.NoSuchAlgorithmException
@@ -31,7 +32,6 @@ import org.tron.trident.api.GrpcAPI
 import org.tron.trident.core.ApiWrapper
 import org.tron.trident.core.contract.Contract
 import org.tron.trident.core.contract.Trc20Contract
-import org.tron.trident.core.key.KeyPair
 
 @Singleton
 class AddressUtilitiesImpl @Inject constructor() : TronAddressApi {
@@ -64,7 +64,7 @@ class AddressUtilitiesImpl @Inject constructor() : TronAddressApi {
     override suspend fun isAddressActivated(address: String): Boolean =
         TronNodeManager.executeWithFailoverSuspend { node ->
             runInterruptible {
-                val wrapper = node.client(KeyPair.generate().toPrivateKey(), ACTIVATION_TIMEOUT_MS)
+                val wrapper = node.client(timeoutMillis = ACTIVATION_TIMEOUT_MS)
 
                 try {
                     wrapper.getAccount(address).activePermissionList.isNotEmpty()
@@ -75,30 +75,23 @@ class AddressUtilitiesImpl @Inject constructor() : TronAddressApi {
         }
 
     override suspend fun isAddressActivatedOnSolidChain(address: String, afterMillis: Long): Boolean? =
-        TronNodeManager.executeWithFailoverSuspend { node ->
-            runInterruptible {
-                val wrapper = node.client(KeyPair.generate().toPrivateKey(), ACTIVATION_TIMEOUT_MS)
-
-                try {
-                    val stub = wrapper.blockingStubSolidity
-                    if (afterMillis > 0) {
-                        val solid = stub.getNowBlock2(GrpcAPI.EmptyMessage.getDefaultInstance())
-                        if (solid.blockHeader.rawData.timestamp <= afterMillis) return@runInterruptible null
-                    }
-
-                    val request = GrpcAPI.AccountAddressMessage.newBuilder()
-                        .setAddress(ApiWrapper.parseAddress(address))
-                        .build()
-                    !stub.getAccount(request).address.isEmpty
-                } finally {
-                    safeClose(wrapper)
+        runInterruptible {
+            TrustedSolidityRpc.configured.read { stub ->
+                if (afterMillis > 0) {
+                    val solid = stub.getNowBlock2(GrpcAPI.EmptyMessage.getDefaultInstance())
+                    if (solid.blockHeader.rawData.timestamp <= afterMillis) return@read null
                 }
+
+                val request = GrpcAPI.AccountAddressMessage.newBuilder()
+                    .setAddress(ApiWrapper.parseAddress(address))
+                    .build()
+                !stub.getAccount(request).address.isEmpty
             }
         }
 
     override fun isContractAddress(address: String): Boolean {
         return TronNodeManager.executeWithFailover { node ->
-            val wrapper = node.client(KeyPair.generate().toPrivateKey())
+            val wrapper = node.client()
 
             try {
                 val contract = wrapper.getContract(address)
@@ -115,7 +108,7 @@ class AddressUtilitiesImpl @Inject constructor() : TronAddressApi {
 
     override fun getTrxBalance(address: String): BigInteger {
         return TronNodeManager.executeWithFailover { node ->
-            val wrapper = node.client(KeyPair.generate().toPrivateKey())
+            val wrapper = node.client()
 
             try {
                 BigInteger.valueOf(wrapper.getAccountBalance(address))
@@ -127,7 +120,7 @@ class AddressUtilitiesImpl @Inject constructor() : TronAddressApi {
 
     override fun getUsdtBalance(address: String): BigInteger {
         return TronNodeManager.executeWithFailover { node ->
-            val wrapper = node.client(KeyPair.generate().toPrivateKey())
+            val wrapper = node.client()
 
             try {
                 val contract: Contract = wrapper.getContract(USDT_CONTRACT_ADDRESS)
@@ -145,7 +138,7 @@ class AddressUtilitiesImpl @Inject constructor() : TronAddressApi {
 
     override fun getCreateNewAccountFeeInSystemContract(): BigInteger {
         return TronNodeManager.executeWithFailover { node ->
-            val wrapper = node.client(KeyPair.generate().toPrivateKey())
+            val wrapper = node.client()
 
             try {
                 for (chainParameter in wrapper.chainParameters.chainParameterList) {
@@ -425,7 +418,7 @@ class AddressUtilitiesImpl @Inject constructor() : TronAddressApi {
         try {
             wrapper.close()
         } catch (e: Exception) {
-            Log.w(TAG, "Failed to close ApiWrapper: $e")
+            Log.w(TAG, "Failed to close ApiWrapper: ${e.javaClass.simpleName}")
         }
     }
 

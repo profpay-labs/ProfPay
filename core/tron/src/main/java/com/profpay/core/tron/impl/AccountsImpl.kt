@@ -9,7 +9,6 @@ import javax.inject.Singleton
 import org.tron.trident.core.ApiWrapper
 import org.tron.trident.core.contract.Contract
 import org.tron.trident.core.contract.Trc20Contract
-import org.tron.trident.core.key.KeyPair
 import org.tron.trident.proto.Response
 
 @Singleton
@@ -86,7 +85,7 @@ class AccountsImpl @Inject constructor() : TronAccountsApi {
         requiredBandwidth: Long,
     ): Boolean {
         return TronNodeManager.executeWithFailover { node ->
-            val wrapper = node.client(KeyPair.generate().toPrivateKey())
+            val wrapper = node.client()
 
             try {
                 val resources = wrapper.getAccountResource(address)
@@ -106,7 +105,7 @@ class AccountsImpl @Inject constructor() : TronAccountsApi {
         try {
             wrapper.close()
         } catch (e: Exception) {
-            Log.w(TAG, "Failed to close ApiWrapper: $e")
+            Log.w(TAG, "Failed to close ApiWrapper: ${e.javaClass.simpleName}")
         }
     }
 

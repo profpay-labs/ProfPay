@@ -14,6 +14,9 @@ import com.profpay.core.network.client.RetrofitFactory
 import com.profpay.core.network.di.NetworkModule
 import com.profpay.core.security.lock.AppLockManager
 import com.profpay.core.tron.Tron
+import com.profpay.core.tron.impl.TransferClaim
+import com.profpay.core.tron.impl.TransferReceiptVerifier
+import com.profpay.core.tron.impl.TransferVerification
 import com.profpay.core.tron.api.TronAccountsApi
 import com.profpay.core.tron.api.TronAddressApi
 import com.profpay.core.tron.api.TronEstimateApi
@@ -308,7 +311,22 @@ class SotActivationRoomTest {
         db = Room.databaseBuilder(context, AppDatabase::class.java, databaseName).build()
     }
 
-    private fun newActivation() = SotActivation(db, auth, lock, wallets, reserve, tron, profiles, factory, Dispatchers.IO)
+    private fun newActivation(): SotActivation {
+        val receipts = object : TransferReceiptVerifier {
+            override suspend fun verify(claim: TransferClaim): TransferVerification {
+                assertEquals(TransferClaim(DEPOSIT, "trx", "sender", RESERVE, "TRX", 10_000_000.toBigInteger(), 1L), claim)
+                return TransferVerification.Confirmed(claim.eventKey)
+            }
+
+            override suspend fun confirmedTrxBalance(address: String): BigInteger {
+                assertEquals(RESERVE, address)
+                return 10_000_000.toBigInteger()
+            }
+        }
+
+        val funding = VerifyReserveFunding(db, receipts)
+        return SotActivation(db, auth, lock, wallets, reserve, tron, profiles, funding, factory, Dispatchers.IO)
+    }
 
     private suspend fun recordDeposit(allowActivation: Boolean = true) =
         IncomingTransactionProcessor(ConfirmedTransferStore(db), immediateActivation)

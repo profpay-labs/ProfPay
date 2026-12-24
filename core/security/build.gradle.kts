@@ -31,6 +31,7 @@ kotlin {
 dependencies {
     implementation(project(":core:common"))
     // Domain
+    api(project(":domain:user"))
     implementation(project(":domain:security"))
     implementation(project(":domain:wallet"))
 

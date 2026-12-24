@@ -1,5 +1,6 @@
 package com.profpay.data.wallet.local
 
+import android.database.sqlite.SQLiteException
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.longPreferencesKey
@@ -9,6 +10,7 @@ import com.profpay.core.database.entities.wallet.ActiveWalletSelection
 import com.profpay.domain.wallet.ActiveWalletManager
 import com.profpay.domain.wallet.ActiveWalletManager.Companion.NO_WALLET_ID
 import com.profpay.domain.wallet.exception.WalletSelectionUnavailable
+import com.profpay.domain.wallet.exception.WalletStorageFailure
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.NonCancellable
@@ -38,12 +40,12 @@ class ActiveWalletManagerImpl @Inject constructor(
     override val activeWalletIdFlow = selectedId.asStateFlow()
     override val activeWalletId: Long get() = selectedWallet.value.walletId
 
-    override suspend fun restoreSelection() = selectionMutex.withLock {
+    override suspend fun restoreSelection() = updateSelection {
         val preferred = readStoredOrLegacySelection()
         commitSelection { resolveSelection(preferred) }
     }
 
-    override suspend fun setActiveWallet(walletId: Long) = selectionMutex.withLock {
+    override suspend fun setActiveWallet(walletId: Long) = updateSelection {
         commitSelection {
             if (walletId == NO_WALLET_ID) return@commitSelection null
 
@@ -53,7 +55,7 @@ class ActiveWalletManagerImpl @Inject constructor(
         }
     }
 
-    override suspend fun deleteWallet(walletId: Long) = selectionMutex.withLock {
+    override suspend fun deleteWallet(walletId: Long) = updateSelection {
         val preferred = readStoredOrLegacySelection()
         commitSelection {
             profiles.deleteWalletProfile(walletId)
@@ -62,6 +64,14 @@ class ActiveWalletManagerImpl @Inject constructor(
     }
 
     override fun hasActiveWallet(): Boolean = activeWalletId > 0
+
+    private suspend fun updateSelection(change: suspend () -> Unit) = selectionMutex.withLock {
+        try {
+            change()
+        } catch (failure: SQLiteException) {
+            throw WalletStorageFailure(failure)
+        }
+    }
 
     private suspend fun readStoredOrLegacySelection(): Long? {
         val saved = storedSelection.current()

@@ -1,0 +1,107 @@
+import groovy.json.JsonOutput
+import org.gradle.api.artifacts.ProjectDependency
+import org.gradle.api.artifacts.component.ProjectComponentIdentifier
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.gradle.api.artifacts.result.ResolvedDependencyResult
+import org.gradle.api.artifacts.result.UnresolvedDependencyResult
+
+gradle.projectsEvaluated {
+    def root = gradle.rootProject
+    root.tasks.register('writeArchitectureGraph') {
+        doLast {
+            def modules = root.allprojects.sort { it.path }
+            def inventory = modules.collect { p ->
+                [
+                    path: p.path,
+                    directory: root.projectDir.toPath().relativize(p.projectDir.toPath()).toString(),
+                    kind: ['com.android.application', 'com.android.library', 'java-library', 'org.jetbrains.kotlin.jvm'].find {
+                        p.plugins.hasPlugin(it)
+                    } ?: 'aggregate',
+                    buildTypes: p.extensions.findByName('android')?.buildTypes?.names ?: [],
+                    dependencies: p.configurations.sort { it.name }.collectMany { conf ->
+                        conf.dependencies.collect { dep ->
+                            if (dep instanceof ProjectDependency) {
+                                return [configuration: conf.name, project: dep.path]
+                            }
+                            if (dep.group) {
+                                return [configuration: conf.name, module: "${dep.group}:${dep.name}",
+                                        version: dep.version]
+                            }
+                            [configuration: conf.name, dependencyType: dep.class.interfaces*.simpleName]
+                        }
+                    },
+                    tasks: p.tasks.names.findAll {
+                        it ==~ /(?i)(test.*(unittest)?|assemble.*|lint.*|connected.*)/
+                    }.sort(),
+                ]
+            }
+
+            def resolved = []
+            modules.each { p ->
+                p.configurations.findAll { conf ->
+                    conf.canBeResolved && (conf.name ==~ /(?i)(debug|release|staging)?(Compile|Runtime)Classpath/ ||
+                        conf.name ==~ /(?i)debug(UnitTest|AndroidTest)(Compile|Runtime)Classpath/)
+                }.sort { it.name }.each { conf ->
+                    def result = conf.incoming.resolutionResult
+                    def rootNode = result.root
+                    def classify = { id ->
+                        id instanceof ProjectComponentIdentifier ? id.projectPath :
+                            id instanceof ModuleComponentIdentifier ? "${id.group}:${id.module}:${id.version}" :
+                                id.class.simpleName
+                    }
+                    def projectEdges = [] as Set
+                    def direct = []
+                    def missing = []
+                    def conflicts = [] as Set
+                    result.allDependencies.each { dep ->
+                        if (dep instanceof ResolvedDependencyResult) {
+                            def from = dep.from.id
+                            def selected = dep.selected.id
+                            def requested = dep.requested.displayName
+                            def edge = [from: classify(from), to: classify(selected)]
+                            if (from instanceof ProjectComponentIdentifier && selected instanceof ProjectComponentIdentifier) {
+                                projectEdges.add(edge)
+                            }
+                            if (from == rootNode.id) {
+                                direct.add(edge + [requested: requested])
+                            }
+                            if (selected instanceof ModuleComponentIdentifier && requested != edge.to &&
+                                requested.startsWith("${selected.group}:${selected.module}:")) {
+                                conflicts.add(edge + [requested: requested,
+                                    reasons: dep.selected.selectionReason.descriptions.collect { it.cause.name() }])
+                            }
+                        } else if (dep instanceof UnresolvedDependencyResult) {
+                            missing.add([from: classify(dep.from.id), requested: dep.attempted.displayName,
+                                failure: dep.failure.message ?: dep.failure.class.simpleName])
+                        }
+                    }
+                    resolved.add([project: p.path, configuration: conf.name,
+                        projects: result.allComponents.findAll { it.id instanceof ProjectComponentIdentifier }
+                            .collect { it.id.projectPath }.sort(),
+                        externals: result.allComponents.findAll { it.id instanceof ModuleComponentIdentifier }
+                            .collect { classify(it.id) }.sort(),
+                        projectEdges: projectEdges.toList(), direct: direct, missing: missing,
+                        conflicts: conflicts.toList()])
+                }
+            }
+
+            def report = root.layout.buildDirectory.file('reports/architecture/gradle-graph.json').get().asFile
+            report.parentFile.mkdirs()
+            report.text =
+                JsonOutput.toJson([projects: inventory, classpaths: resolved])
+            logger.lifecycle("Audit: ${inventory.size()} projects; ${resolved.size()} resolved configurations; " +
+                "${resolved.count { !it.missing.isEmpty() }} configurations with unresolved selectors")
+        }
+    }
+
+    root.tasks.register('architectureUnitTests') {
+        def allUnit = root.subprojects.collectMany { p ->
+            p.tasks.names.findAll { name ->
+                name == 'testDebugUnitTest' || (
+                    (p.plugins.hasPlugin('java-library') || p.plugins.hasPlugin('org.jetbrains.kotlin.jvm')) && name == 'test'
+                )
+            }.collect { name -> "${p.path}:${name}" }
+        }
+        dependsOn allUnit
+    }
+}

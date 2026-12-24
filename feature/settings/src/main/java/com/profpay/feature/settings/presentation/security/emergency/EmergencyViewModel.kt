@@ -202,8 +202,12 @@ internal class EmergencyViewModel @Inject constructor(
     internal fun pickFile(elapsedMillis: Long = SystemClock.elapsedRealtime(), launch: (DocumentReturn) -> Unit) {
         if (!canEditDraft() || current.value.step != EmergencyStep.Reserve) return
 
-        val document = lock.beginDocumentReturn(elapsedMillis) ?: return
-        picker = ReservePicker(document, wallets.activeWalletSelection.value)
+        val selection = wallets.activeWalletSelection.value
+        val document = lock.beginDocumentReturn(elapsedMillis) {
+            wallets.activeWalletSelection.value === selection
+        } ?: return
+
+        picker = ReservePicker(document, selection)
         current.value = current.value.copy(busy = true, message = null)
 
         try {

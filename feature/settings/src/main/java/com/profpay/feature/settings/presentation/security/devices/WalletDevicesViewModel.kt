@@ -5,7 +5,8 @@ import android.net.Uri
 import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.profpay.core.network.exception.ApiException
+import com.profpay.domain.user.exception.ProfileDeviceAccessDenied
+import com.profpay.domain.user.usecase.ProfileDeviceOperations
 import com.profpay.core.network.monitor.NetworkMonitor
 import com.profpay.core.security.lock.AppLockManager
 import com.profpay.core.security.lock.DocumentAccessExpired
@@ -117,7 +118,7 @@ class WalletDevicesViewModel @Inject internal constructor(
                     val result = access.register(session, document, shown, resolver, uri, password)
                     val feedback = if (result.confirmed) DeviceFeedback.RecoverySaved else DeviceFeedback.RecoveryUnconfirmed
                     publish(session, result, feedback)
-                } catch (_: WalletDeviceAccess.SessionEnded) {
+                } catch (_: ProfileDeviceOperations.SessionEnded) {
                     resetForCurrentSession()
                 } catch (cancelled: CancellationException) {
                     throw cancelled
@@ -160,7 +161,7 @@ class WalletDevicesViewModel @Inject internal constructor(
 
                     publish(session, result, feedback)
                 }
-            } catch (_: WalletDeviceAccess.SessionEnded) {
+            } catch (_: ProfileDeviceOperations.SessionEnded) {
                 resetForCurrentSession()
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -191,7 +192,7 @@ class WalletDevicesViewModel @Inject internal constructor(
                     current.copy(status = response, feedback = feedback)
                 }
             }
-        } catch (_: WalletDeviceAccess.SessionEnded) {
+        } catch (_: ProfileDeviceOperations.SessionEnded) {
             resetForCurrentSession()
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -203,7 +204,7 @@ class WalletDevicesViewModel @Inject internal constructor(
         }
     }
 
-    private fun publish(session: Session, result: WalletDeviceAccess.Update, feedback: DeviceFeedback) {
+    private fun publish(session: Session, result: ProfileDeviceOperations.Update, feedback: DeviceFeedback) {
         if (access.isCurrent(session)) {
             mutableState.update { it.copy(status = result.status, error = !result.refreshed, feedback = feedback) }
         }
@@ -222,9 +223,9 @@ class WalletDevicesViewModel @Inject internal constructor(
         mutableState.update { if (it.session == session) it else DevicesState(session = session) }
     }
 
-    private fun recoveryFailure(failure: Exception): DeviceFeedback = when ((failure as? ApiException)?.errorCode) {
-        "PROFILE_FIRST_DEVICE_REQUIRED" -> DeviceFeedback.RecoveryFirstDeviceRequired
-        "PROFILE_DEVICE_REQUIRED" -> DeviceFeedback.RecoveryTrustedDeviceRequired
+    private fun recoveryFailure(failure: Exception): DeviceFeedback = when (failure) {
+        ProfileDeviceAccessDenied.FirstDeviceRequired -> DeviceFeedback.RecoveryFirstDeviceRequired
+        ProfileDeviceAccessDenied.TrustedDeviceRequired -> DeviceFeedback.RecoveryTrustedDeviceRequired
         else -> DeviceFeedback.RecoveryWriteFailed
     }
 }

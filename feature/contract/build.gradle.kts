@@ -41,7 +41,6 @@ dependencies {
     api(project(":domain:contract"))
     implementation(project(":core:common"))
     implementation(project(":core:network"))
-    implementation(project(":core:tron"))
     implementation(project(":core:ui"))
     implementation(project(":domain:user"))
     implementation(project(":domain:wallet"))

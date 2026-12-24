@@ -41,6 +41,7 @@ class SotActivation @Inject constructor(
     private val centralAddress: CentralAddressLocalRepository,
     private val tron: Tron,
     private val profiles: ProfileLocalRepository,
+    private val funding: VerifyReserveFunding,
     factory: RetrofitFactory,
     @param:IoDispatcher private val dispatcher: CoroutineDispatcher,
 ) : ActivateSots {
@@ -92,9 +93,6 @@ class SotActivation @Inject constructor(
                 if (!settled) return
             }
 
-            val balance = runInterruptible { tron.addressUtilities.getTrxBalance(payer) }
-            if (balance < MINIMUM_SYSTEM_BALANCE) return
-
             // Отсутствие аккаунта на отставшей ноде не даёт права заплатить повторно.
             val after = maxOf(local?.expiresAt ?: 0L, previous?.expiresAt ?: 0L)
             val address = candidates.firstOrNull { candidate ->
@@ -114,7 +112,8 @@ class SotActivation @Inject constructor(
                 !tron.addressUtilities.isAddressActivated(candidate)
             } ?: return
 
-            if (!mayPay(authorization, payer, address)) return
+            val balance = funding.availableBalance(payer) ?: return
+            if (balance < MINIMUM_SYSTEM_BALANCE || !mayPay(authorization, payer, address)) return
 
             val fee = runInterruptible { tron.addressUtilities.getCreateNewAccountFeeInSystemContract() }
             val cost = fee + AMOUNT

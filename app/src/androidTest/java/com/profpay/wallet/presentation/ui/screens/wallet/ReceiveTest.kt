@@ -47,6 +47,7 @@ import com.google.zxing.RGBLuminanceSource
 import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
 import com.profpay.core.tron.impl.AddressUtilitiesImpl
+import com.profpay.data.wallet.repository.WalletAddressQueriesImpl
 import com.profpay.core.ui.components.layout.CustomScaffoldWallet
 import com.profpay.domain.wallet.model.local.WalletAddressLocal
 import com.profpay.domain.wallet.repository.local.AddressLocalRepository
@@ -244,7 +245,8 @@ class ReceiveTest {
                     composable<WalletReceive> { entry ->
                         val route = entry.toRoute<WalletReceive>()
                         val model = viewModel {
-                            ReceiveViewModel(route.addressId, route.tokenName, addresses, wallets, AddressUtilitiesImpl())
+                            val queries = WalletAddressQueriesImpl(addresses, wallets, AddressUtilitiesImpl())
+                            ReceiveViewModel(route.addressId, route.tokenName, queries)
                         }
 
                         WalletReceiveRoute(

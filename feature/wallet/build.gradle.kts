@@ -35,7 +35,6 @@ dependencies {
     api(project(":domain:wallet"))
     implementation(project(":core:common"))
     implementation(project(":core:security"))
-    implementation(project(":core:tron"))
     implementation(project(":core:ui"))
 
     implementation(platform(libs.compose.bom))

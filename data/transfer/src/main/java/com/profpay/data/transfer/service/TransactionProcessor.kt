@@ -123,6 +123,8 @@ internal class TransactionProcessor @Inject constructor(
         if (network.state.value.issue != null) return@withContext offlineFailure()
 
         if (tokenEntity == null) return@withContext TransferUiResult.Failure(TransferError.TokenNotFound)
+        val tokenType = TokenType.fromName(tokenEntity.tokenName)
+            ?: return@withContext TransferUiResult.Failure(TransferError.TokenNotFound)
         val key = "$sender:$receiver:${tokenEntity.tokenName}:$amount"
         val requestId = UUID.randomUUID().toString()
         inFlight.putIfAbsent(key, requestId)?.let { return@withContext TransferUiResult.Pending(it) }
@@ -136,11 +138,12 @@ internal class TransactionProcessor @Inject constructor(
             requireAuthorization(authorization)
             recovery.previous(owner, sender, receiver, tokenEntity.tokenName, amount)?.let { return@withContext it }
 
+            validateTransfer.validateAmounts(tokenType, amount.toTokenAmount(), commission.toTokenAmount()).getOrThrow()
             val prepared = withTimeoutOrNull(PREPARATION_TIMEOUT_MS.milliseconds) {
                 val userId = profileLocalRepository.getUserId()
                 prepareTransfer(
                     requestId, userId, senderEntity, receiver, amount, commission, tokenEntity,
-                    commissionResult, expectedReceived, expectedPayer, authorization,
+                    tokenType, commissionResult, expectedReceived, expectedPayer, authorization,
                 )
             } ?: return@withContext TransferUiResult.Failure(TransferError.PreparationTimedOut)
 
@@ -182,6 +185,7 @@ internal class TransactionProcessor @Inject constructor(
         amount: BigInteger,
         commission: BigInteger,
         tokenEntity: TokenBalanceLocal,
+        tokenType: TokenType,
         commissionResult: EstimateCommissionResult,
         expectedReceived: BigInteger,
         expectedPayer: String?,
@@ -189,7 +193,6 @@ internal class TransactionProcessor @Inject constructor(
     ): PreparedTransfer {
         val sender = senderEntity.address
         val tokenName = tokenEntity.tokenName
-        val tokenType = TokenType.fromName(tokenName) ?: TokenType.USDT
         val token = if (tokenType == TokenType.TRX) TransferToken.TRX else TransferToken.USDT_TRC20
 
         requireAuthorization(authorization)
@@ -229,6 +232,8 @@ internal class TransactionProcessor @Inject constructor(
 
                 requireAuthorization(authorization)
                 val (signed, energy, bandwidth) = signTransaction(token, sender, receiver, privateKey, actualAmount)
+
+                requireAuthorization(authorization)
                 val signedCommission = signCommissionTransaction(payer, feeAddress, commission)
 
                 val mainBandwidth = bandwidthToPurchase(sender, bandwidth.bandwidth)
@@ -298,6 +303,8 @@ internal class TransactionProcessor @Inject constructor(
         amount: BigInteger,
     ): EstimateCommissionResult = transferIo {
         val token = TokenType.fromName(tokenName) ?: throw TransferError.TokenNotFound
+        validateTransfer.validateAmounts(token, amount.toTokenAmount()).getOrThrow()
+
         val privateKey = privateKeyProvider.resolve(sender)
 
         try {

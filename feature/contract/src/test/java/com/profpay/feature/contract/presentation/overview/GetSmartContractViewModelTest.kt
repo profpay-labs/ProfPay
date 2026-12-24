@@ -67,7 +67,7 @@ class GetSmartContractViewModelTest {
             walletProfiles = mockk<WalletProfileLocalRepository> {
                 coEvery { getNameById(1L) } returns null
             },
-            tron = mockk(),
+            overviewReader = mockk(),
             ioDispatcher = dispatcher,
             network = mockk<NetworkMonitor> { every { state } returns connection },
             appState = mockk<AppStateRepository> { every { observeAppState() } returns profile },

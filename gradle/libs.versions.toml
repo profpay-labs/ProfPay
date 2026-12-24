@@ -1,5 +1,4 @@
 [versions]
-accompanistSystemuicontroller = "0.36.0"
 activityCompose = "1.10.1"
 androidxDatastorePreferences = "1.1.7"
 biometric = "1.1.0"
@@ -44,14 +43,11 @@ roomVersion = "2.8.4"
 pushySdk = "1.0.127"
 securityCrypto = "1.1.0"
 sentryAndroid = "8.50.1"
-sentryComposeAndroid = "8.19.1"
-showcaseLayoutCompose = "1.0.9"
 slf4jSimple = "2.0.17"
 turbine = "1.2.1"
-ui = "1.7.8"
-uiTextGoogleFonts = "1.8.3"
+ui = "1.8.3"
 coreKtx = "1.7.0"
-bugfender = "3.+"
+bugfender = "3.6.2"
 agp = "9.2.0"
 kotlin = "2.3.21"
 coreKtxVersion = "1.18.0"
@@ -68,7 +64,6 @@ androidxHilt = "1.4.0"
 
 [libraries]
 javax-inject = { module = "javax.inject:javax.inject", version = "1" }
-accompanist-systemuicontroller = { module = "com.google.accompanist:accompanist-systemuicontroller", version.ref = "accompanistSystemuicontroller" }
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activityCompose" }
 androidx-biometric = { module = "androidx.biometric:biometric", version.ref = "biometric" }
 androidx-fragment = { module = "androidx.fragment:fragment", version.ref = "fragment" }
@@ -92,9 +87,8 @@ androidx-room-testing = { module = "androidx.room:room-testing", version.ref = "
 androidx-security-crypto = { module = "androidx.security:security-crypto", version.ref = "securityCrypto" }
 androidx-ui = { module = "androidx.compose.ui:ui", version.ref = "ui" }
 androidx-ui-graphics = { module = "androidx.compose.ui:ui-graphics" }
-androidx-ui-test-junit4 = { module = "androidx.compose.ui:ui-test-junit4" }
-androidx-ui-test-manifest = { module = "androidx.compose.ui:ui-test-manifest" }
-androidx-ui-text-google-fonts = { module = "androidx.compose.ui:ui-text-google-fonts", version.ref = "uiTextGoogleFonts" }
+androidx-ui-test-junit4 = { module = "androidx.compose.ui:ui-test-junit4", version.ref = "ui" }
+androidx-ui-test-manifest = { module = "androidx.compose.ui:ui-test-manifest", version.ref = "ui" }
 androidx-ui-tooling = { module = "androidx.compose.ui:ui-tooling" }
 androidx-ui-tooling-preview = { module = "androidx.compose.ui:ui-tooling-preview" }
 compose-stacked-snackbar = { module = "io.github.rizmaulana:compose-stacked-snackbar", version.ref = "composeStackedSnackbar" }
@@ -131,10 +125,9 @@ grpc-protobuf = { module = "io.grpc:grpc-protobuf", version.ref = "grpc" }
 pusher-java-client = { module = "com.pusher:pusher-java-client", version.ref = "pusherJavaClient" }
 pushy-sdk = { module = "me.pushy:sdk", version.ref = "pushySdk" }
 sentry-android = { module = "io.sentry:sentry-android", version.ref = "sentryAndroid" }
-sentry-sentry-compose-android = { module = "io.sentry:sentry-compose-android", version.ref = "sentryComposeAndroid" }
-showcase-layout-compose = { module = "ly.com.tahaben:showcase-layout-compose", version.ref = "showcaseLayoutCompose" }
+sentry-sentry-compose-android = { module = "io.sentry:sentry-compose-android", version.ref = "sentryAndroid" }
 slf4j-simple = { module = "org.slf4j:slf4j-simple", version.ref = "slf4jSimple" }
-trident = { module = "io.github.tronprotocol:trident", version = "0.10.0" }
+trident = { module = "io.github.tronprotocol:trident", version = "1.0.1" }
 bouncycastle = { group = "org.bouncycastle", name = "bcprov-jdk18on", version.ref = "bouncycastle" }
 
 # Compose

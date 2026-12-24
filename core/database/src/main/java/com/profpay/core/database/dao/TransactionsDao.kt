@@ -33,6 +33,15 @@ interface TransactionsDao {
     suspend fun events(txId: String, walletId: Long): List<TransactionEntity>
 
     @Query("""
+        SELECT * FROM transactions
+        WHERE wallet_id = 0 AND receiver_address = :address AND sender_address <> :address
+          AND token_name = 'TRX' AND status_code = 1
+        ORDER BY timestamp DESC, transaction_id DESC
+        LIMIT 1
+    """)
+    suspend fun latestReserveCredit(address: String): TransactionEntity?
+
+    @Query("""
         DELETE FROM transactions
         WHERE tx_id = :txId AND wallet_id = :walletId AND status_code = 0 AND event_key = ''
     """)
