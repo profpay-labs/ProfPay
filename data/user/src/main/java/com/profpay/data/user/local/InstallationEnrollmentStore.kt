@@ -60,24 +60,28 @@ class InstallationEnrollmentStore @Inject constructor(
                 return@withLock credential
             }
 
-            repeat(3) { attempt ->
-                try {
-                    val token = pushToken.register()
-                    check(token.isNotBlank())
-
-                    check(preferences.editAndCommit { putString(DEVICE_TOKEN, token) })
-
-                    return@withLock token
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (error: Exception) {
-                    Log.w("Pushy", "Регистрация отложена (${error.javaClass.simpleName})")
-                    if (attempt < 2) delay((2_000L shl attempt).milliseconds)
-                }
-            }
-
-            null
+            registerPushToken()
         }
+    }
+
+    private suspend fun registerPushToken(): String? {
+        repeat(3) { attempt ->
+            try {
+                val token = pushToken.register()
+                check(token.isNotBlank())
+
+                check(preferences.editAndCommit { putString(DEVICE_TOKEN, token) })
+
+                return token
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.w("Pushy", "Регистрация отложена (${error.javaClass.simpleName})")
+                if (attempt < 2) delay((2_000L shl attempt).milliseconds)
+            }
+        }
+
+        return null
     }
 
     companion object {

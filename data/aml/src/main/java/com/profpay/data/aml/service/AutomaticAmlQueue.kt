@@ -65,18 +65,22 @@ class AutomaticAmlQueue @Inject constructor(
     override suspend fun drain(): Boolean = drain(System::currentTimeMillis)
 
     suspend fun drain(nowMillis: () -> Long): Boolean = processing.withLock {
-        if (!enabled()) jobs.removeUnsubmitted()
-        if (privacy.isPrivate()) return@withLock false
+        drainReadyJobs(nowMillis)
+    }
 
-        val session = lock.unlockedSession.value ?: return@withLock false
+    private suspend fun drainReadyJobs(nowMillis: () -> Long): Boolean {
+        if (!enabled()) jobs.removeUnsubmitted()
+        if (privacy.isPrivate()) return false
+
+        val session = lock.unlockedSession.value ?: return false
         val wallet = wallets.activeWalletSelection.value
-        if (wallet.walletId <= 0) return@withLock false
+        if (wallet.walletId <= 0) return false
 
         val batch = jobs.ready(wallet.walletId, nowMillis(), BATCH_SIZE)
-        if (batch.isEmpty()) return@withLock jobs.hasPending(wallet.walletId)
+        if (batch.isEmpty()) return jobs.hasPending(wallet.walletId)
 
-        val userId = database.getProfileDao().getProfile()?.userId ?: return@withLock false
-        val root = auth.awaitWalletAddress(wallet.walletId) ?: return@withLock true
+        val userId = database.getProfileDao().getProfile()?.userId ?: return false
+        val root = auth.awaitWalletAddress(wallet.walletId) ?: return true
         val isCurrent = {
             lock.unlockedSession.value === session &&
                 wallets.activeWalletSelection.value === wallet &&
@@ -86,7 +90,7 @@ class AutomaticAmlQueue @Inject constructor(
 
         val authorization = AmlRequestAuthorization(userId, root, isCurrent)
         for (job in batch) {
-            if (!isCurrent()) return@withLock true
+            if (!isCurrent()) return true
 
             val recipient = database.getAddressDao().getAddressEntityByAddress(job.address)
             if (job.userId != userId || recipient?.walletId != job.walletId) {
@@ -96,18 +100,22 @@ class AutomaticAmlQueue @Inject constructor(
 
             val outcome = process(job, authorization, nowMillis)
             // Пока этот worker выполняется, новый запрос запуска может быть пропущен политикой KEEP.
-            if (!isCurrent()) return@withLock true
+            if (!isCurrent()) return true
 
-            outcome.notificationReady?.let { notify(job, ready = it) }
-            val retryAfter = outcome.retryAfter
-            if (retryAfter == null) {
-                jobs.remove(job.txId, job.address, job.token)
-            } else {
-                jobs.defer(job.txId, job.address, job.token, nowMillis() + retryAfter.inWholeMilliseconds)
-            }
+            finishJob(job, outcome, nowMillis)
         }
 
-        jobs.hasPending(wallet.walletId)
+        return jobs.hasPending(wallet.walletId)
+    }
+
+    private suspend fun finishJob(job: AutomaticAmlJob, outcome: Outcome, nowMillis: () -> Long) {
+        outcome.notificationReady?.let { notify(job, ready = it) }
+        val retryAfter = outcome.retryAfter
+        if (retryAfter == null) {
+            jobs.remove(job.txId, job.address, job.token)
+        } else {
+            jobs.defer(job.txId, job.address, job.token, nowMillis() + retryAfter.inWholeMilliseconds)
+        }
     }
 
     private suspend fun process(

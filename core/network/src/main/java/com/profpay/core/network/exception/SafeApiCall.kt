@@ -16,40 +16,14 @@ suspend fun <T> safeApiCall(
 ): Result<T> = try {
     val response = apiCall()
 
-    if (response.isSuccessful) {
-        val body = response.body()
-        if (body != null) {
-            Result.success(body)
-        } else {
-            Result.failure(
-                NetworkError.HttpError(
-                    code = response.code(),
-                    errorBody = null,
-                    message = "Empty response body"
-                )
-            )
-        }
+    if (!response.isSuccessful) {
+        Result.failure(response.readApiError(json))
     } else {
-        val errorBody = response.errorBody()?.string()
-
-        // Пробуем распарсить ошибку как ApiErrorResponse
-        val apiError = errorBody?.let {
-            try {
-                json.decodeFromString<ApiErrorResponse>(it)
-            } catch (_: Exception) {
-                null
-            }
-        }
-
-        if (apiError != null && (apiError.message != null || apiError.error != null)) {
-            Result.failure(ApiException.fromResponse(apiError, httpCode = response.code()))
+        val body = response.body()
+        if (body == null) {
+            Result.failure(NetworkError.HttpError(code = response.code(), errorBody = null, message = "Empty response body"))
         } else {
-            Result.failure(
-                NetworkError.HttpError(
-                    code = response.code(),
-                    errorBody = errorBody,
-                )
-            )
+            Result.success(body)
         }
     }
 } catch (e: CancellationException) {
@@ -64,6 +38,25 @@ suspend fun <T> safeApiCall(
     Result.failure(NetworkError.ParseError(e))
 } catch (e: Exception) {
     Result.failure(NetworkError.UnknownError(e))
+}
+
+private fun Response<*>.readApiError(json: Json): Throwable {
+    val errorBody = errorBody()?.string()
+    val apiError = errorBody?.let { body ->
+        try {
+            json.decodeFromString<ApiErrorResponse>(body)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    if (apiError != null && (apiError.message != null || apiError.error != null)) {
+        return ApiException.fromResponse(apiError, httpCode = code())
+    }
+
+    return NetworkError.HttpError(code = code(), errorBody = errorBody)
 }
 
 /**

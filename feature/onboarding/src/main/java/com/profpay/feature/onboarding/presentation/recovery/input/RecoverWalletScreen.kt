@@ -39,6 +39,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.profpay.feature.onboarding.presentation.seed.SeedActionButton
@@ -90,47 +91,7 @@ fun RecoverWalletScreen(
                 modifier = Modifier.fillMaxWidth().verticalScroll(scroll).heightIn(min = viewport),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Column(
-                    Modifier.fillMaxWidth().clipToBounds().prismBackdrop(colors.isGraphite).statusBarsPadding(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    SeedTopBar(step = 1, compact = true, onBack = onBack) {
-                        if (compact) {
-                            PhraseLengthMenu(phrase, enabled = !checking, compact = true)
-                        } else {
-                            BasicText(
-                                text = if (verificationAddress == null) "Восстановление" else "Проверка копии",
-                                style = MaterialTheme.typography.titleSmall.copy(color = Color.White),
-                                maxLines = 1,
-                                autoSize = TextAutoSize.StepBased(10.sp, 16.sp),
-                            )
-                        }
-                    }
-
-                    if (!compact) {
-                        Text(
-                            verificationAddress ?: "Введите seed-фразу",
-                            modifier = Modifier.padding(top = spacing / 2, bottom = spacing / 4),
-                            style = MaterialTheme.typography.headlineSmall,
-                            textAlign = TextAlign.Center,
-                            color = Color.White,
-                        )
-                        PhraseLengthMenu(phrase, enabled = !checking)
-                    }
-
-                    RecoveryCells(
-                        phrase = phrase,
-                        enabled = !checking,
-                        maxCellWidth = cellWidth,
-                        modifier = Modifier.fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = if (compact) 3.dp else 7.dp + spacing),
-                    )
-
-                    Spacer(
-                        Modifier.fillMaxWidth().height(16.dp + spacing / 2)
-                            .background(colors.background, RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp)),
-                    )
-                }
+                RecoveryHeader(phrase, !checking, compact, cellWidth, spacing, verificationAddress, onBack)
 
                 RecoveryWordInput(
                     phrase = phrase,
@@ -184,6 +145,61 @@ fun RecoverWalletScreen(
                 RecoveryKeyboard(phrase, enabled = !checking)
             }
         }
+    }
+}
+
+@Composable
+private fun RecoveryHeader(
+    phrase: RecoveryPhrase,
+    enabled: Boolean,
+    compact: Boolean,
+    cellWidth: Dp,
+    spacing: Dp,
+    verificationAddress: String?,
+    onBack: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+
+    Column(
+        Modifier.fillMaxWidth().clipToBounds().prismBackdrop(colors.isGraphite).statusBarsPadding(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        SeedTopBar(step = 1, compact = true, onBack = onBack) {
+            if (compact) {
+                PhraseLengthMenu(phrase, enabled = enabled, compact = true)
+            } else {
+                BasicText(
+                    text = if (verificationAddress == null) "Восстановление" else "Проверка копии",
+                    style = MaterialTheme.typography.titleSmall.copy(color = Color.White),
+                    maxLines = 1,
+                    autoSize = TextAutoSize.StepBased(10.sp, 16.sp),
+                )
+            }
+        }
+
+        if (!compact) {
+            Text(
+                verificationAddress ?: "Введите seed-фразу",
+                modifier = Modifier.padding(top = spacing / 2, bottom = spacing / 4),
+                style = MaterialTheme.typography.headlineSmall,
+                textAlign = TextAlign.Center,
+                color = Color.White,
+            )
+            PhraseLengthMenu(phrase, enabled = enabled)
+        }
+
+        RecoveryCells(
+            phrase = phrase,
+            enabled = enabled,
+            maxCellWidth = cellWidth,
+            modifier = Modifier.fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = if (compact) 3.dp else 7.dp + spacing),
+        )
+
+        Spacer(
+            Modifier.fillMaxWidth().height(16.dp + spacing / 2)
+                .background(colors.background, RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp)),
+        )
     }
 }
 

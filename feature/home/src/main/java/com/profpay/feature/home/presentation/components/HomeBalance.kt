@@ -73,54 +73,16 @@ fun HomeBalance(
     val compact = compactScreenHeight
 
     Column(Modifier.fillMaxWidth().padding(start = 21.dp, end = 21.dp, bottom = if (compact) 12.dp else 22.dp)) {
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val amount = when {
-                hidden -> "••••••"
-                !hasValuation -> "—"
-                else -> totalBalance.toTokenAmount().dollars()
-            }
-            val showArt = issue != null && this.maxWidth >= 280.dp && amount.length <= 13 &&
-                LocalDensity.current.fontScale <= 1.3f
-            val artSize = minOf(this.maxWidth * 0.39f, 138.dp)
-
-            Column(Modifier.padding(end = if (showArt) artSize else 0.dp)) {
-                Row(
-                    modifier = Modifier.clip(MaterialTheme.shapes.small).clickable(onClick = onToggleBalance).heightIn(min = 40.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Text(stringResource(R.string.home_balance), color = muted, style = MaterialTheme.typography.bodyMedium)
-                    Icon(
-                        painterResource(if (hidden) UiR.drawable.pp_ui_hide else UiR.drawable.pp_ui_eye),
-                        contentDescription = stringResource(
-                            if (hidden) R.string.home_show_balance else R.string.home_hide_balance,
-                        ),
-                        modifier = Modifier.size(19.dp),
-                        tint = muted,
-                    )
-                }
-
-                BasicText(
-                    text = amount,
-                    style = MaterialTheme.typography.displayMedium.copy(color = foreground),
-                    autoSize = PreferSingleLine(maxFontSize = 42.sp, minFontSize = 14.sp),
-                )
-            }
-
-            // Иллюстрация не участвует в измерении шапки и не сдвигает список активов.
-            Box(Modifier.matchParentSize().wrapContentSize(Alignment.CenterEnd, unbounded = true)) {
-                androidx.compose.animation.AnimatedVisibility(
-                    visible = showArt,
-                    enter = fadeIn() + scaleIn(initialScale = .86f),
-                    exit = fadeOut() + scaleOut(targetScale = .86f),
-                ) {
-                    val lastIssue = remember { issue }
-                    (issue ?: lastIssue)?.let {
-                        offlineArtwork(it, Modifier.size(artSize))
-                    }
-                }
-            }
-        }
+        BalanceHeader(
+            totalBalance = totalBalance,
+            hidden = hidden,
+            hasValuation = hasValuation,
+            issue = issue,
+            foreground = foreground,
+            muted = muted,
+            onToggleBalance = onToggleBalance,
+            offlineArtwork = offlineArtwork,
+        )
 
         Column(
             modifier = Modifier.padding(top = if (compact) 4.dp else 8.dp, bottom = if (compact) 12.dp else 18.dp),
@@ -134,36 +96,7 @@ fun HomeBalance(
                 if (problem != null) {
                     offlineStatus(problem)
                 } else {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        val positive = pricePercentage24h == null || pricePercentage24h >= 0
-                        val changeColor = if (positive) Color(0xFF8BF0CB) else Color(0xFFFFC5BC)
-
-                        Row(
-                            modifier = Modifier.background(
-                                if (dark) changeColor.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.16f),
-                                RoundedCornerShape(9.dp),
-                            ).padding(horizontal = 8.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Icon(
-                                painterResource(R.drawable.home_change),
-                                null,
-                                Modifier.size(15.dp).scale(1f, if (positive) 1f else -1f),
-                                tint = changeColor,
-                            )
-                            Text(
-                                pricePercentage24h?.percentChange() ?: "—",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = changeColor,
-                            )
-                        }
-
-                        Text(stringResource(R.string.home_change_period), style = MaterialTheme.typography.labelSmall, color = muted)
-                    }
+                    BalanceDailyChange(pricePercentage24h, dark, muted)
                 }
             }
 
@@ -195,6 +128,101 @@ fun HomeBalance(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun BalanceHeader(
+    totalBalance: BigInteger,
+    hidden: Boolean,
+    hasValuation: Boolean,
+    issue: ConnectionIssue?,
+    foreground: Color,
+    muted: Color,
+    onToggleBalance: () -> Unit,
+    offlineArtwork: @Composable (ConnectionIssue, Modifier) -> Unit,
+) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val amount = when {
+            hidden -> "••••••"
+            !hasValuation -> "—"
+            else -> totalBalance.toTokenAmount().dollars()
+        }
+        val showArt = issue != null && this.maxWidth >= 280.dp && amount.length <= 13 &&
+            LocalDensity.current.fontScale <= 1.3f
+        val artSize = minOf(this.maxWidth * 0.39f, 138.dp)
+
+        Column(Modifier.padding(end = if (showArt) artSize else 0.dp)) {
+            Row(
+                modifier = Modifier.clip(MaterialTheme.shapes.small).clickable(onClick = onToggleBalance).heightIn(min = 40.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(stringResource(R.string.home_balance), color = muted, style = MaterialTheme.typography.bodyMedium)
+                Icon(
+                    painterResource(if (hidden) UiR.drawable.pp_ui_hide else UiR.drawable.pp_ui_eye),
+                    contentDescription = stringResource(
+                        if (hidden) R.string.home_show_balance else R.string.home_hide_balance,
+                    ),
+                    modifier = Modifier.size(19.dp),
+                    tint = muted,
+                )
+            }
+
+            BasicText(
+                text = amount,
+                style = MaterialTheme.typography.displayMedium.copy(color = foreground),
+                autoSize = PreferSingleLine(maxFontSize = 42.sp, minFontSize = 14.sp),
+            )
+        }
+
+        // Иллюстрация не участвует в измерении шапки и не сдвигает список активов.
+        Box(Modifier.matchParentSize().wrapContentSize(Alignment.CenterEnd, unbounded = true)) {
+            androidx.compose.animation.AnimatedVisibility(
+                visible = showArt,
+                enter = fadeIn() + scaleIn(initialScale = .86f),
+                exit = fadeOut() + scaleOut(targetScale = .86f),
+            ) {
+                val lastIssue = remember { issue }
+                (issue ?: lastIssue)?.let {
+                    offlineArtwork(it, Modifier.size(artSize))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BalanceDailyChange(pricePercentage24h: Double?, dark: Boolean, muted: Color) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        val positive = pricePercentage24h == null || pricePercentage24h >= 0
+        val changeColor = if (positive) Color(0xFF8BF0CB) else Color(0xFFFFC5BC)
+
+        Row(
+            modifier = Modifier.background(
+                if (dark) changeColor.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.16f),
+                RoundedCornerShape(9.dp),
+            ).padding(horizontal = 8.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(
+                painterResource(R.drawable.home_change),
+                null,
+                Modifier.size(15.dp).scale(1f, if (positive) 1f else -1f),
+                tint = changeColor,
+            )
+            Text(
+                pricePercentage24h?.percentChange() ?: "—",
+                style = MaterialTheme.typography.labelMedium,
+                color = changeColor,
+            )
+        }
+
+        Text(stringResource(R.string.home_change_period), style = MaterialTheme.typography.labelSmall, color = muted)
     }
 }
 

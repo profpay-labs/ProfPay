@@ -26,13 +26,14 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableFloatState
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -45,6 +46,8 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
+import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
@@ -55,6 +58,7 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.profpay.core.ui.R
@@ -125,10 +129,11 @@ fun SwipeToConfirm(
 
     val confirm by rememberUpdatedState(onConfirm)
     val haptic = LocalHapticFeedback.current
-    var progress by remember(enabled) { mutableFloatStateOf(0f) }
-    var holding by remember(enabled) { mutableStateOf(false) }
+    val swipeProgress = remember(enabled) { mutableFloatStateOf(0f) }
+    val progress by swipeProgress
+    val holding = remember(enabled) { mutableStateOf(false) }
     val animateHint by remember(enabled) {
-        derivedStateOf { enabled && !holding && progress == 0f }
+        derivedStateOf { enabled && !holding.value && progress == 0f }
     }
 
     BoxWithConstraints(
@@ -160,58 +165,9 @@ fun SwipeToConfirm(
                 } else false
             }
             .focusable(enabled)
-            .pointerInput(enabled, style) {
-                if (!enabled) return@pointerInput
-
-                coroutineScope {
-                    var reset: Job? = null
-                    awaitEachGesture {
-                        val down = awaitFirstDown()
-                        val travel = size.width - (thumbSize + trackPadding * 2).toPx()
-                        val start = down.position
-                        if (travel <= 0f || start.x > (thumbSize + trackPadding * 2).toPx()) return@awaitEachGesture
-
-                        holding = true
-                        var valid: Boolean
-                        val released = try {
-                            val first = awaitHorizontalTouchSlopOrCancellation(down.id) { change, _ ->
-                                change.consume()
-                            } ?: return@awaitEachGesture
-                            reset?.cancel()
-
-                            valid = first.id == down.id
-                            progress = ((first.position.x - start.x) / travel).coerceIn(0f, 1f)
-                            horizontalDrag(first.id) { change ->
-                                if (change.id != down.id || change.position.y !in 0f..size.height.toFloat()) valid = false
-                                progress = ((change.position.x - start.x) / travel).coerceIn(0f, 1f)
-                                change.consume()
-                            }
-                        } finally {
-                            holding = false
-                        }
-
-                        // Подтверждаем только отпускание ползунка у правого края, без учёта скорости броска.
-                        val up = currentEvent.changes.singleOrNull()
-                        val completed = released &&
-                            valid &&
-                            up != null &&
-                            up.id == down.id &&
-                            up.position.y in 0f..size.height.toFloat() &&
-                            up.position.x - start.x >= travel * confirmThreshold
-
-                        if (completed) {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            confirm()
-                        }
-
-                        reset = launch {
-                            val target = if (completed) 1f else 0f
-                            animate(progress, target, animationSpec = tween(if (completed) 110 else 230)) { value, _ ->
-                                progress = value
-                            }
-                        }
-                    }
-                }
+            .confirmationGesture(enabled, style, thumbSize + trackPadding * 2, swipeProgress, holding) {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                confirm()
             }.padding(trackPadding),
         contentAlignment = Alignment.Center,
     ) {
@@ -262,6 +218,87 @@ fun SwipeToConfirm(
         }
     }
 }
+
+private fun Modifier.confirmationGesture(
+    enabled: Boolean,
+    style: SwipeStyle,
+    thumbEnd: Dp,
+    progress: MutableFloatState,
+    holding: MutableState<Boolean>,
+    onConfirm: () -> Unit,
+) = pointerInput(enabled, style) {
+    if (!enabled) return@pointerInput
+
+    coroutineScope {
+        var reset: Job? = null
+        awaitEachGesture {
+            val down = awaitFirstDown()
+            val travel = size.width - thumbEnd.toPx()
+            val start = down.position
+            if (travel <= 0f || start.x > thumbEnd.toPx()) return@awaitEachGesture
+
+            val completed = dragConfirmation(down, travel, progress, holding) { reset?.cancel() }
+                ?: return@awaitEachGesture
+
+            if (completed) onConfirm()
+
+            reset = launch { animateThumb(progress, completed) }
+        }
+    }
+}
+
+private suspend fun AwaitPointerEventScope.dragConfirmation(
+    down: PointerInputChange,
+    travel: Float,
+    progress: MutableFloatState,
+    holding: MutableState<Boolean>,
+    onDragStart: () -> Unit,
+): Boolean? {
+    val start = down.position
+    holding.value = true
+    var valid: Boolean
+    val released = try {
+        val first = awaitHorizontalTouchSlopOrCancellation(down.id) { change, _ -> change.consume() }
+            ?: return null
+        onDragStart()
+
+        valid = first.id == down.id
+        progress.floatValue = ((first.position.x - start.x) / travel).coerceIn(0f, 1f)
+
+        horizontalDrag(first.id) { change ->
+            if (change.id != down.id || change.position.y !in 0f..size.height.toFloat()) valid = false
+
+            progress.floatValue = ((change.position.x - start.x) / travel).coerceIn(0f, 1f)
+            change.consume()
+        }
+    } finally {
+        holding.value = false
+    }
+
+    // Подтверждаем только отпускание ползунка у правого края, без учёта скорости броска.
+    val up = currentEvent.changes.singleOrNull()
+
+    return released && valid && confirmedRelease(down, up, travel, size.height)
+}
+
+private suspend fun animateThumb(progress: MutableFloatState, completed: Boolean) {
+    val target = if (completed) 1f else 0f
+    val duration = if (completed) 110 else 230
+
+    animate(progress.floatValue, target, animationSpec = tween(duration)) { value, _ ->
+        progress.floatValue = value
+    }
+}
+
+private fun confirmedRelease(
+    down: PointerInputChange,
+    up: PointerInputChange?,
+    travel: Float,
+    height: Int,
+): Boolean = up != null &&
+    up.id == down.id &&
+    up.position.y in 0f..height.toFloat() &&
+    up.position.x - down.position.x >= travel * confirmThreshold
 
 @Composable
 private fun SwipeHint(animate: Boolean, tint: Color, modifier: Modifier = Modifier) {

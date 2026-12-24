@@ -135,6 +135,27 @@ object NotificationUtils {
         if (privateMode && notificationKey == null) return false
 
         val identity = deliveryId ?: UUID.randomUUID().toString()
+        val pending = openEventIntent(context, identity, notificationKey, privateMode)
+        val notification = NotificationCompat.Builder(context, channel)
+            .setSmallIcon(R.drawable.pp_notification)
+            .setContentIntent(pending)
+            .setVisibility(NotificationCompat.VISIBILITY_SECRET)
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(true)
+            .setNoticeContent(privateMode, kind, title, text)
+            .build()
+
+        manager.notify(identity, 0, notification)
+
+        true
+    }
+
+    private fun openEventIntent(
+        context: Context,
+        identity: String,
+        notificationKey: String?,
+        privateMode: Boolean,
+    ): PendingIntent {
         val open = Intent(context, MainActivity::class.java).apply {
             // Extras не участвуют в сравнении PendingIntent. Не кладём хеши или адреса в URI.
             identifier = identity
@@ -142,33 +163,26 @@ object NotificationUtils {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
             putExtra(EVENT_KEY, notificationKey)
         }
-        val pending = PendingIntent.getActivity(context, 0, open, PendingIntent.FLAG_IMMUTABLE)
+        return PendingIntent.getActivity(context, 0, open, PendingIntent.FLAG_IMMUTABLE)
+    }
 
-        val builder = NotificationCompat
-            .Builder(context, channel)
-            .setSmallIcon(R.drawable.pp_notification)
-            .setContentIntent(pending)
-            .setVisibility(NotificationCompat.VISIBILITY_SECRET)
-            .setAutoCancel(true)
-            .setOnlyAlertOnce(true)
-
+    private fun NotificationCompat.Builder.setNoticeContent(
+        privateMode: Boolean,
+        kind: NoticeKind,
+        title: String,
+        text: String,
+    ): NotificationCompat.Builder {
         if (privateMode) {
-            builder
-                .setContentTitle("Новое событие")
+            return setContentTitle("Новое событие")
                 .setContentText("Откройте ProfPay, чтобы узнать подробности.")
                 .setColor(NoticeKind.Wallet.accent)
                 .setLocalOnly(true)
-        } else {
-            builder
-                .setContentTitle(title)
-                .setContentText(text)
-                .setColor(kind.accent)
-                .setSubText(kind.label)
-                .setStyle(NotificationCompat.BigTextStyle().bigText(text))
         }
 
-        manager.notify(identity, 0, builder.build())
-
-        true
+        return setContentTitle(title)
+            .setContentText(text)
+            .setColor(kind.accent)
+            .setSubText(kind.label)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
     }
 }

@@ -119,6 +119,18 @@ class AmlDetailsViewModelTest {
         card = checkNotNull(model.open(tx))
     }
 
+    private fun stubTronPayment() {
+        val amount = quote.totalSun.toBigInteger()
+        every { tron.addressUtilities } returns mockk {
+            every { getTrxBalance("central") } returns 10_000_000L.toBigInteger()
+        }
+        every { tron.transactions } returns mockk {
+            every { getSignedTrxTransaction("central", "collector", any(), amount) } returns
+                SignedTransactionData("payment", ByteString.copyFromUtf8("signed-test"), Long.MAX_VALUE)
+            every { estimateBandwidthTrx("central", "collector", any(), amount) } returns BandwidthEstimate(267)
+        }
+    }
+
     private fun newModel(payment: PayAmlReport) = AmlDetailsViewModel(
         getReport = GetAmlReportUseCase(reports),
         payment = payment,
@@ -175,19 +187,11 @@ class AmlDetailsViewModelTest {
     @Test
     fun signsTheTotalAndReloadsTheQuoteWhenTheServerRejectsIt() = runTest(dispatcher) {
         val updated = quote.copy(bandwidthFeeSun = 920_000, totalSun = 1_920_000)
-        val amount = quote.totalSun.toBigInteger()
         coEvery { central.get() } returns mockk<CentralAddressLocal> {
             every { address } returns "central"
             every { privateKey } returns "00"
         }
-        every { tron.addressUtilities } returns mockk {
-            every { getTrxBalance("central") } returns 10_000_000L.toBigInteger()
-        }
-        every { tron.transactions } returns mockk {
-            every { getSignedTrxTransaction("central", "collector", any(), amount) } returns
-                SignedTransactionData("payment", ByteString.copyFromUtf8("signed-test"), Long.MAX_VALUE)
-            every { estimateBandwidthTrx("central", "collector", any(), amount) } returns BandwidthEstimate(267)
-        }
+        stubTronPayment()
         coEvery { reports.quoteAmlPayment("central", any()) } returnsMany listOf(Result.success(quote), Result.success(updated))
         coEvery {
             reports.createAmlPayment(
@@ -209,19 +213,11 @@ class AmlDetailsViewModelTest {
 
     @Test
     fun busySystemTrxClearsTheUnsentPayment() = runTest(dispatcher) {
-        val amount = quote.totalSun.toBigInteger()
         coEvery { central.get() } returns mockk<CentralAddressLocal> {
             every { address } returns "central"
             every { privateKey } returns "00"
         }
-        every { tron.addressUtilities } returns mockk {
-            every { getTrxBalance("central") } returns 10_000_000L.toBigInteger()
-        }
-        every { tron.transactions } returns mockk {
-            every { getSignedTrxTransaction("central", "collector", any(), amount) } returns
-                SignedTransactionData("payment", ByteString.copyFromUtf8("signed-test"), Long.MAX_VALUE)
-            every { estimateBandwidthTrx("central", "collector", any(), amount) } returns BandwidthEstimate(267)
-        }
+        stubTronPayment()
         coEvery { reports.quoteAmlPayment("central", any()) } returns Result.success(quote)
         coEvery {
             reports.createAmlPayment(
@@ -257,7 +253,6 @@ class AmlDetailsViewModelTest {
 
     @Test
     fun autoAndManualUseOneQuotedPaymentAndDoNotResubmitAfterLostResponse() = runTest(dispatcher) {
-        val amount = quote.totalSun.toBigInteger()
         var saved = false
         coEvery { pending.blockingPayment(tx.hash, tx.address, tx.token) } answers { PendingAmlTransactionLocal(id = 1L, txId = tx.hash).takeIf { saved } }
         coEvery { pending.insert(any()) } answers {
@@ -268,14 +263,7 @@ class AmlDetailsViewModelTest {
             every { address } returns "central"
             every { privateKey } returns "00"
         }
-        every { tron.addressUtilities } returns mockk {
-            every { getTrxBalance("central") } returns 10_000_000L.toBigInteger()
-        }
-        every { tron.transactions } returns mockk {
-            every { getSignedTrxTransaction("central", "collector", any(), amount) } returns
-                SignedTransactionData("payment", ByteString.copyFromUtf8("signed-test"), Long.MAX_VALUE)
-            every { estimateBandwidthTrx("central", "collector", any(), amount) } returns BandwidthEstimate(267)
-        }
+        stubTronPayment()
         coEvery {
             reports.createAmlPayment(
                 1L, tx.hash, tx.address, quote.paymentAddress, 267, any(), tx.token, quote.serviceFeeSun, any(),
@@ -307,6 +295,47 @@ class AmlDetailsViewModelTest {
         assertEquals(AmlUiState.Success(report), reopened.state.value.report)
         coVerify(exactly = 1) { reports.createAmlPayment(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
         coVerify(exactly = 0) { pending.markAsError(1L) }
+    }
+
+    @Test
+    fun replacingSystemTrxAfterSigningPreventsReservingTheOldPayment() = runTest(dispatcher) {
+        val payer = mockk<CentralAddressLocal> {
+            every { address } returns quote.payerAddress
+            every { privateKey } returns "00"
+        }
+        val replacement = mockk<CentralAddressLocal> { every { address } returns "replacement" }
+        coEvery { central.get() } returns payer andThen replacement
+        stubTronPayment()
+
+        val authorization = AmlRequestAuthorization(1L, "root") { true }
+        val outcome = payments.pay(tx.address, tx.hash, tx.token, confirmedQuote = quote, authorization = authorization)
+
+        assertEquals(AmlPaymentOutcome.PayerChanged, outcome)
+        coVerify(exactly = 2) { central.get() }
+        coVerify(exactly = 0) { pending.insert(any(), any()) }
+        coVerify(exactly = 0) { reports.createAmlPayment(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun lockingAfterReservationClosesTheUnsentPayment() = runTest(dispatcher) {
+        coEvery { central.get() } returns mockk<CentralAddressLocal> {
+            every { address } returns quote.payerAddress
+            every { privateKey } returns "00"
+        }
+        stubTronPayment()
+        coEvery { pending.insert(any()) } answers {
+            lock.lock()
+            1L
+        }
+
+        val session = checkNotNull(lock.unlockedSession.value)
+        val authorization = AmlRequestAuthorization(1L, "root") { lock.unlockedSession.value === session }
+        val outcome = payments.pay(tx.address, tx.hash, tx.token, confirmedQuote = quote, authorization = authorization)
+
+        assertEquals(AmlPaymentOutcome.Unavailable, outcome)
+        coVerify(exactly = 1) { pending.insert(any()) }
+        coVerify(exactly = 1) { pending.markAsError(1L) }
+        coVerify(exactly = 0) { reports.createAmlPayment(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
     }
 
     @Test
@@ -452,7 +481,6 @@ class AmlDetailsViewModelTest {
 
     @Test
     fun navigationDuringPaymentPreparationStopsBeforeCreatingThePayment() = runTest(dispatcher) {
-        val amount = quote.totalSun.toBigInteger()
         val payer = mockk<CentralAddressLocal> {
             every { address } returns "central"
             every { privateKey } returns "00"
@@ -468,14 +496,7 @@ class AmlDetailsViewModelTest {
 
             payer
         }
-        every { tron.addressUtilities } returns mockk {
-            every { getTrxBalance("central") } returns 10_000_000L.toBigInteger()
-        }
-        every { tron.transactions } returns mockk {
-            every { getSignedTrxTransaction("central", "collector", any(), amount) } returns
-                SignedTransactionData("payment", ByteString.copyFromUtf8("signed-test"), Long.MAX_VALUE)
-            every { estimateBandwidthTrx("central", "collector", any(), amount) } returns BandwidthEstimate(267)
-        }
+        stubTronPayment()
 
         model.loadReport(card)?.join()
         model.loadFee(card)

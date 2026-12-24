@@ -119,14 +119,17 @@ internal class WalletBackupRestore @Inject constructor(
         val contents = Contents(selected, reserve)
         val merge = source.merge?.takeIf { it.contents == contents }
 
-        if (confirmation != null) {
-            if (merge == null || merge.offer !== confirmation || merge.confirmed) return null
-            source.merge = merge.copy(confirmed = true)
-        } else if (merge != null && !merge.confirmed) {
-            return null
-        }
+        val consent = when {
+            confirmation != null -> {
+                if (merge == null || merge.offer !== confirmation || merge.confirmed) return null
 
-        val consent = source.merge?.takeIf { it.contents == contents && it.confirmed }?.offer?.token
+                source.merge = merge.copy(confirmed = true)
+                merge.offer.token
+            }
+            merge == null -> null
+            merge.confirmed -> merge.offer.token
+            else -> return null
+        }
 
         // Пока идёт импорт, архив принадлежит этой корутине. Второе подтверждение не может взять его.
         draft = null

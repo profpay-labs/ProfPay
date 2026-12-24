@@ -190,52 +190,77 @@ class ProfileRecovery @Inject constructor(
         val pending = network.state.value.profilePending
         if (pending) phase.value = ProfileRestoreState.Restoring
 
+        val result = synchronizeWithRetry(session, recoveryCode, readProfile = pending)
+        val error = result.exceptionOrNull()
+        if (error != null) {
+            if (error is ProfileAccessRequired) {
+                ensureSession(session)
+                showAdmission(error.admission)
+            } else if (pending) {
+                phase.value = ProfileRestoreState.Failed
+            }
+            return
+        }
+
+        ensureSession(session)
+        if (pending && !completeRestore(result.getOrThrow(), onRestored)) return
+
+        val refreshNeeded = pending || reserve != null && reserve != syncedReserve
+        if (refreshNeeded && history.requestBalanceRefresh(wallets.activeWalletId)) {
+            syncedReserve = reserve
+        }
+    }
+
+    private suspend fun synchronizeWithRetry(
+        session: UnlockedSession,
+        recoveryCode: String?,
+        readProfile: Boolean,
+    ): Result<AppState.Registered?> {
         // Код из файла отправляем один раз. После сбоя обычная проверка сверит состояние профиля.
         val attempts = if (recoveryCode == null) 3 else 1
-        repeat(attempts) { index ->
-            val registered = try {
+        var attempt = 1
+
+        while (true) {
+            try {
                 ensureSession(session)
                 restore.synchronize(session, recoveryCode, force = needsDeviceApproval || recoveryCode != null)
 
                 ensureSession(session)
                 needsDeviceApproval = false
 
-                if (pending) appState.getAppState() as? AppState.Registered else null
+                val registered = if (readProfile) appState.getAppState() as? AppState.Registered else null
+                return Result.success(registered)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (required: ProfileAccessRequired) {
-                ensureSession(session)
-                showAdmission(required.admission)
-                return
+                return Result.failure(required)
             } catch (error: Exception) {
                 ensureSession(session)
-                val detail = if (error is ApiException) "HTTP ${error.httpCode}" else error.javaClass.simpleName
-                Log.w("ProfileRestore", "Profile restore failed: $detail")
+                logSyncFailure(error)
+                if (attempt == attempts) return Result.failure(error)
 
-                if (index + 1 < attempts) delay(2_000L * (index + 1))
-                return@repeat
+                delay(2_000L * attempt)
+                attempt++
             }
+        }
+    }
 
-            ensureSession(session)
-            if (pending) {
-                if (registered?.hasWallets != true) {
-                    phase.value = ProfileRestoreState.Failed
-                    return
-                }
+    private fun logSyncFailure(error: Exception) {
+        val detail = if (error is ApiException) "HTTP ${error.httpCode}" else error.javaClass.simpleName
+        Log.w("ProfileRestore", "Profile restore failed: $detail")
+    }
 
-                phase.value = ProfileRestoreState.Restored
-                network.profilePending(false)
-                onRestored(registered)
-            }
-
-            if (pending || reserve != null && reserve != syncedReserve) {
-                if (history.requestBalanceRefresh(wallets.activeWalletId)) syncedReserve = reserve
-            }
-
-            return
+    private fun completeRestore(registered: AppState.Registered?, onRestored: (AppState.Registered) -> Unit): Boolean {
+        if (registered?.hasWallets != true) {
+            phase.value = ProfileRestoreState.Failed
+            return false
         }
 
-        if (pending) phase.value = ProfileRestoreState.Failed
+        phase.value = ProfileRestoreState.Restored
+        network.profilePending(false)
+        onRestored(registered)
+
+        return true
     }
 
     private suspend fun ensureSession(session: UnlockedSession) {

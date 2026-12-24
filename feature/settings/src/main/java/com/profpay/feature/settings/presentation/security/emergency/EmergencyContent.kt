@@ -137,24 +137,12 @@ fun EmergencyContent(
                         .settingsNavigationPadding(frame.bottomPadding)
                         .padding(start = 16.dp, end = 16.dp, bottom = if (compact) 4.dp else 10.dp),
                 ) {
-                    if (mode != null) {
-                        val panel = mode.nextPanel
-                        EmergencyButton(panel.button, panel.icon, enabled = !state.busy) { details = panel }
-
-                        if (mode.enabled) {
-                            TextButton(
-                                onClick = { details = EmergencyPanel.Disable },
-                                enabled = !state.busy,
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text(stringResource(R.string.security_disable_second_pin), style = MaterialTheme.typography.labelLarge)
-                            }
-                        }
-                    } else if (!state.busy) {
-                        EmergencyButton(stringResource(R.string.security_retry), UiR.drawable.pp_ui_refresh) {
-                            onAction(EmergencyAction.Retry)
-                        }
-                    }
+                    EmergencyOverviewActions(
+                        mode = mode,
+                        busy = state.busy,
+                        onOpen = { details = it },
+                        onRetry = { onAction(EmergencyAction.Retry) },
+                    )
                 }
             }
         }
@@ -180,6 +168,33 @@ fun EmergencyContent(
                 onAction(it)
             },
         )
+    }
+}
+
+@Composable
+private fun EmergencyOverviewActions(
+    mode: EmergencyMode?,
+    busy: Boolean,
+    onOpen: (EmergencyPanel) -> Unit,
+    onRetry: () -> Unit,
+) {
+    if (mode != null) {
+        val panel = mode.nextPanel
+        EmergencyButton(panel.button, panel.icon, enabled = !busy) { onOpen(panel) }
+
+        if (mode.enabled) {
+            TextButton(
+                onClick = { onOpen(EmergencyPanel.Disable) },
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(stringResource(R.string.security_disable_second_pin), style = MaterialTheme.typography.labelLarge)
+            }
+        }
+    } else if (!busy) {
+        EmergencyButton(stringResource(R.string.security_retry), UiR.drawable.pp_ui_refresh) {
+            onRetry()
+        }
     }
 }
 

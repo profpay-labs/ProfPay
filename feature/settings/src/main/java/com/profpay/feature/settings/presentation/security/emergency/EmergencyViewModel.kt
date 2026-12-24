@@ -118,10 +118,11 @@ internal class EmergencyViewModel @Inject constructor(
     fun enter(pin: String) = runStep { session ->
         val requireAccess = { requireSession(session) }
 
-        when (current.value.step) {
-            EmergencyStep.Authorize -> {
-                if (!authorize(session, pin)) return@runStep
+        val step = current.value.step
+        if (step.requiresCurrentPin() && !authorize(session, pin)) return@runStep
 
+        when (step) {
+            EmergencyStep.Authorize -> {
                 val configured = pins.configured()
                 requireSession(session)
                 show(if (configured) EmergencyStep.Reactivate else EmergencyStep.Choose)
@@ -132,27 +133,7 @@ internal class EmergencyViewModel @Inject constructor(
                 show(EmergencyStep.Repeat)
             }
 
-            EmergencyStep.Repeat -> {
-                val same = firstPin?.let { entered ->
-                    entered.size == pin.length && entered.indices.all { entered[it] == pin[it] }
-                } == true
-                clearDraft()
-
-                if (!same) {
-                    show(EmergencyStep.Choose, "PIN-коды не совпали")
-                    return@runStep
-                }
-
-                try {
-                    enablePrivately { pins.configure(pin, requireAccess) }
-                } catch (_: IllegalArgumentException) {
-                    requireSession(session)
-                    show(EmergencyStep.Choose, "Выберите другой PIN-код")
-                    return@runStep
-                }
-
-                overview(session)
-            }
+            EmergencyStep.Repeat -> confirmSecondPin(session, pin)
 
             EmergencyStep.Reactivate -> {
                 val reactivated = enablePrivately { pins.reactivate(pin, requireAccess) }
@@ -165,29 +146,50 @@ internal class EmergencyViewModel @Inject constructor(
             }
 
             EmergencyStep.Disarm -> {
-                if (!authorize(session, pin)) return@runStep
-
                 protection.disarm(requireAccess)
                 overview(session, "Удаление ключей отключено.")
             }
 
             EmergencyStep.Disable -> {
-                if (!authorize(session, pin)) return@runStep
-
                 protection.disarm(requireAccess)
                 disableSecondaryAccess(requireAccess)
                 overview(session)
             }
 
             EmergencyStep.Arm -> {
-                if (!authorize(session, pin)) return@runStep
-
                 checkNotNull(verification).arm(requireAccess)
                 overview(session)
             }
 
             else -> Unit
         }
+    }
+
+    private fun EmergencyStep.requiresCurrentPin(): Boolean = when (this) {
+        EmergencyStep.Authorize, EmergencyStep.Disarm, EmergencyStep.Disable, EmergencyStep.Arm -> true
+        else -> false
+    }
+
+    private suspend fun confirmSecondPin(session: UnlockedSession, pin: String) {
+        val same = firstPin?.let { entered ->
+            entered.size == pin.length && entered.indices.all { entered[it] == pin[it] }
+        } == true
+        clearDraft()
+
+        if (!same) {
+            show(EmergencyStep.Choose, "PIN-коды не совпали")
+            return
+        }
+
+        try {
+            enablePrivately { pins.configure(pin) { requireSession(session) } }
+        } catch (_: IllegalArgumentException) {
+            requireSession(session)
+            show(EmergencyStep.Choose, "Выберите другой PIN-код")
+            return
+        }
+
+        overview(session)
     }
 
     fun verifyPhrase(words: String) = runStep { session ->
@@ -244,33 +246,7 @@ internal class EmergencyViewModel @Inject constructor(
     private fun syncSession() {
         val unlocked = lock.unlockedSession.value
         val activePicker = picker
-        if (activePicker != null && wallets.activeWalletSelection.value !== activePicker.selection) {
-            lock.cancelDocumentReturn(activePicker.document)
-            picker = null
-            clearDraft()
-            current.value = EmergencyState(session = unlocked)
-            if (unlocked != null) reload()
-            return
-        }
-
-        if (activePicker != null) {
-            val waiting = lock.pendingDocument.value === activePicker.document
-            if (unlocked == null && waiting) return
-
-            // Только быстрый возврат из того же проводника может продолжить уже начатую проверку.
-            if (unlocked != null) {
-                val sameSession = waiting && unlocked === current.value.session
-                val automaticReturn = unlocked.returnedDocument === activePicker.document
-                if (activePicker.returned && (sameSession || automaticReturn)) {
-                    resumePicker(unlocked, activePicker)
-                    return
-                }
-
-                if (sameSession) return
-            }
-
-            picker = null
-        }
+        if (activePicker != null && handleReservePicker(unlocked, activePicker)) return
 
         if (unlocked === current.value.session) {
             if (operation == null && current.value.busy) current.value = current.value.copy(busy = false)
@@ -282,6 +258,37 @@ internal class EmergencyViewModel @Inject constructor(
         clearDraft()
         current.value = EmergencyState(session = unlocked)
         if (unlocked != null) reload()
+    }
+
+    private fun handleReservePicker(unlocked: UnlockedSession?, activePicker: ReservePicker): Boolean {
+        if (wallets.activeWalletSelection.value !== activePicker.selection) {
+            lock.cancelDocumentReturn(activePicker.document)
+            picker = null
+            clearDraft()
+            current.value = EmergencyState(session = unlocked)
+            if (unlocked != null) reload()
+
+            return true
+        }
+
+        val waiting = lock.pendingDocument.value === activePicker.document
+        if (unlocked == null && waiting) return true
+
+        // Только быстрый возврат из того же проводника может продолжить уже начатую проверку.
+        if (unlocked != null) {
+            val sameSession = waiting && unlocked === current.value.session
+            val automaticReturn = unlocked.returnedDocument === activePicker.document
+            if (activePicker.returned && (sameSession || automaticReturn)) {
+                resumePicker(unlocked, activePicker)
+                return true
+            }
+
+            if (sameSession) return true
+        }
+
+        picker = null
+
+        return false
     }
 
     private fun resumePicker(session: UnlockedSession, activePicker: ReservePicker) {
@@ -409,17 +416,7 @@ internal class EmergencyViewModel @Inject constructor(
                 show(current.value.step, "Повторите через ${retry.seconds} с")
             } catch (_: Exception) {
                 requireSession(session)
-                val message = when (current.value.step) {
-                    EmergencyStep.Seed -> "Слова не соответствуют проверяемому адресу."
-                    EmergencyStep.Reserve -> "Копия не подошла. Проверьте файл Системного TRX."
-                    EmergencyStep.Overview -> if (current.value.mode == null) {
-                        "Не удалось проверить настройки защиты. Повторите попытку."
-                    } else {
-                        "Не удалось начать проверку. Убедитесь, что оба кошелька доступны."
-                    }
-                    else -> "Не удалось изменить защиту. Повторите проверку."
-                }
-                show(current.value.step, message)
+                show(current.value.step, stepFailureMessage(current.value))
             } finally {
                 if (isCurrent(session)) {
                     operation = null
@@ -430,6 +427,17 @@ internal class EmergencyViewModel @Inject constructor(
 
         operation?.start()
     }
+
+    private fun stepFailureMessage(state: EmergencyState): String = when (state.step) {
+            EmergencyStep.Seed -> "Слова не соответствуют проверяемому адресу."
+            EmergencyStep.Reserve -> "Копия не подошла. Проверьте файл Системного TRX."
+            EmergencyStep.Overview -> if (state.mode == null) {
+                "Не удалось проверить настройки защиты. Повторите попытку."
+            } else {
+                "Не удалось начать проверку. Убедитесь, что оба кошелька доступны."
+            }
+            else -> "Не удалось изменить защиту. Повторите проверку."
+        }
 
     private fun isCurrent(session: UnlockedSession): Boolean = lock.unlockedSession.value === session
 

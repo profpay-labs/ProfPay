@@ -52,8 +52,18 @@ class WalletSignatureInterceptor @Inject constructor(
         val authorization = originalRequest.tag(WalletRequestAuthorization::class.java)
         if (authorization != null && !authorization.isCurrent()) throw WalletRequestAuthorizationRejected()
 
+        val signedRequest = signRequest(originalRequest, authorization)
+
+        if (authorization != null && (chain.call().isCanceled() || !authorization.isCurrent())) {
+            throw WalletRequestAuthorizationRejected()
+        }
+
+        return chain.proceed(signedRequest)
+    }
+
+    private fun signRequest(request: Request, authorization: WalletRequestAuthorization?): Request {
         val timestamp = (System.currentTimeMillis() / 1000).toString()
-        val payload = buildPayload(originalRequest, timestamp)
+        val payload = buildPayload(request, timestamp)
 
         val signed = try {
             walletAuthProvider.signPayload(payload)
@@ -66,14 +76,14 @@ class WalletSignatureInterceptor @Inject constructor(
             throw WalletRequestAuthorizationRejected()
         }
 
-        val signedRequest = originalRequest.newBuilder()
+        return request.newBuilder()
             .header(HEADER_WALLET_ADDRESS, signed.address)
             .header(HEADER_WALLET_PUBLIC_KEY, signed.publicKey)
             .header(HEADER_WALLET_SIGNATURE, signed.signature)
             .header(HEADER_WALLET_TIMESTAMP, timestamp)
             .apply {
                 if (authorization != null) {
-                    originalRequest.body?.let { method(originalRequest.method, SessionRequestBody(it)) }
+                    request.body?.let { method(request.method, SessionRequestBody(it)) }
                 }
 
                 removeHeader("X-ProfPay-Installation")
@@ -86,12 +96,6 @@ class WalletSignatureInterceptor @Inject constructor(
                 }
             }
             .build()
-
-        if (authorization != null && (chain.call().isCanceled() || !authorization.isCurrent())) {
-            throw WalletRequestAuthorizationRejected()
-        }
-
-        return chain.proceed(signedRequest)
     }
 
     // После обрыва связи результат проверяет операция, повтор тела запроса может скрыть неопределённый исход.

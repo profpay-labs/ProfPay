@@ -28,6 +28,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.Clipboard
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -66,43 +67,11 @@ internal fun RecipientAddress(
     }
 
     Column(modifier) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .padding(start = 3.dp, end = 5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Row(
-                modifier = Modifier.weight(1f),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text(title, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f, fill = false))
-                if (hasAddress && !warningAddress) {
-                    Icon(
-                        painterResource(UiR.drawable.pp_ui_check),
-                        stringResource(R.string.transfer_recipient_valid),
-                        Modifier.size(16.dp),
-                        colors.greenColor,
-                    )
-                }
-            }
-
-            if (hasAddress) {
-                IconButton(
-                    onClick = { onCopyAddress(addressSending) },
-                ) {
-                    Icon(
-                        painterResource(UiR.drawable.pp_ui_copy),
-                        stringResource(R.string.transfer_recipient_copy),
-                        Modifier.size(18.dp),
-                        colors.primary,
-                    )
-                }
-            }
-        }
+        RecipientAddressHeading(
+            title = title,
+            valid = hasAddress && !warningAddress,
+            onCopy = if (hasAddress) ({ onCopyAddress(addressSending) }) else null,
+        )
 
         TextField(
             value = addressSending,
@@ -119,38 +88,20 @@ internal fun RecipientAddress(
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, autoCorrectEnabled = false),
             isError = warningAddress,
             trailingIcon = {
-                IconButton(
-                    onClick = {
-                        if (hasAddress) {
-                            onAddressChange("")
-                        } else {
-                            scope.launch {
-                                val text = try {
-                                    clipboard.getClipEntry()?.clipData?.getItemAt(0)?.text?.toString()?.trim()
-                                } catch (_: SecurityException) {
-                                    null
-                                }
-                                if (text.isNullOrEmpty()) {
-                                    pasteFailed = true
-                                } else {
-                                    onAddressChange(text)
-                                }
+                RecipientInputAction(hasAddress, onClick = {
+                    if (hasAddress) {
+                        onAddressChange("")
+                    } else {
+                        scope.launch {
+                            val text = clipboard.readRecipientAddress()
+                            if (text.isNullOrEmpty()) {
+                                pasteFailed = true
+                            } else {
+                                onAddressChange(text)
                             }
                         }
-                    },
-                ) {
-                    Icon(
-                        painterResource(if (hasAddress) UiR.drawable.pp_ui_close else UiR.drawable.pp_ui_paste),
-                        contentDescription = stringResource(
-                            if (hasAddress) R.string.transfer_recipient_clear else R.string.transfer_recipient_paste,
-                        ),
-                        modifier = Modifier
-                            .size(35.dp)
-                            .background(if (hasAddress) colors.surfaceVariant else colors.primaryContainer, CircleShape)
-                            .padding(8.dp),
-                        tint = if (hasAddress) colors.onSurfaceVariant else colors.primary,
-                    )
-                }
+                    }
+                })
             },
             colors = TextFieldDefaults.colors(
                 focusedContainerColor = Color.Transparent,
@@ -175,4 +126,72 @@ internal fun RecipientAddress(
             pasteError(Modifier.padding(top = 10.dp)) { pasteFailed = false }
         }
     }
+}
+
+@Composable
+private fun RecipientAddressHeading(title: String, valid: Boolean, onCopy: (() -> Unit)?) {
+    val colors = MaterialTheme.colorScheme
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .padding(start = 3.dp, end = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(title, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f, fill = false))
+            if (valid) {
+                Icon(
+                    painterResource(UiR.drawable.pp_ui_check),
+                    stringResource(R.string.transfer_recipient_valid),
+                    Modifier.size(16.dp),
+                    colors.greenColor,
+                )
+            }
+        }
+
+        if (onCopy != null) {
+            IconButton(
+                onClick = onCopy,
+            ) {
+                Icon(
+                    painterResource(UiR.drawable.pp_ui_copy),
+                    stringResource(R.string.transfer_recipient_copy),
+                    Modifier.size(18.dp),
+                    colors.primary,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecipientInputAction(hasAddress: Boolean, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+
+    IconButton(onClick = onClick) {
+        Icon(
+            painterResource(if (hasAddress) UiR.drawable.pp_ui_close else UiR.drawable.pp_ui_paste),
+            contentDescription = stringResource(
+                if (hasAddress) R.string.transfer_recipient_clear else R.string.transfer_recipient_paste,
+            ),
+            modifier = Modifier
+                .size(35.dp)
+                .background(if (hasAddress) colors.surfaceVariant else colors.primaryContainer, CircleShape)
+                .padding(8.dp),
+            tint = if (hasAddress) colors.onSurfaceVariant else colors.primary,
+        )
+    }
+}
+
+private suspend fun Clipboard.readRecipientAddress(): String? = try {
+    getClipEntry()?.clipData?.getItemAt(0)?.text?.toString()?.trim()
+} catch (_: SecurityException) {
+    null
 }

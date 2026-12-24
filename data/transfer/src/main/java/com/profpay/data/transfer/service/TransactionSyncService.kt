@@ -44,15 +44,7 @@ internal class TransactionSyncService @Inject constructor(
         ): Duration {
             if (!isCurrent()) return RETRY_DELAY
 
-            val targets = buildSet {
-                if (walletUnavailable) {
-                    for (entry in addressLocalRepository.getSotsWithTokensByBlockchain(BLOCKCHAIN_TRON, walletId)) {
-                        add(Target(entry.address.address, Asset.USDT))
-                        add(Target(entry.address.address, Asset.TRX))
-                    }
-                }
-                if (reserveAddress != null) add(Target(reserveAddress, Asset.TRX))
-            }
+            val targets = syncTargets(walletUnavailable, reserveAddress)
             nextAttempt.keys.retainAll(targets)
 
             val due = targets.filter { nextAttempt[it]?.hasPassedNow() != false }
@@ -74,6 +66,18 @@ internal class TransactionSyncService @Inject constructor(
             val next = nextAttempt.values.minOfOrNull { -it.elapsedNow() }
 
             return next?.coerceIn(REQUEST_GAP, RETRY_DELAY) ?: RETRY_DELAY
+        }
+
+        private suspend fun syncTargets(walletUnavailable: Boolean, reserveAddress: String?): Set<Target> {
+            return buildSet {
+                if (walletUnavailable) {
+                    for (entry in addressLocalRepository.getSotsWithTokensByBlockchain(BLOCKCHAIN_TRON, walletId)) {
+                        add(Target(entry.address.address, Asset.USDT))
+                        add(Target(entry.address.address, Asset.TRX))
+                    }
+                }
+                if (reserveAddress != null) add(Target(reserveAddress, Asset.TRX))
+            }
         }
     }
 

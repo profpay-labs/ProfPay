@@ -181,17 +181,14 @@ class WalletDevicesViewModel @Inject internal constructor(
         try {
             val response = access.load(session, state.value.status, acknowledge) ?: return@withLock
 
-            if (access.isCurrent(session)) {
-                mutableState.update { current ->
-                    val feedback = when {
-                        acknowledge == null -> current.feedback
-                        response.alerts.none { it.id == acknowledge } -> DeviceFeedback.LoginRecognized
-                        else -> DeviceFeedback.DecisionUnconfirmed
-                    }
+            if (!access.isCurrent(session)) return@withLock
 
-                    current.copy(status = response, feedback = feedback)
-                }
+            val feedback = when {
+                acknowledge == null -> null
+                response.alerts.none { it.id == acknowledge } -> DeviceFeedback.LoginRecognized
+                else -> DeviceFeedback.DecisionUnconfirmed
             }
+            mutableState.update { it.copy(status = response, feedback = feedback ?: it.feedback) }
         } catch (_: ProfileDeviceOperations.SessionEnded) {
             resetForCurrentSession()
         } catch (cancelled: CancellationException) {

@@ -137,18 +137,7 @@ class WalletCreationRepositoryImpl @Inject constructor(
         val root = stored.single { it.isGeneralAddress }
         check(root.address == owner)
 
-        // Разрешаем только переход вперёд. Устаревший ответ не должен вернуть архивную соту на экран.
-        val maximum = stored.maxOf { it.sotDerivationIndex }
-        val slots = indices.withIndex().associate { it.value to (it.index + 1).toByte() }
-        val updated = stored.map { row ->
-            if (row.isGeneralAddress) return@map row
-
-            val slot = slots[row.sotDerivationIndex] ?: (-1).toByte()
-            check(slot < 0 || slot == row.sotIndex)
-            if (row.sotIndex > 0 && slot < 0) check(indices[row.sotIndex - 1] > maximum)
-
-            row.copy(sotIndex = slot)
-        }
+        val updated = assignSotSlots(stored, indices)
 
         val cipher = database.getWalletProfileDao().getWalletCipherData(walletId)
         val entropy = cryptoManager.decrypt(owner, cipher.iv, cipher.cipherText)
@@ -185,6 +174,22 @@ class WalletCreationRepositoryImpl @Inject constructor(
                 val requests = added.filter { it.sotIndex > 0 }.map { AddressActivationRequest(reserve, it.address) }
                 database.getAddressActivationDao().enqueue(requests)
             }
+        }
+    }
+
+    private fun assignSotSlots(stored: List<AddressEntity>, indices: List<Int>): List<AddressEntity> {
+        // Разрешаем только переход вперёд. Устаревший ответ не должен вернуть архивную соту на экран.
+        val maximum = stored.maxOf { it.sotDerivationIndex }
+        val slots = indices.withIndex().associate { it.value to (it.index + 1).toByte() }
+
+        return stored.map { row ->
+            if (row.isGeneralAddress) return@map row
+
+            val slot = slots[row.sotDerivationIndex] ?: (-1).toByte()
+            check(slot < 0 || slot == row.sotIndex)
+            if (row.sotIndex > 0 && slot < 0) check(indices[row.sotIndex - 1] > maximum)
+
+            row.copy(sotIndex = slot)
         }
     }
 

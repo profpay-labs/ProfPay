@@ -39,19 +39,10 @@ internal class TransferRequestStore @Inject constructor(
                 val attempts = db.getTransferAttemptDao()
 
                 entries.mapNotNull { (key, value) ->
-                    val parts = key.split(':')
-                    if (parts.size != 5 || parts[0].toLongOrNull() != userId) return@mapNotNull null
+                    val attempt = readLegacyAttempt(key, value, userId, owner, addresses) ?: return@mapNotNull null
 
-                    val (_, sender, recipient, token, amount) = parts
-                    if (sender !in addresses || token !in setOf("TRX", "USDT")) return@mapNotNull null
-
-                    val fields = (value as String).split('|')
-                    check(fields.size == 4 && fields[0].isNotBlank() && fields[1].isNotBlank())
-                    val attempt = TransferAttempt(
-                        fields[0], owner, sender, recipient, token, amount, fields[1], fields[2].toLong(),
-                    )
                     if (attempts.claim(attempt) == -1L) {
-                        val existing = attempts.find(owner, sender, recipient, token, amount)
+                        val existing = attempts.find(owner, attempt.sender, attempt.recipient, attempt.token, attempt.amount)
                         check(existing?.requestId == attempt.requestId && existing.txId == attempt.txId)
                     }
                     key
@@ -63,5 +54,25 @@ internal class TransferRequestStore @Inject constructor(
                 check(preferences.editAndCommit { migrated.forEach { remove(it) } })
             }
         }
+    }
+
+    private fun readLegacyAttempt(
+        key: String,
+        value: Any?,
+        userId: Long,
+        owner: String,
+        addresses: Set<String>,
+    ): TransferAttempt? {
+        val parts = key.split(':')
+        if (parts.size != 5 || parts[0].toLongOrNull() != userId) return null
+
+        val (_, sender, recipient, token, amount) = parts
+        if (sender !in addresses || token !in setOf("TRX", "USDT")) return null
+
+        val fields = (value as String).split('|')
+        check(fields.size == 4 && fields[0].isNotBlank() && fields[1].isNotBlank())
+        return TransferAttempt(
+            fields[0], owner, sender, recipient, token, amount, fields[1], fields[2].toLong(),
+        )
     }
 }

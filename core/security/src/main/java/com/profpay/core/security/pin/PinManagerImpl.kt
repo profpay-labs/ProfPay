@@ -1,6 +1,7 @@
 package com.profpay.core.security.pin
 
 import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
@@ -105,46 +106,71 @@ class PinManagerImpl @Inject constructor(
         dataStore.edit { prefs ->
             val saved = checkNotNull(prefs[PIN_KEY])
             val now = System.currentTimeMillis()
-            val retryAt = prefs[RETRY_AT] ?: 0L
-            if (retryAt > now) {
-                waitMillis = (retryAt - now).coerceAtMost(MAX_DELAY_MS)
-                if (retryAt - now > MAX_DELAY_MS) prefs[RETRY_AT] = now + waitMillis
+
+            activeDelay(prefs, now)?.let {
+                waitMillis = it
                 return@edit
             }
 
-            val primaryMatch = matches(saved, pin, PIN_ALIAS)
-            val secondaryMatch = !primaryMatch &&
-                (prefs[ENABLED] == true || reactivate) &&
-                matches(checkNotNull(prefs[SECONDARY_PIN]), pin, SECONDARY_ALIAS)
-
-            match = when {
-                reactivate && secondaryMatch -> PinMatch.Other
-                reactivate -> PinMatch.Denied
-                (if (secondary) secondaryMatch else primaryMatch) -> PinMatch.Current
-                allowSwitch && (primaryMatch || secondaryMatch) -> PinMatch.Other
-                else -> PinMatch.Denied
-            }
-
-            if (match != PinMatch.Denied) {
-                requireAccess()
-                if (reactivate) prefs[ENABLED] = true
-                prefs.remove(FAILURES)
-                prefs.remove(RETRY_AT)
+            match = identifyPin(pin, saved, prefs, allowSwitch, reactivate)
+            if (match == PinMatch.Denied) {
+                waitMillis = recordFailedAttempt(prefs, now)
                 return@edit
             }
 
-            val failures = ((prefs[FAILURES] ?: 0) + 1).coerceAtMost(MAX_FAILURES)
-            prefs[FAILURES] = failures
-
-            if (failures >= FREE_ATTEMPTS) {
-                waitMillis = (30_000L shl (failures - FREE_ATTEMPTS)).coerceAtMost(MAX_DELAY_MS)
-                prefs[RETRY_AT] = now + waitMillis
-            }
+            requireAccess()
+            if (reactivate) prefs[ENABLED] = true
+            prefs.remove(FAILURES)
+            prefs.remove(RETRY_AT)
         }
 
         if (waitMillis > 0) throw PinRetryAfter(((waitMillis + 999) / 1_000).toInt())
 
         return match
+    }
+
+    private fun activeDelay(prefs: MutablePreferences, now: Long): Long? {
+        val retryAt = prefs[RETRY_AT] ?: 0L
+        if (retryAt <= now) return null
+
+        val remaining = retryAt - now
+        val delayMillis = remaining.coerceAtMost(MAX_DELAY_MS)
+        if (remaining > MAX_DELAY_MS) prefs[RETRY_AT] = now + delayMillis
+
+        return delayMillis
+    }
+
+    private fun identifyPin(
+        pin: String,
+        saved: String,
+        prefs: Preferences,
+        allowSwitch: Boolean,
+        reactivate: Boolean,
+    ): PinMatch {
+        val primaryMatch = matches(saved, pin, PIN_ALIAS)
+        val secondaryMatch = !primaryMatch &&
+            (prefs[ENABLED] == true || reactivate) &&
+            matches(checkNotNull(prefs[SECONDARY_PIN]), pin, SECONDARY_ALIAS)
+        val currentMatch = if (secondary) secondaryMatch else primaryMatch
+
+        return when {
+            reactivate && secondaryMatch -> PinMatch.Other
+            reactivate -> PinMatch.Denied
+            currentMatch -> PinMatch.Current
+            allowSwitch && (primaryMatch || secondaryMatch) -> PinMatch.Other
+            else -> PinMatch.Denied
+        }
+    }
+
+    private fun recordFailedAttempt(prefs: MutablePreferences, now: Long): Long {
+        val failures = ((prefs[FAILURES] ?: 0) + 1).coerceAtMost(MAX_FAILURES)
+        prefs[FAILURES] = failures
+        if (failures < FREE_ATTEMPTS) return 0L
+
+        val delayMillis = (30_000L shl (failures - FREE_ATTEMPTS)).coerceAtMost(MAX_DELAY_MS)
+        prefs[RETRY_AT] = now + delayMillis
+
+        return delayMillis
     }
 
     private fun matches(encoded: String, pin: String, alias: String): Boolean {

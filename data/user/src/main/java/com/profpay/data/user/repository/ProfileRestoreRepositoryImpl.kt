@@ -7,6 +7,7 @@ import com.profpay.data.user.api.PublicUserApi
 import com.profpay.data.user.dto.ProfileChallengeRequest
 import com.profpay.data.user.dto.ProfileRestorePayload
 import com.profpay.data.user.dto.ProfileRestoreRequest
+import com.profpay.data.user.dto.ProfileRestoreResponse
 import com.profpay.data.user.dto.RestoreAddressDto
 import com.profpay.data.user.dto.RestoreSotDto
 import com.profpay.data.user.dto.RestoreWalletDto
@@ -111,26 +112,15 @@ class ProfileRestoreRepositoryImpl @Inject constructor(
             throw error
         }
 
-        result.merge?.let { offer ->
-            check(result.admission == "MergeRequired")
-            check(!local && profile.enrollment && profile.expectedUserId != null)
-            check(profile.wallets.size == 2 || (profile.backup != null && profile.wallets.size > 2))
-            check(offer.token.isNotBlank() && offer.walletCount > 0 && result.userId == null)
+        return validateRestoreResponse(profile, local, result)
+    }
 
-            throw ProfileMergeRequired(
-                ProfileMergeOffer(
-                    token = offer.token,
-                    walletCount = offer.walletCount,
-                    requiresApproval = offer.requiresApproval,
-                    hasRecoveryFile = offer.hasRecoveryFile,
-                    protectedAfterMerge = offer.protectedAfterMerge,
-                    keepsRecoveryFile = offer.keepsRecoveryFile,
-                ),
-            )
-        }
-
-        val admission = RestoreAdmission.valueOf(result.admission)
-        if (admission != RestoreAdmission.Allowed) throw ProfileAccessRequired(admission)
+    private fun validateRestoreResponse(
+        profile: LocalProfileForRestore,
+        local: Boolean,
+        result: ProfileRestoreResponse,
+    ): UserProfile {
+        requireRestoreApproval(profile, local, result)
 
         // Сервер должен подтвердить именно тот файл, которым подписан запрос.
         check(result.backupId == profile.backup?.id)
@@ -159,5 +149,32 @@ class ProfileRestoreRepositoryImpl @Inject constructor(
             replacedUserId = replaced,
             mergeAttemptId = result.mergeAttemptId,
         )
+    }
+
+    private fun requireRestoreApproval(
+        profile: LocalProfileForRestore,
+        local: Boolean,
+        result: ProfileRestoreResponse,
+    ) {
+        result.merge?.let { offer ->
+            check(result.admission == "MergeRequired")
+            check(!local && profile.enrollment && profile.expectedUserId != null)
+            check(profile.wallets.size == 2 || (profile.backup != null && profile.wallets.size > 2))
+            check(offer.token.isNotBlank() && offer.walletCount > 0 && result.userId == null)
+
+            throw ProfileMergeRequired(
+                ProfileMergeOffer(
+                    token = offer.token,
+                    walletCount = offer.walletCount,
+                    requiresApproval = offer.requiresApproval,
+                    hasRecoveryFile = offer.hasRecoveryFile,
+                    protectedAfterMerge = offer.protectedAfterMerge,
+                    keepsRecoveryFile = offer.keepsRecoveryFile,
+                ),
+            )
+        }
+
+        val admission = RestoreAdmission.valueOf(result.admission)
+        if (admission != RestoreAdmission.Allowed) throw ProfileAccessRequired(admission)
     }
 }

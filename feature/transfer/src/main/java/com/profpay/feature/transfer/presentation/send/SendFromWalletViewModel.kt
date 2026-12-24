@@ -131,20 +131,25 @@ class SendFromWalletViewModel @Inject constructor(
                 if (!authorization.isCurrent() || _review.value !== pending) return@launch
 
                 if (status == null) {
-                    _review.value = null
-                    networkUnavailable()
-                } else {
-                    _review.value = pending.copy(recipient = status)
+                    failReview()
+                    return@launch
                 }
+
+                _review.value = pending.copy(recipient = status)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
                 ensureActive()
-                _review.value = null
-                if (error !is TransferError.NetworkError) Sentry.captureException(error)
-                networkUnavailable()
+                failReview(error)
             }
         }
+    }
+
+    private fun failReview(error: Exception? = null) {
+        _review.value = null
+        if (error != null && error !is TransferError.NetworkError) Sentry.captureException(error)
+
+        networkUnavailable()
     }
 
     internal fun suspendReview() {
@@ -204,14 +209,7 @@ class SendFromWalletViewModel @Inject constructor(
         val sender = _uiState.value.addressWithTokens
         val review = _review.value
         if (review != null) {
-            // Пересоздание экрана не должно сбросить проверенный перевод или запустить новый расчёт.
-            val current = review.transfer
-            if (_transferEvent.value != TransferUiEvent.Idle ||
-                (review.authorization?.isCurrent?.invoke() == true &&
-                    current.addressReceiver == addressTo && current.token == token &&
-                    current.addressWithTokens == sender && current.amount == sum.toBigDecimalOrNull())
-            ) return
-
+            if (keepOpenReview(review, addressTo, sum, token, sender)) return
             closeReview()
         }
 
@@ -250,6 +248,34 @@ class SendFromWalletViewModel @Inject constructor(
 
         if (!canEstimate) return
 
+        estimateQuote(sender, addressTo, token, amount, amountInSun, authorization)
+    }
+
+    private fun keepOpenReview(
+        review: TransferReview,
+        addressTo: String,
+        sum: String,
+        token: TokenType,
+        sender: AddressWithTokensLocal?,
+    ): Boolean {
+        if (_transferEvent.value != TransferUiEvent.Idle) return true
+        if (review.authorization?.isCurrent?.invoke() != true) return false
+
+        // Пересоздание экрана сохраняет уже проверенный перевод, если параметры не изменились.
+        val current = review.transfer
+
+        return current.addressReceiver == addressTo && current.token == token &&
+            current.addressWithTokens == sender && current.amount == sum.toBigDecimalOrNull()
+    }
+
+    private fun estimateQuote(
+        sender: AddressWithTokensLocal,
+        addressTo: String,
+        token: TokenType,
+        amount: BigDecimal,
+        amountInSun: BigInteger,
+        authorization: TransferAuthorization,
+    ) {
         quoteAuthorization = authorization
         commissionJob = viewModelScope.launch {
             try {
@@ -278,16 +304,23 @@ class SendFromWalletViewModel @Inject constructor(
                 }
             } catch (error: CancellationException) {
                 throw error
-            } catch (error: TransferError.FeeConfigurationUnavailable) {
-                ensureActive()
-                if (!authorization.isCurrent() || quoteAuthorization !== authorization) return@launch
-
-                showCommissionError(TransferErrorMapper.toUserMessage(error))
-            } catch (_: TransferError.NetworkError) {
-                ensureActive()
-                networkUnavailable()
             } catch (error: Exception) {
                 ensureActive()
+                showQuoteFailure(error, authorization)
+            }
+        }
+    }
+
+    private fun showQuoteFailure(error: Exception, authorization: TransferAuthorization) {
+        when (error) {
+            is TransferError.FeeConfigurationUnavailable -> {
+                if (!authorization.isCurrent() || quoteAuthorization !== authorization) return
+
+                showCommissionError(TransferErrorMapper.toUserMessage(error))
+            }
+
+            is TransferError.NetworkError -> networkUnavailable()
+            else -> {
                 Sentry.captureException(error)
                 showCommissionError()
             }

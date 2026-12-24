@@ -15,6 +15,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -46,6 +47,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.key
@@ -86,31 +88,7 @@ internal fun RecoveryWordInput(
     }
 
     Column(modifier, verticalArrangement = Arrangement.spacedBy(7.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            WordArrow(back = true, enabled = enabled && index > 0) { phrase.select(index - 1) }
-
-            AnimatedContent(
-                targetState = index,
-                modifier = Modifier.weight(1f),
-                contentAlignment = Alignment.Center,
-                transitionSpec = {
-                    val direction = if (targetState > initialState) 1 else -1
-                    (slideInHorizontally(tween(220)) { it * direction / 3 } + fadeIn(tween(180))) togetherWith
-                        (slideOutHorizontally(tween(170)) { -it * direction / 3 } + fadeOut(tween(130)))
-                },
-                label = "RecoveryWordNumber",
-            ) { position ->
-                Text(
-                    text = "Слово № ${position + 1}",
-                    modifier = Modifier.fillMaxWidth(),
-                    style = MaterialTheme.typography.sectionTitle,
-                    textAlign = TextAlign.Center,
-                    color = colors.onBackground,
-                )
-            }
-
-            WordArrow(back = false, enabled = enabled && index < phrase.size - 1) { phrase.select(index + 1) }
-        }
+        RecoveryWordNavigation(phrase, enabled)
 
         val shape = RoundedCornerShape(17.dp)
         Row(
@@ -123,20 +101,7 @@ internal fun RecoveryWordInput(
             Row(
                 Modifier.weight(1f).heightIn(min = 52.dp).focusRequester(focus)
                     .focusProperties { canFocus = enabled }
-                    .onPreviewKeyEvent { event ->
-                        if (!enabled || event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-
-                        val letter = event.utf16CodePoint.toChar().lowercaseChar()
-                        when {
-                            event.isCtrlPressed && event.key == Key.V -> onPaste()
-                            event.isCtrlPressed -> return@onPreviewKeyEvent false
-                            event.key == Key.Backspace -> phrase.deleteLetter()
-                            event.key == Key.Spacebar || event.key == Key.Enter -> phrase.advance()
-                            letter in 'a'..'z' -> phrase.append(letter)
-                            else -> return@onPreviewKeyEvent false
-                        }
-                        true
-                    }
+                    .onPreviewKeyEvent { handleRecoveryKey(it, phrase, enabled, onPaste) }
                     .clickable(interactionSource = null, indication = null, enabled = enabled) {
                         phrase.keyboardOpen = true
                         focus.requestFocus()
@@ -185,6 +150,59 @@ internal fun RecoveryWordInput(
 
         WordSuggestions(phrase, enabled, onPaste)
     }
+}
+
+@Composable
+private fun RecoveryWordNavigation(phrase: RecoveryPhrase, enabled: Boolean) {
+    val index = phrase.active
+    val colors = MaterialTheme.colorScheme
+
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        WordArrow(back = true, enabled = enabled && index > 0) { phrase.select(index - 1) }
+
+        AnimatedContent(
+            targetState = index,
+            modifier = Modifier.weight(1f),
+            contentAlignment = Alignment.Center,
+            transitionSpec = {
+                val direction = if (targetState > initialState) 1 else -1
+                (slideInHorizontally(tween(220)) { it * direction / 3 } + fadeIn(tween(180))) togetherWith
+                    (slideOutHorizontally(tween(170)) { -it * direction / 3 } + fadeOut(tween(130)))
+            },
+            label = "RecoveryWordNumber",
+        ) { position ->
+            Text(
+                text = "Слово № ${position + 1}",
+                modifier = Modifier.fillMaxWidth(),
+                style = MaterialTheme.typography.sectionTitle,
+                textAlign = TextAlign.Center,
+                color = colors.onBackground,
+            )
+        }
+
+        WordArrow(back = false, enabled = enabled && index < phrase.size - 1) { phrase.select(index + 1) }
+    }
+}
+
+private fun handleRecoveryKey(
+    event: KeyEvent,
+    phrase: RecoveryPhrase,
+    enabled: Boolean,
+    onPaste: () -> Unit,
+): Boolean {
+    if (!enabled || event.type != KeyEventType.KeyDown) return false
+
+    val letter = event.utf16CodePoint.toChar().lowercaseChar()
+    when {
+        event.isCtrlPressed && event.key == Key.V -> onPaste()
+        event.isCtrlPressed -> return false
+        event.key == Key.Backspace -> phrase.deleteLetter()
+        event.key == Key.Spacebar || event.key == Key.Enter -> phrase.advance()
+        letter in 'a'..'z' -> phrase.append(letter)
+        else -> return false
+    }
+
+    return true
 }
 
 @Composable
@@ -238,28 +256,7 @@ private fun WordSuggestions(phrase: RecoveryPhrase, enabled: Boolean, onPaste: (
         if (warning.targetState || !warning.isIdle) return@Column
 
         if (matches.isEmpty()) {
-            Text(
-                text = when {
-                    invalid -> "Такого слова нет в словаре BIP-39"
-                    phrase.masked -> "Слова и подсказки скрыты"
-                    else -> "Введите две буквы для подсказок"
-                },
-                modifier = Modifier.padding(vertical = 6.dp),
-                style = MaterialTheme.typography.bodyMedium,
-                color = if (invalid) colors.error else colors.onSurfaceVariant,
-            )
-            if (phrase.keyboardOpen && phrase.current.isEmpty()) {
-                Row(
-                    Modifier.align(Alignment.CenterHorizontally)
-                        .clip(CircleShape).clickable(enabled, role = Role.Button, onClick = onPaste)
-                        .padding(horizontal = 16.dp, vertical = 13.dp),
-                    horizontalArrangement = Arrangement.spacedBy(7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(painterResource(UiR.drawable.pp_ui_paste), null, Modifier.size(18.dp), colors.primary)
-                    Text("Вставить всю фразу", color = colors.primary, style = MaterialTheme.typography.compactAction)
-                }
-            }
+            EmptyWordSuggestions(phrase, invalid, enabled, onPaste)
             return@Column
         }
 
@@ -321,6 +318,39 @@ private fun WordSuggestions(phrase: RecoveryPhrase, enabled: Boolean, onPaste: (
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ColumnScope.EmptyWordSuggestions(
+    phrase: RecoveryPhrase,
+    invalid: Boolean,
+    enabled: Boolean,
+    onPaste: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+
+    Text(
+        text = when {
+            invalid -> "Такого слова нет в словаре BIP-39"
+            phrase.masked -> "Слова и подсказки скрыты"
+            else -> "Введите две буквы для подсказок"
+        },
+        modifier = Modifier.padding(vertical = 6.dp),
+        style = MaterialTheme.typography.bodyMedium,
+        color = if (invalid) colors.error else colors.onSurfaceVariant,
+    )
+    if (phrase.keyboardOpen && phrase.current.isEmpty()) {
+        Row(
+            Modifier.align(Alignment.CenterHorizontally)
+                .clip(CircleShape).clickable(enabled, role = Role.Button, onClick = onPaste)
+                .padding(horizontal = 16.dp, vertical = 13.dp),
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(painterResource(UiR.drawable.pp_ui_paste), null, Modifier.size(18.dp), colors.primary)
+            Text("Вставить всю фразу", color = colors.primary, style = MaterialTheme.typography.compactAction)
         }
     }
 }

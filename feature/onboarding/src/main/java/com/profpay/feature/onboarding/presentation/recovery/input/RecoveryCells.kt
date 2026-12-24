@@ -20,6 +20,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
@@ -112,6 +113,7 @@ private fun Modifier.recoveryGlass(
     val ice = if (dark) Color(0xFFB6FFEB) else Color(0xFFDCEFFF)
     val tint = if (dark) Color(0xFF8BF0D7) else Color(0xFFB6D6FF)
     val edge = if (dark) Color(0xFF2C957D) else Color(0xFF5E92FF)
+    val invalidFill = if (dark) Color(0xFF4A282F) else Color(0xFFFFEBEE)
 
     val stroke = Stroke(1.7f)
     val border = Stroke(2.4f)
@@ -155,30 +157,35 @@ private fun Modifier.recoveryGlass(
 
     val ratio = size.width / 94f
 
+    val drawCell: DrawScope.(Float, Float) -> Unit = if (invalid) {
+        { focus, _ ->
+            drawPath(glass, invalidFill)
+            drawPath(glass, Color(0xFFFF8999), style = if (focus > 0.5f) border else stroke)
+        }
+    } else {
+        { focus, opacity ->
+            drawPath(glass, ice.copy(alpha = 0.11f))
+            drawPath(glass, ice.copy(alpha = 0.48f), style = stroke)
+
+            if (opacity > 0f) {
+                translate(top = 3f) { drawPath(glass, rim, alpha = opacity) }
+                drawPath(glass, frost, alpha = opacity)
+                drawPath(glass, pearl, alpha = focus)
+                drawPath(glass, ice, alpha = opacity, style = stroke)
+                drawPath(reflection, Color.White, alpha = 0.21f * opacity)
+
+                scale(0.89f, 0.89f, Offset.Zero) {
+                    drawPath(glass, lerp(ice, edge, focus), alpha = opacity * 0.66f, style = stroke)
+                }
+            }
+        }
+    }
+
     onDrawBehind {
         translate(size.width / 2, size.height / 2) {
             scale(ratio, ratio, Offset.Zero) {
                 val focus = lift()
-                val opacity = maxOf(focus, fill())
-                if (invalid) {
-                    drawPath(glass, if (dark) Color(0xFF4A282F) else Color(0xFFFFEBEE))
-                    drawPath(glass, Color(0xFFFF8999), style = if (focus > 0.5f) border else stroke)
-                } else {
-                    drawPath(glass, ice.copy(alpha = 0.11f))
-                    drawPath(glass, ice.copy(alpha = 0.48f), style = stroke)
-
-                    if (opacity > 0f) {
-                        translate(top = 3f) { drawPath(glass, rim, alpha = opacity) }
-                        drawPath(glass, frost, alpha = opacity)
-                        drawPath(glass, pearl, alpha = focus)
-                        drawPath(glass, ice, alpha = opacity, style = stroke)
-                        drawPath(reflection, Color.White, alpha = 0.21f * opacity)
-
-                        scale(0.89f, 0.89f, Offset.Zero) {
-                            drawPath(glass, lerp(ice, edge, focus), alpha = opacity * 0.66f, style = stroke)
-                        }
-                    }
-                }
+                drawCell(focus, maxOf(focus, fill()))
             }
         }
     }

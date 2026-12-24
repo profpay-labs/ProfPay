@@ -156,17 +156,20 @@ internal class TransactionProcessor @Inject constructor(
             executeTransfer(owner, amount, prepared, sourceTransactionId, authorization)
         } catch (error: CancellationException) {
             throw error
-        } catch (_: SocketTimeoutException) {
-            TransferUiResult.Failure(TransferError.PreparationTimedOut)
-        } catch (error: TronUnavailableException) {
-            TransferUiResult.Failure(TransferError.NetworkError(error))
-        } catch (error: TransferError) {
-            TransferUiResult.Failure(error)
         } catch (error: Exception) {
-            Log.w(TAG, "Transfer preparation failed: ${error.javaClass.simpleName}")
-            TransferUiResult.Failure(TransferError.PreparationFailed)
+            TransferUiResult.Failure(classifyPreparationFailure(error))
         } finally {
             inFlight.remove(key, requestId)
+        }
+    }
+
+    private fun classifyPreparationFailure(error: Exception): TransferError = when (error) {
+        is SocketTimeoutException -> TransferError.PreparationTimedOut
+        is TronUnavailableException -> TransferError.NetworkError(error)
+        is TransferError -> error
+        else -> {
+            Log.w(TAG, "Transfer preparation failed: ${error.javaClass.simpleName}")
+            TransferError.PreparationFailed
         }
     }
 
@@ -328,14 +331,7 @@ internal class TransactionProcessor @Inject constructor(
                     val feeBytes = tron.transactions.estimateBandwidthTrx(
                         payer.address, feeAddress, payer.privateKey, BigInteger.valueOf(Long.MAX_VALUE),
                     ).bandwidth
-                    val bandwidth = if (payer.address == sender.address) {
-                        val total = mainBytes + feeBytes
-                        if (tron.accounts.hasEnoughBandwidth(sender.address, total)) 0L else total
-                    } else {
-                        val main = if (tron.accounts.hasEnoughBandwidth(sender.address, mainBytes)) 0L else mainBytes
-                        val fee = if (tron.accounts.hasEnoughBandwidth(payer.address, feeBytes)) 0L else feeBytes
-                        main + fee
-                    }
+                    val bandwidth = chargeableBandwidth(sender.address, payer.address, mainBytes, feeBytes)
 
                     energy to bandwidth
                 }
@@ -350,6 +346,15 @@ internal class TransactionProcessor @Inject constructor(
             privateKey.fill(0)
         }
     }
+
+    private fun chargeableBandwidth(sender: String, payer: String, mainBytes: Long, feeBytes: Long): Long {
+        if (payer == sender) return chargeableBandwidth(sender, mainBytes + feeBytes)
+
+        return chargeableBandwidth(sender, mainBytes) + chargeableBandwidth(payer, feeBytes)
+    }
+
+    private fun chargeableBandwidth(address: String, bytes: Long): Long =
+        if (tron.accounts.hasEnoughBandwidth(address, bytes)) 0L else bytes
 
     override suspend fun activationFee(receiver: String): BigInteger = transferIo {
         if (tron.addressUtilities.isAddressActivated(receiver)) BigInteger.ZERO else accountCreationFee()

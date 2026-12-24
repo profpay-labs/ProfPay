@@ -203,66 +203,107 @@ fun AmlSection(
 
     when (sheet) {
         AmlSheet.Report -> if (state is AmlUiState.Success) {
-            TransactionSheet(stringResource(R.string.details_aml_report), onDismiss = { sheet = null }) {
-                AmlReportDetails(state.report)
-                Row(modifier = Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = {
-                            sheet = null
-                            onPdf()
-                        },
-                        modifier = Modifier.weight(1f).fillMaxHeight().heightIn(min = 46.dp),
-                        enabled = canLoadReport && !downloading,
-                        contentPadding = PaddingValues(8.dp),
-                        shape = RoundedCornerShape(14.dp),
-                    ) {
-                        PdfLabel(downloading, stringResource(R.string.details_aml_download_pdf))
-                    }
-                    FilledTonalButton(
-                        onClick = onRenewReport,
-                        modifier = Modifier.weight(1f).fillMaxHeight().heightIn(min = 46.dp),
-                        enabled = canLoadReport && !state.refreshing,
-                        shape = RoundedCornerShape(14.dp),
-                        contentPadding = PaddingValues(8.dp),
-                    ) {
-                        Icon(painterResource(UiR.drawable.pp_ui_refresh), null, Modifier.size(17.dp))
-                        Text(
-                            stringResource(
-                                if (state.refreshing) R.string.details_aml_renewing else R.string.details_aml_renew,
-                            ),
-                            Modifier.padding(start = 6.dp),
-                            textAlign = TextAlign.Center,
-                        )
-                    }
-                }
-            }
+            AmlReportSheet(
+                state = state,
+                downloading = downloading,
+                canLoadReport = canLoadReport,
+                onRenewReport = onRenewReport,
+                onDismiss = { sheet = null },
+                onPdf = onPdf,
+            )
         }
 
-        AmlSheet.Payment -> if (canPay && report == null) TransactionSheet(
-            title = stringResource(R.string.details_aml_payment),
-            onDismiss = { sheet = null },
-        ) {
-            when (fee) {
-                AmlFeeState.Loading -> AmlProgress(stringResource(R.string.details_aml_loading_price))
-                AmlFeeState.Unavailable -> RefreshButton(stringResource(R.string.details_aml_retry_price), onRetryFee)
-                is AmlFeeState.Ready -> {
-                    AmlPaymentSummary(fee.quote, walletName)
-
-                    Button(
-                        onClick = {
-                            sheet = null
-                            onPay(fee.quote)
-                        },
-                        enabled = !paying,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).protectFromTapjacking(),
-                        shape = RoundedCornerShape(16.dp),
-                    ) {
-                        Text(stringResource(R.string.details_aml_confirm_payment), style = MaterialTheme.typography.titleSmall)
-                    }
-                }
-            }
+        AmlSheet.Payment -> if (canPay && report == null) {
+            AmlPaymentSheet(
+                fee = fee,
+                walletName = walletName,
+                paying = paying,
+                onRetryFee = onRetryFee,
+                onDismiss = { sheet = null },
+                onPay = onPay,
+            )
         }
+
         null -> Unit
+    }
+}
+
+@Composable
+private fun AmlReportSheet(
+    state: AmlUiState.Success,
+    downloading: Boolean,
+    canLoadReport: Boolean,
+    onRenewReport: () -> Unit,
+    onDismiss: () -> Unit,
+    onPdf: () -> Unit,
+) {
+    TransactionSheet(stringResource(R.string.details_aml_report), onDismiss = onDismiss) {
+        AmlReportDetails(state.report)
+        Row(modifier = Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                onClick = {
+                    onDismiss()
+                    onPdf()
+                },
+                modifier = Modifier.weight(1f).fillMaxHeight().heightIn(min = 46.dp),
+                enabled = canLoadReport && !downloading,
+                contentPadding = PaddingValues(8.dp),
+                shape = RoundedCornerShape(14.dp),
+            ) {
+                PdfLabel(downloading, stringResource(R.string.details_aml_download_pdf))
+            }
+            FilledTonalButton(
+                onClick = onRenewReport,
+                modifier = Modifier.weight(1f).fillMaxHeight().heightIn(min = 46.dp),
+                enabled = canLoadReport && !state.refreshing,
+                shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(8.dp),
+            ) {
+                Icon(painterResource(UiR.drawable.pp_ui_refresh), null, Modifier.size(17.dp))
+                Text(
+                    stringResource(
+                        if (state.refreshing) R.string.details_aml_renewing else R.string.details_aml_renew,
+                    ),
+                    Modifier.padding(start = 6.dp),
+                    textAlign = TextAlign.Center,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AmlPaymentSheet(
+    fee: AmlFeeState,
+    walletName: String?,
+    paying: Boolean,
+    onRetryFee: () -> Unit,
+    onDismiss: () -> Unit,
+    onPay: (AmlPaymentQuote) -> Unit,
+) {
+    TransactionSheet(
+        title = stringResource(R.string.details_aml_payment),
+        onDismiss = onDismiss,
+    ) {
+        when (fee) {
+            AmlFeeState.Loading -> AmlProgress(stringResource(R.string.details_aml_loading_price))
+            AmlFeeState.Unavailable -> RefreshButton(stringResource(R.string.details_aml_retry_price), onRetryFee)
+            is AmlFeeState.Ready -> {
+                AmlPaymentSummary(fee.quote, walletName)
+
+                Button(
+                    onClick = {
+                        onDismiss()
+                        onPay(fee.quote)
+                    },
+                    enabled = !paying,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).protectFromTapjacking(),
+                    shape = RoundedCornerShape(16.dp),
+                ) {
+                    Text(stringResource(R.string.details_aml_confirm_payment), style = MaterialTheme.typography.titleSmall)
+                }
+            }
+        }
     }
 }
 

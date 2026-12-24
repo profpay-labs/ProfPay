@@ -64,70 +64,98 @@ class AmlPaymentProcessor @Inject constructor(
         canSubmit: () -> Boolean,
     ): AmlPaymentOutcome = withContext(ioDispatcher) {
         payments.withLock {
-            if (!canSubmit() || !authorization.isCurrent() || network.state.value.issue != null) {
-                return@withLock AmlPaymentOutcome.Unavailable
-            }
-
-            val asset = tokenName?.uppercase() ?: "USDT"
-            if (pending.blockingPayment(txId, address, asset) != null) return@withLock AmlPaymentOutcome.Pending
-
-            val wallet = authorization.walletAddress
-            val userId = authorization.userId
-            if (profiles.getUserId() != userId) return@withLock AmlPaymentOutcome.Unavailable
-
-            val submission = AmlRequestAuthorization(userId, wallet) {
-                canSubmit() && authorization.isCurrent() &&
-                    auth.getWalletAddress() == wallet && network.state.value.issue == null
-            }
-            if (!submission.isCurrent()) return@withLock AmlPaymentOutcome.Unavailable
-
-            val payer = centralAddressLocalRepository.get() ?: return@withLock AmlPaymentOutcome.Unavailable
-            val quote = confirmedQuote ?: reports.quoteAmlPayment(payer.address, submission).getOrThrow()
-            val amount = quote.totalSun.toBigInteger()
-
-            if (quote.payerAddress != payer.address) return@withLock AmlPaymentOutcome.PayerChanged
-            if (amount.signum() <= 0) return@withLock AmlPaymentOutcome.Rejected(AmlError.QuoteChanged)
-
-            val (signed, bandwidth) = try {
-                val balance = tron.addressUtilities.getTrxBalance(payer.address)
-                if (balance < amount) return@withLock AmlPaymentOutcome.InsufficientBalance(amount)
-
-                signPayment(payer, quote, amount)
-            } catch (_: TronUnavailableException) {
-                return@withLock AmlPaymentOutcome.Rejected(AmlError.ChainUnavailable)
-            }
-
-            if (profiles.getUserId() != userId) return@withLock AmlPaymentOutcome.Unavailable
-            if (centralAddressLocalRepository.get()?.address != payer.address) return@withLock AmlPaymentOutcome.PayerChanged
-            if (!submission.isCurrent()) return@withLock AmlPaymentOutcome.Unavailable
-
-            val payment = signed.signedTxn?.toBase64() ?: return@withLock AmlPaymentOutcome.Rejected()
-            if (signed.expiresAtMillis <= System.currentTimeMillis()) {
-                return@withLock AmlPaymentOutcome.Rejected(AmlError.PaymentExpired)
-            }
-
-            saveAndSubmit(
-                attempt = PendingAmlTransactionLocal(
-                    txId = txId,
-                    address = address,
-                    token = asset,
-                    paymentTxId = signed.txid,
-                    paymentExpiresAtMillis = signed.expiresAtMillis,
-                ),
-                request = ProcessAmlPaymentUseCase.Params(
-                    userId = userId,
-                    txHash = txId,
-                    address = address,
-                    paymentAddress = quote.paymentAddress,
-                    bandwidthRequired = bandwidth,
-                    txnBytes = payment,
-                    tokenName = asset,
-                    quotedServiceFeeSun = quote.serviceFeeSun,
-                    authorization = submission,
-                ),
-                automatic = automatic,
-            )
+            payLocked(address, txId, tokenName, confirmedQuote, automatic, authorization, canSubmit)
         }
+    }
+
+    private suspend fun payLocked(
+        address: String,
+        txId: String,
+        tokenName: String?,
+        confirmedQuote: AmlPaymentQuote?,
+        automatic: Boolean,
+        authorization: AmlRequestAuthorization,
+        canSubmit: () -> Boolean,
+    ): AmlPaymentOutcome {
+        if (!canSubmit() || !authorization.isCurrent() || network.state.value.issue != null) {
+            return AmlPaymentOutcome.Unavailable
+        }
+
+        val asset = tokenName?.uppercase() ?: "USDT"
+        if (pending.blockingPayment(txId, address, asset) != null) return AmlPaymentOutcome.Pending
+
+        val submission = authorizeSubmission(authorization, canSubmit) ?: return AmlPaymentOutcome.Unavailable
+        val payer = centralAddressLocalRepository.get() ?: return AmlPaymentOutcome.Unavailable
+        val quote = confirmedQuote ?: reports.quoteAmlPayment(payer.address, submission).getOrThrow()
+        val amount = quote.totalSun.toBigInteger()
+
+        if (quote.payerAddress != payer.address) return AmlPaymentOutcome.PayerChanged
+        if (amount.signum() <= 0) return AmlPaymentOutcome.Rejected(AmlError.QuoteChanged)
+
+        val (signed, bandwidth) = try {
+            val balance = tron.addressUtilities.getTrxBalance(payer.address)
+            if (balance < amount) return AmlPaymentOutcome.InsufficientBalance(amount)
+
+            signPayment(payer, quote, amount)
+        } catch (_: TronUnavailableException) {
+            return AmlPaymentOutcome.Rejected(AmlError.ChainUnavailable)
+        }
+
+        val invalidation = checkBeforeSaving(payer.address, submission)
+        if (invalidation != null) return invalidation
+
+        val payment = signed.signedTxn?.toBase64() ?: return AmlPaymentOutcome.Rejected()
+        if (signed.expiresAtMillis <= System.currentTimeMillis()) {
+            return AmlPaymentOutcome.Rejected(AmlError.PaymentExpired)
+        }
+
+        return saveAndSubmit(
+            attempt = PendingAmlTransactionLocal(
+                txId = txId,
+                address = address,
+                token = asset,
+                paymentTxId = signed.txid,
+                paymentExpiresAtMillis = signed.expiresAtMillis,
+            ),
+            request = ProcessAmlPaymentUseCase.Params(
+                userId = submission.userId,
+                txHash = txId,
+                address = address,
+                paymentAddress = quote.paymentAddress,
+                bandwidthRequired = bandwidth,
+                txnBytes = payment,
+                tokenName = asset,
+                quotedServiceFeeSun = quote.serviceFeeSun,
+                authorization = submission,
+            ),
+            automatic = automatic,
+        )
+    }
+
+    private suspend fun authorizeSubmission(
+        authorization: AmlRequestAuthorization,
+        canSubmit: () -> Boolean,
+    ): AmlRequestAuthorization? {
+        val wallet = authorization.walletAddress
+        val userId = authorization.userId
+        if (profiles.getUserId() != userId) return null
+
+        val submission = AmlRequestAuthorization(userId, wallet) {
+            canSubmit() && authorization.isCurrent() &&
+                auth.getWalletAddress() == wallet && network.state.value.issue == null
+        }
+
+        return submission.takeIf { it.isCurrent() }
+    }
+
+    private suspend fun checkBeforeSaving(
+        payerAddress: String,
+        authorization: AmlRequestAuthorization,
+    ): AmlPaymentOutcome? = when {
+        profiles.getUserId() != authorization.userId -> AmlPaymentOutcome.Unavailable
+        centralAddressLocalRepository.get()?.address != payerAddress -> AmlPaymentOutcome.PayerChanged
+        !authorization.isCurrent() -> AmlPaymentOutcome.Unavailable
+        else -> null
     }
 
     private fun signPayment(

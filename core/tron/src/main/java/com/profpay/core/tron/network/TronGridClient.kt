@@ -2,9 +2,12 @@ package com.profpay.core.tron.network
 
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.json.Json
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
@@ -17,7 +20,16 @@ import kotlin.coroutines.resumeWithException
  * Thread-safe, использует OkHttp с настроенными таймаутами.
  */
 @Singleton
-class TronGridClient @Inject constructor() {
+class TronGridClient internal constructor(private val client: OkHttpClient) {
+    @Inject
+    constructor() : this(
+        OkHttpClient.Builder()
+            .connectTimeout(CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            .readTimeout(READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            .writeTimeout(WRITE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .build(),
+    )
 
     @PublishedApi
     internal val json = Json {
@@ -26,26 +38,18 @@ class TronGridClient @Inject constructor() {
         isLenient = true
     }
 
-    @PublishedApi
-    internal val client: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-        .readTimeout(READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-        .writeTimeout(WRITE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-        .retryOnConnectionFailure(true)
-        .build()
-
-    /**
-     * Выполняет GET запрос и десериализует ответ.
-     */
-    suspend inline fun <reified T> get(
-        crossinline urlBuilder: HttpUrl.Builder.() -> Unit,
-    ): T = suspendCancellableCoroutine { continuation ->
+    suspend inline fun <reified T> get(crossinline urlBuilder: HttpUrl.Builder.() -> Unit): T {
         val url = HttpUrl.Builder()
             .scheme("https")
             .host(TRON_GRID_HOST)
             .apply { urlBuilder() }
             .build()
 
+        return read(url) { json.decodeFromString<T>(it) }
+    }
+
+    @PublishedApi
+    internal suspend fun <T> read(url: HttpUrl, decode: (String) -> T): T = suspendCancellableCoroutine { continuation ->
         val request = Request.Builder()
             .url(url)
             .addHeader("Content-Type", "application/json")
@@ -53,54 +57,51 @@ class TronGridClient @Inject constructor() {
             .build()
 
         val call = client.newCall(request)
+        continuation.invokeOnCancellation { call.cancel() }
 
-        continuation.invokeOnCancellation {
-            call.cancel()
+        fun fail(error: TronGridException) {
+            if (continuation.isActive) continuation.resumeWithException(error)
         }
 
-        call.enqueue(object : okhttp3.Callback {
-            override fun onFailure(call: okhttp3.Call, e: IOException) {
-                if (continuation.isActive) {
-                    continuation.resumeWithException(
-                        TronGridException("Network error: ${e.message}", e)
-                    )
-                }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                fail(TronGridException("Network error: ${e.message}", e))
             }
 
-            override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
-                if (!continuation.isActive) return
+            override fun onResponse(call: Call, response: Response) {
+                val value = try {
+                    response.use {
+                        // Ответ может прийти уже после отмены. Тело всё равно нужно закрыть.
+                        if (!continuation.isActive) return
 
-                response.use { resp ->
-                    if (!resp.isSuccessful) {
-                        continuation.resumeWithException(
-                            TronGridException(
-                                "HTTP ${resp.code}: ${resp.message}",
-                                null,
-                                resp.code
-                            )
-                        )
-                        return
+                        decodeResponse(it, decode)
                     }
-
-                    val body = resp.body?.string()
-                    if (body.isNullOrEmpty()) {
-                        continuation.resumeWithException(
-                            TronGridException("Empty response body")
-                        )
-                        return
-                    }
-
-                    try {
-                        val result = json.decodeFromString<T>(body)
-                        continuation.resume(result)
-                    } catch (e: Exception) {
-                        continuation.resumeWithException(
-                            TronGridException("JSON parsing error: ${e.message}", e)
-                        )
-                    }
+                } catch (error: IOException) {
+                    fail(TronGridException("Network error: ${error.message}", error))
+                    return
+                } catch (error: TronGridException) {
+                    fail(error)
+                    return
                 }
+
+                continuation.resume(value)
             }
         })
+    }
+
+    private fun <T> decodeResponse(response: Response, decode: (String) -> T): T {
+        if (!response.isSuccessful) {
+            throw TronGridException("HTTP ${response.code}: ${response.message}", httpCode = response.code)
+        }
+
+        val body = response.body.string()
+        if (body.isEmpty()) throw TronGridException("Empty response body")
+
+        return try {
+            decode(body)
+        } catch (error: Exception) {
+            throw TronGridException("JSON parsing error: ${error.message}", error)
+        }
     }
 
     companion object {

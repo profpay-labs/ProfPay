@@ -116,10 +116,15 @@ class SendFormTest {
     }
 
     @Test
-    fun copyClearAndPasteKeepTheWholeRecipient() {
+    fun copyClearAndPasteKeepTheWholeRecipient() = checkRecipientClipboard(dark = false)
+
+    @Test
+    fun copyClearAndPasteKeepTheWholeRecipientInDarkTheme() = checkRecipientClipboard(dark = true)
+
+    private fun checkRecipientClipboard(dark: Boolean) {
         val recipient = "TExampleRecipientAddressForPreview"
         address = recipient
-        open()
+        open(dark)
 
         compose.onNodeWithContentDescription("Скопировать адрес").performScrollTo().performClick()
         compose.onNodeWithContentDescription("Очистить адрес").performClick()
@@ -147,9 +152,9 @@ class SendFormTest {
         compose.onNodeWithText("Далее").performScrollTo().assertIsDisplayed().assertIsNotEnabled()
     }
 
-    private fun open() {
+    private fun open(dark: Boolean = false) {
         compose.setContent {
-            WalletNavigationBottomBarTheme(compose.activity, false) {
+            WalletNavigationBottomBarTheme(compose.activity, dark) {
                 SendForm(
                     token = TokenType.TRX,
                     balance = balance,

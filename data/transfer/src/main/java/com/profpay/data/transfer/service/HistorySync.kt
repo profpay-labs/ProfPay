@@ -117,7 +117,31 @@ class HistorySync @Inject internal constructor(
         val outage = MutableStateFlow<HistoryOutage?>(null)
         launch { retryFallback(fallback, outage) }
 
-        var initial = true
+        var initialBalancesPending = true
+        walletUpdates(walletId).collect {
+            val manual = refreshWallet.value == walletId
+            val owner = auth.getWalletAddress() ?: auth.awaitWalletAddress(walletId)
+
+            try {
+                if (owner == null || addresses.getGeneralAddressByWalletId(walletId) != owner) return@collect
+
+                val balancesQueued = enqueueBalancesIfNeeded(
+                    initialBalancesPending || manual, owner, walletId,
+                ) == SyncResult.Complete
+                initialBalancesPending = initialBalancesPending && !balancesQueued
+
+                synchronizeWallet(walletId, owner, balancesQueued, outage, autoAmlSince, onAutomaticAmlQueued)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("HistorySync", "Синхронизация отложена (" + e.javaClass.simpleName + ")")
+            } finally {
+                if (manual) refreshWallet.compareAndSet(walletId, null)
+            }
+        }
+    }
+
+    private fun walletUpdates(walletId: Long): Flow<Unit> {
         val periodic = flow {
             while (currentCoroutineContext().isActive) {
                 emit(Unit)
@@ -126,39 +150,35 @@ class HistorySync @Inject internal constructor(
         }
         // Сигналы могут объединяться. Сам запрос остаётся до конца прохода по всем адресам.
         val pulls = refreshWallet.filter { it == walletId }.map { Unit }
-        merge(periodic, updates(), pulls).conflate().collect {
-            val manual = refreshWallet.value == walletId
-            val owner = auth.getWalletAddress() ?: auth.awaitWalletAddress(walletId)
 
-            try {
-                if (owner == null || addresses.getGeneralAddressByWalletId(walletId) != owner) return@collect
+        return merge(periodic, updates(), pulls).conflate()
+    }
 
-                val queued = if (initial || manual) {
-                    runPhase("Очередь балансов") { store.requestBalances(owner, walletId) }
-                } else {
-                    SyncResult.Complete
-                }
-                if (queued == SyncResult.Complete) initial = false
+    private suspend fun enqueueBalancesIfNeeded(required: Boolean, owner: String, walletId: Long): SyncResult {
+        if (!required) return SyncResult.Complete
 
-                val reconciled = runPhase("Статус переводов") { check(recovery.reconcile(owner)) }
-                val history = synchronizeSources(walletId, owner, autoAmlSince, onAutomaticAmlQueued)
-                    ?: return@collect
-                outage.value = history.outage(owner)
+        return runPhase("Очередь балансов") { store.requestBalances(owner, walletId) }
+    }
 
-                if (!synchronizeBalances(owner, history, queued == SyncResult.Complete)) return@collect
+    private suspend fun synchronizeWallet(
+        walletId: Long,
+        owner: String,
+        balancesQueued: Boolean,
+        outage: MutableStateFlow<HistoryOutage?>,
+        autoAmlSince: () -> Long?,
+        onAutomaticAmlQueued: () -> Unit,
+    ) {
+        val reconciled = runPhase("Статус переводов") { check(recovery.reconcile(owner)) }
+        val history = synchronizeSources(walletId, owner, autoAmlSince, onAutomaticAmlQueued)
+            ?: return
+        outage.value = history.outage(owner)
 
-                if (reconciled == SyncResult.Complete && history.settled &&
-                    store.sync.central() == history.reserveAddress
-                ) {
-                    activation.resume()
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.w("HistorySync", "Синхронизация отложена (" + e.javaClass.simpleName + ")")
-            } finally {
-                if (manual) refreshWallet.compareAndSet(walletId, null)
-            }
+        if (!synchronizeBalances(owner, history, balancesQueued)) return
+
+        if (reconciled == SyncResult.Complete && history.settled &&
+            store.sync.central() == history.reserveAddress
+        ) {
+            activation.resume()
         }
     }
 

@@ -174,69 +174,88 @@ class PinLockViewModel @Inject constructor(
         _lockState.value = LockState.None
     }
 
-    fun saveNewPin(pin: String) = submit(pin, creating = true)
+    fun saveNewPin(pin: String) = runPinOperation("Не удалось сохранить PIN-код. Повторите попытку.") {
+        withContext(io) {
+            pinManager.savePin(pin)
+            ensureActive()
+            bindBiometricsAfterPin()
+        }
 
-    fun validatePin(pin: String) = submit(pin, creating = false)
+        complete(LockState.RequireCreation)
+    }
 
-    private fun submit(pin: String, creating: Boolean) {
+    fun validatePin(pin: String) = runPinOperation("Не удалось проверить PIN-код. Повторите попытку.") {
+        if (_lockState.value == LockState.RequireUnlock) {
+            unlockWithPin(pin)
+        } else {
+            checkCurrentPin(pin)
+        }
+    }
+
+    private suspend fun unlockWithPin(pin: String) {
+        val result = withContext(io) {
+            val match = pinManager.login(pin)
+            ensureActive()
+            if (match == PinMatch.Current) bindBiometricsAfterPin()
+
+            match
+        }
+
+        when (result) {
+            PinMatch.Current -> {
+                _notificationPinOnly.value = false
+                complete(LockState.RequireUnlock)
+            }
+
+            PinMatch.Other -> _lockState.value = LockState.Switching
+            PinMatch.Denied -> _uiState.value = PinUiState.ValidationFailed
+        }
+    }
+
+    private suspend fun checkCurrentPin(pin: String) {
+        val valid = withContext(io) {
+            val matches = pinManager.validatePin(pin)
+            ensureActive()
+            if (matches) bindBiometricsAfterPin()
+
+            matches
+        }
+
+        if (valid) {
+            complete(LockState.RequireUnlock)
+        } else {
+            _uiState.value = PinUiState.ValidationFailed
+        }
+    }
+
+    private fun runPinOperation(errorMessage: String, action: suspend () -> Unit) {
         // Отложенный ввод с клавиатуры не должен завершать вход после onStop.
         if (backgrounded || !_uiState.compareAndSet(PinUiState.Idle, PinUiState.Loading)) return
 
         cancelBiometric()
         operation = viewModelScope.launch {
             try {
-                if (creating) {
-                    withContext(io) {
-                        pinManager.savePin(pin)
-                        ensureActive()
-                        bindBiometricsAfterPin()
-                    }
-                    complete(LockState.RequireCreation)
-                } else if (_lockState.value == LockState.RequireUnlock) {
-                    val result = withContext(io) {
-                        val match = pinManager.login(pin)
-                        ensureActive()
-                        if (match == PinMatch.Current) bindBiometricsAfterPin()
-
-                        match
-                    }
-                    when (result) {
-                        PinMatch.Current -> {
-                            _notificationPinOnly.value = false
-                            complete(LockState.RequireUnlock)
-                        }
-
-                        PinMatch.Other -> _lockState.value = LockState.Switching
-                        PinMatch.Denied -> _uiState.value = PinUiState.ValidationFailed
-                    }
-                } else {
-                    val valid = withContext(io) {
-                        val matches = pinManager.validatePin(pin)
-                        ensureActive()
-                        if (matches) bindBiometricsAfterPin()
-
-                        matches
-                    }
-                    if (valid) complete(LockState.RequireUnlock)
-                    else _uiState.value = PinUiState.ValidationFailed
-                }
+                action()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (limit: PinRetryAfter) {
-                for (seconds in limit.seconds downTo 1) {
-                    _uiState.value = PinUiState.Cooldown(seconds)
-                    delay(1_000)
-                }
-
-                _uiState.value = PinUiState.Idle
+                showCooldown(limit.seconds)
             } catch (_: IllegalArgumentException) {
                 _uiState.value = PinUiState.Error("Выберите другой PIN-код.")
             } catch (_: Exception) {
                 ensureActive()
-                val action = if (creating) "сохранить" else "проверить"
-                _uiState.value = PinUiState.Error("Не удалось $action PIN-код. Повторите попытку.")
+                _uiState.value = PinUiState.Error(errorMessage)
             }
         }
+    }
+
+    private suspend fun showCooldown(seconds: Int) {
+        for (remaining in seconds downTo 1) {
+            _uiState.value = PinUiState.Cooldown(remaining)
+            delay(1_000)
+        }
+
+        _uiState.value = PinUiState.Idle
     }
 
     private fun bindBiometricsAfterPin() {

@@ -67,32 +67,34 @@ internal class ForegroundSync @Inject constructor(
         }.distinctUntilChanged().collectLatest { session ->
             if (session == null || !isCurrent(session)) return@collectLatest
 
-            // collectLatest дожидается завершения обеих подписок перед запуском следующей сессии.
-            coroutineScope {
-                if (space == WalletSpace.Primary) {
-                    launch {
-                        observeWithRetry(session, "Автокопии Drive") { backups.get().observe(session) }
-                    }
-                    launch {
-                        if (isCurrent(session)) runTask("Автопроверка AML") { automaticAml.request() }
-                    }
-                }
+            // Перед новой сессией collectLatest дожидается остановки обеих подписок.
+            syncSession(space, session)
+        }
+    }
 
-                withContext(ioDispatcher) {
-                    observeWithRetry(session, "История кошелька") {
-                        history.observe(
-                            session.wallet.walletId,
-                            autoAmlSince = {
-                                if (space == WalletSpace.Primary && isCurrent(session) && !privacy.isPrivate()) {
-                                    amlSettings.enabledSince()
-                                } else {
-                                    null
-                                }
-                            },
-                            onAutomaticAmlQueued = automaticAml::request,
-                        )
-                    }
-                }
+    private suspend fun syncSession(space: WalletSpace, session: WalletSession) = coroutineScope {
+        if (space == WalletSpace.Primary) {
+            launch {
+                observeWithRetry(session, "Автокопии Drive") { backups.get().observe(session) }
+            }
+            launch {
+                if (isCurrent(session)) runTask("Автопроверка AML") { automaticAml.request() }
+            }
+        }
+
+        withContext(ioDispatcher) {
+            observeWithRetry(session, "История кошелька") {
+                history.observe(
+                    session.wallet.walletId,
+                    autoAmlSince = {
+                        if (space == WalletSpace.Primary && isCurrent(session) && !privacy.isPrivate()) {
+                            amlSettings.enabledSince()
+                        } else {
+                            null
+                        }
+                    },
+                    onAutomaticAmlQueued = automaticAml::request,
+                )
             }
         }
     }

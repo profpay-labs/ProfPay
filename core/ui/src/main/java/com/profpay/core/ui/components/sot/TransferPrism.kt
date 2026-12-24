@@ -13,6 +13,7 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -78,28 +79,7 @@ fun TransferPrism(
             val c = if (dark) Color(0xFF278B7D) else Color(0xFF437BEC)
             val shades = listOf(a, c, a, b, c, b)
 
-            val centerColor = when (icon) {
-                PrismIcon.Check -> Color(0xFF32E7AF)
-                PrismIcon.Cross -> Color(0xFFFF686D)
-                PrismIcon.Clock -> Color(0xFFFFCB60)
-                else -> if (dark) Color(0xFFB1FFE2) else Color(0xFFE1F4FF)
-            }
-
-            val ink = when (icon) {
-                PrismIcon.Check -> Color(0xFF004E41)
-                PrismIcon.Cross -> Color.White
-                PrismIcon.Clock -> Color(0xFF6A3903)
-                else -> if (dark) Color(0xFF117361) else Color(0xFF2251CE)
-            }
-
-            val sign = when (icon) {
-                PrismIcon.Tron -> tron
-                PrismIcon.Shield -> shield
-                PrismIcon.Hourglass -> timer
-                PrismIcon.Check -> check
-                PrismIcon.Cross -> cross
-                PrismIcon.Clock -> clock
-            }
+            val mark = prismMark(icon, dark)
 
             val highlight = Brush.linearGradient(
                 0f to Color(0xD9FFFFFF), 0.31f to Color(0x2EFFFFFF), 0.33f to Color(0x1AFFFFFF),
@@ -114,13 +94,7 @@ fun TransferPrism(
             )
 
             val rim = Stroke(2.3f)
-            val weight = when (icon) {
-                PrismIcon.Check, PrismIcon.Cross -> 11f
-                PrismIcon.Tron -> 4.5f
-                PrismIcon.Clock -> 7.5f
-                else -> 6f
-            }
-            val glyph = Stroke(weight, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            val glyph = Stroke(mark.strokeWidth, cap = StrokeCap.Round, join = StrokeJoin.Round)
 
             val shadow = Brush.radialGradient(
                 listOf(Color(0x6105163E), Color.Transparent), Offset(101f, 140f), 114f,
@@ -157,9 +131,9 @@ fun TransferPrism(
 
                 translate(left = shift) {
                     translate(99f - 66f * size, 88f - 58f * size) {
-                        scale(size, size, Offset.Zero) { drawCell(centerColor, center = true) }
+                        scale(size, size, Offset.Zero) { drawCell(mark.faceColor, center = true) }
                     }
-                    drawPath(sign, ink, alpha = progress, style = glyph)
+                    drawPath(mark.path, mark.ink, alpha = progress, style = glyph)
                 }
             }
 
@@ -179,18 +153,7 @@ fun TransferPrism(
                         scale(1f, 0.82f, Offset.Zero) { drawHive(phase, progress) }
                     }
 
-                    if (isResult) {
-                        scale(0.68f + 0.32f * progress, Offset(101f, 109f)) {
-                            glints.forEach { point ->
-                                translate(point.x, point.y) {
-                                    drawPath(shard, centerColor, alpha = progress)
-                                    translate(8f, -23f) {
-                                        scale(0.57f, Offset.Zero) { drawPath(star, Color.White, alpha = progress) }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    if (isResult) drawResultGlints(mark.faceColor, progress)
 
                     translate(42f, 46f) { drawPath(star, Color.White) }
                     translate(177f, 94f) { scale(0.7f, Offset.Zero) { drawPath(star, Color.White) } }
@@ -199,4 +162,38 @@ fun TransferPrism(
             }
         },
     )
+}
+
+private class PrismMark(
+    val path: Path,
+    val strokeWidth: Float,
+    val faceColor: Color,
+    val ink: Color,
+)
+
+private fun prismMark(icon: PrismIcon, dark: Boolean): PrismMark {
+    val face = if (dark) Color(0xFFB1FFE2) else Color(0xFFE1F4FF)
+    val ink = if (dark) Color(0xFF117361) else Color(0xFF2251CE)
+
+    return when (icon) {
+        PrismIcon.Shield -> PrismMark(shield, 6f, face, ink)
+        PrismIcon.Hourglass -> PrismMark(timer, 6f, face, ink)
+        PrismIcon.Tron -> PrismMark(tron, 4.5f, face, ink)
+        PrismIcon.Check -> PrismMark(check, 11f, Color(0xFF32E7AF), Color(0xFF004E41))
+        PrismIcon.Cross -> PrismMark(cross, 11f, Color(0xFFFF686D), Color.White)
+        PrismIcon.Clock -> PrismMark(clock, 7.5f, Color(0xFFFFCB60), Color(0xFF6A3903))
+    }
+}
+
+private fun DrawScope.drawResultGlints(color: Color, progress: Float) {
+    scale(0.68f + 0.32f * progress, Offset(101f, 109f)) {
+        glints.forEach { point ->
+            translate(point.x, point.y) {
+                drawPath(shard, color, alpha = progress)
+                translate(8f, -23f) {
+                    scale(0.57f, Offset.Zero) { drawPath(star, Color.White, alpha = progress) }
+                }
+            }
+        }
+    }
 }

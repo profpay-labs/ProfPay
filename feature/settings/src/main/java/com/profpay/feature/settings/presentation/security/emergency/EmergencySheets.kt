@@ -138,47 +138,68 @@ internal fun EmergencySheet(
                     PanelDetails(panel, mode)
                     if (state.step != EmergencyStep.Overview) EmergencyFeedback(state)
 
-                    when (panel) {
-                        EmergencyPanel.Help, EmergencyPanel.Create -> {
-                            EmergencyButton("Понятно", UiR.drawable.pp_ui_check, onClick = ::close)
-                        }
-
-                        EmergencyPanel.Risk -> {
-                            val next = mode.nextPanel
-                            EmergencyButton(next.button, next.icon) { onOpen(next) }
-                        }
-
-                        EmergencyPanel.Setup, EmergencyPanel.Resume -> EmergencyButton("Продолжить", panel.icon) {
-                            onAction(EmergencyAction.Setup)
-                        }
-
-                        EmergencyPanel.Disable -> EmergencyButton("Подтвердить основным PIN", panel.icon) {
-                            onAction(EmergencyAction.Disable)
-                        }
-
-                        EmergencyPanel.Disarm -> EmergencyButton("Подтвердить основным PIN", panel.icon) {
-                            onAction(EmergencyAction.Disarm)
-                        }
-
-                        EmergencyPanel.Verify -> EmergencyButton("Начать проверку", panel.icon) { onAction(EmergencyAction.Verify) }
-
-                        EmergencyPanel.Reserve -> EmergencyButton(panel.button, panel.icon, enabled = !state.busy) {
-                            if (!busy) onAction(EmergencyAction.PickFile)
-                        }
-
-                        EmergencyPanel.Confirm -> EmergencyButton(panel.button, panel.icon, enabled = !state.busy, destructive = true) {
-                            if (!busy) onAction(EmergencyAction.ConfirmRemoval)
-                        }
-                    }
-
-                    if (panel != EmergencyPanel.Help && panel != EmergencyPanel.Create) {
-                        TextButton(onClick = ::close, modifier = Modifier.fillMaxWidth(), enabled = !state.busy) {
-                            val keep = panel == EmergencyPanel.Confirm || panel == EmergencyPanel.Verify
-                            Text(if (keep) "Оставить только скрытие" else "Отмена", style = MaterialTheme.typography.labelLarge)
-                        }
-                    }
+                    EmergencyPanelActions(
+                        panel = panel,
+                        mode = mode,
+                        enabled = !state.busy,
+                        canAct = { !busy },
+                        onClose = ::close,
+                        onOpen = onOpen,
+                        onAction = onAction,
+                    )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun EmergencyPanelActions(
+    panel: EmergencyPanel,
+    mode: EmergencyMode,
+    enabled: Boolean,
+    canAct: () -> Boolean,
+    onClose: () -> Unit,
+    onOpen: (EmergencyPanel) -> Unit,
+    onAction: (EmergencyAction) -> Unit,
+) {
+    when (panel) {
+        EmergencyPanel.Help, EmergencyPanel.Create -> {
+            EmergencyButton("Понятно", UiR.drawable.pp_ui_check, onClick = onClose)
+        }
+
+        EmergencyPanel.Risk -> {
+            val next = mode.nextPanel
+            EmergencyButton(next.button, next.icon) { onOpen(next) }
+        }
+
+        EmergencyPanel.Setup, EmergencyPanel.Resume -> EmergencyButton("Продолжить", panel.icon) {
+            onAction(EmergencyAction.Setup)
+        }
+
+        EmergencyPanel.Disable -> EmergencyButton("Подтвердить основным PIN", panel.icon) {
+            onAction(EmergencyAction.Disable)
+        }
+
+        EmergencyPanel.Disarm -> EmergencyButton("Подтвердить основным PIN", panel.icon) {
+            onAction(EmergencyAction.Disarm)
+        }
+
+        EmergencyPanel.Verify -> EmergencyButton("Начать проверку", panel.icon) { onAction(EmergencyAction.Verify) }
+
+        EmergencyPanel.Reserve -> EmergencyButton(panel.button, panel.icon, enabled = enabled) {
+            if (canAct()) onAction(EmergencyAction.PickFile)
+        }
+
+        EmergencyPanel.Confirm -> EmergencyButton(panel.button, panel.icon, enabled = enabled, destructive = true) {
+            if (canAct()) onAction(EmergencyAction.ConfirmRemoval)
+        }
+    }
+
+    if (panel != EmergencyPanel.Help && panel != EmergencyPanel.Create) {
+        TextButton(onClick = onClose, modifier = Modifier.fillMaxWidth(), enabled = enabled) {
+            val keep = panel == EmergencyPanel.Confirm || panel == EmergencyPanel.Verify
+            Text(if (keep) "Оставить только скрытие" else "Отмена", style = MaterialTheme.typography.labelLarge)
         }
     }
 }

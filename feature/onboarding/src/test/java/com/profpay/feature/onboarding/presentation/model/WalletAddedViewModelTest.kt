@@ -31,6 +31,7 @@ import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -351,6 +352,53 @@ class WalletAddedViewModelTest {
     }
 
     @Test
+    fun lockingDuringFileReadInterruptsRecoveryAndAllowsRetry() = runTest {
+        val recovery = pendingImport()
+        val password = UUID.randomUUID().toString().toCharArray()
+        val readingFile = CompletableDeferred<Unit>()
+        coEvery { registration.enroll(any(), true, 7L) } throws ProfileAccessRequired(RestoreAdmission.Waiting)
+        coEvery { file.open(any(), any(), any()) } coAnswers {
+            readingFile.complete(Unit)
+            awaitCancellation()
+        }
+
+        model.onWalletRecoveryClicked(recovery).join()
+        val firstSession = checkNotNull(documentAccess.current())
+        val attempt = model.restoreFromFile(recovery, firstSession, mockk(), mockk(), password)
+        readingFile.await()
+
+        lock.lock()
+        attempt.join()
+
+        val interrupted = model.creation.value as WalletCreationState.Failed
+        assertEquals("Выбор файла прерван", interrupted.title)
+        assertEquals(RestoreAdmission.Waiting, interrupted.profileAdmission)
+        assertTrue(interrupted.filePickerFailed)
+        assertTrue(interrupted.canOpenRecoveryFile)
+        assertTrue(password.all { it == '\u0000' })
+        coVerify(exactly = 0) {
+            registration.recover(any(), any(), any())
+            storage.insertNewCryptoAddresses(any(), any())
+        }
+
+        lock.unlock()
+        val nextSession = checkNotNull(documentAccess.current())
+        val newPassword = UUID.randomUUID().toString().toCharArray()
+        coEvery { file.open(any(), any(), any()) } returns "test-file-code"
+        coEvery { registration.recover(any(), 7L, "test-file-code") } returns profile
+
+        model.restoreFromFile(recovery, nextSession, mockk(), mockk(), newPassword).join()
+
+        assertEquals(WalletCreationState.Saved(needsSelection = false), model.creation.value)
+        assertTrue(newPassword.all { it == '\u0000' })
+        coVerify(exactly = 1) {
+            registration.enroll(any(), true, 7L)
+            registration.recover(any(), 7L, "test-file-code")
+            storage.insertNewCryptoAddresses(any(), profile)
+        }
+    }
+
+    @Test
     fun invalidFileCanBeReplacedWithoutResubmittingTheLoginRequest() = runTest {
         val recovery = pendingImport()
         val used = UUID.randomUUID().toString()
@@ -392,6 +440,7 @@ class WalletAddedViewModelTest {
         model.confirmMerge(recovery, offer).join()
         val waiting = model.creation.value as WalletCreationState.Failed
         assertEquals(RestoreAdmission.Waiting, waiting.profileAdmission)
+        assertEquals("Подтвердите объединение", waiting.title)
         assertEquals(true, waiting.mergeApproval)
         assertEquals(true, waiting.allowRecoveryFile)
 
@@ -404,6 +453,7 @@ class WalletAddedViewModelTest {
 
         val denied = model.creation.value as WalletCreationState.Failed
         assertEquals(RestoreAdmission.Denied, denied.profileAdmission)
+        assertEquals("Объединение отклонено", denied.title)
         assertEquals(true, denied.mergeApproval)
         assertEquals(false, denied.retryable)
 

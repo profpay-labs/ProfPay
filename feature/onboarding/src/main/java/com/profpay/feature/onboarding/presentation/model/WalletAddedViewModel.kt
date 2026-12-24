@@ -107,13 +107,9 @@ class WalletAddedViewModel @Inject constructor(
         val failure = _creation.value as? WalletCreationState.Failed ?: return
         if (!failure.canOpenRecoveryFile) return
 
-        _creation.value = WalletCreationState.Failed(
-            "Файл недоступен", "Не удалось открыть системный выбор файла.",
-            retryable = true,
-            profileAdmission = failure.profileAdmission,
-            allowRecoveryFile = failure.allowRecoveryFile,
-            mergeApproval = failure.mergeApproval,
-            filePickerFailed = true,
+        _creation.value = failure.withFilePickerError(
+            title = "Файл недоступен",
+            message = "Не удалось открыть системный выбор файла.",
         )
     }
 
@@ -123,25 +119,15 @@ class WalletAddedViewModel @Inject constructor(
         document: WalletOnboarding.RecoveryDocument? = null,
     ) = viewModelScope.launch {
         val previous = _creation.value
-        val failure = previous as? WalletCreationState.Failed
-        val retry = failure?.retryable == true && failure.profileAdmission != RestoreAdmission.Denied
-
-        val incoming = recovery as? RecoveryResult.Success.Import
-        val root = incoming
+        val root = (recovery as? RecoveryResult.Success.Import)
             ?.addressData
             ?.addresses
             ?.singleOrNull { it.derivationIndex == 0 }
             ?.address
 
-        val allowed = when {
-            consent != null -> previous === consent && consent.address == root
-            previous is WalletCreationState.MergeRequired -> false
-            approvedMerge != null && approvedMerge?.address != root -> false
-            document != null -> failure?.canOpenRecoveryFile == true && documentAccess.isCurrent(document.access)
-            else -> previous == WalletCreationState.Ready || retry
-        }
-
-        if (!allowed || !_creation.compareAndSet(previous, WalletCreationState.Saving)) {
+        if (!canStartRecovery(previous, root, consent, document) ||
+            !_creation.compareAndSet(previous, WalletCreationState.Saving)
+        ) {
             document?.clearPassword()
             return@launch
         }
@@ -149,9 +135,9 @@ class WalletAddedViewModel @Inject constructor(
         if (consent != null) approvedMerge = consent
 
         val merge = approvedMerge?.takeIf { it.address == root }
+        val offer = merge?.offer
 
         try {
-            val offer = merge?.offer
             val next = onboarding.restore(recovery, mergeToken = offer?.token, document = document)
 
             _creation.value = WalletCreationState.Saved(
@@ -160,97 +146,149 @@ class WalletAddedViewModel @Inject constructor(
             )
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: DocumentAccessExpired) {
-            val interrupted = checkNotNull(failure)
-            _creation.value = WalletCreationState.Failed(
-                title = "Выбор файла прерван",
-                message = "Откройте проводник заново.",
-                retryable = true,
-                profileAdmission = interrupted.profileAdmission,
-                allowRecoveryFile = interrupted.allowRecoveryFile,
-                mergeApproval = interrupted.mergeApproval,
-                filePickerFailed = true,
-            )
         } catch (required: ProfileMergeRequired) {
             approvedMerge = null
             _creation.value = WalletCreationState.MergeRequired(checkNotNull(root), required.offer)
-        } catch (approval: ProfileAccessRequired) {
-            val message = when (approval.admission) {
-                RestoreAdmission.Waiting -> when {
-                    merge != null ->
+        } catch (error: Exception) {
+            _creation.value = error.toRecoveryFailure(previous as? WalletCreationState.Failed, merge, document != null)
+        } finally {
+            document?.clearPassword()
+        }
+    }
+
+    private fun canStartRecovery(
+        previous: WalletCreationState,
+        root: String?,
+        consent: WalletCreationState.MergeRequired?,
+        document: WalletOnboarding.RecoveryDocument?,
+    ): Boolean {
+        if (consent != null) return previous === consent && consent.address == root
+        if (previous is WalletCreationState.MergeRequired) return false
+
+        val approved = approvedMerge
+        if (approved != null && approved.address != root) return false
+
+        val failure = previous as? WalletCreationState.Failed
+        if (document != null) {
+            return failure?.canOpenRecoveryFile == true && documentAccess.isCurrent(document.access)
+        }
+
+        return previous == WalletCreationState.Ready ||
+            (failure?.retryable == true && failure.profileAdmission != RestoreAdmission.Denied)
+    }
+
+    private fun Exception.toRecoveryFailure(
+        previous: WalletCreationState.Failed?,
+        merge: WalletCreationState.MergeRequired?,
+        fromFile: Boolean,
+    ): WalletCreationState.Failed = when (this) {
+        is DocumentAccessExpired -> checkNotNull(previous).withFilePickerError(
+            title = "Выбор файла прерван",
+            message = "Откройте проводник заново.",
+        )
+
+        is ProfileAccessRequired -> admission.toApprovalFailure(previous, merge)
+
+        is DeviceUnavailable -> WalletCreationState.Failed(
+            title = "Устройство не готово",
+            message = "Не удалось получить токен уведомлений. Проверьте соединение и повторите попытку.",
+            retryable = true,
+        )
+
+        else -> toImportFailure(fromFile, merging = merge != null)
+    }
+
+    private fun WalletCreationState.Failed.withFilePickerError(
+        title: String,
+        message: String,
+    ) = WalletCreationState.Failed(
+        title = title,
+        message = message,
+        retryable = true,
+        profileAdmission = profileAdmission,
+        allowRecoveryFile = allowRecoveryFile,
+        mergeApproval = mergeApproval,
+        filePickerFailed = true,
+    )
+
+    private fun RestoreAdmission.toApprovalFailure(
+        previous: WalletCreationState.Failed?,
+        merge: WalletCreationState.MergeRequired?,
+    ): WalletCreationState.Failed {
+        val merging = merge != null
+        val (title, message) = when (this) {
+            RestoreAdmission.Waiting -> {
+                val title = if (merging) "Подтвердите объединение" else "Подтвердите вход"
+                val message = when {
+                    merging ->
                         "На доверенном телефоне другого профиля откройте «Настройки» → «Безопасность» → «Активные устройства»."
-                    failure?.profileAdmission != null -> "Вход ещё не подтверждён. Проверьте запрос на доверенном телефоне."
+                    previous?.profileAdmission != null ->
+                        "Вход ещё не подтверждён. Проверьте запрос на доверенном телефоне."
                     else -> "Разрешите вход в ProfPay и вернитесь на этот телефон."
                 }
 
-                RestoreAdmission.Denied -> if (merge == null) {
-                    "На доверенном телефоне отклонили запрос. Кошелёк не добавлен. Повторите восстановление позже."
-                } else {
-                    "Кошелёк не импортирован. Оба профиля остались без изменений."
-                }
-
-                RestoreAdmission.InvalidRecoveryFile -> "Файл отозван, уже использован или выдан для другого профиля."
-                RestoreAdmission.Allowed -> error("Unexpected restore admission")
+                title to message
             }
 
-            _creation.value = WalletCreationState.Failed(
-                title = when {
-                    merge == null && approval.admission == RestoreAdmission.Denied -> "Вход отклонён"
-                    merge == null && approval.admission == RestoreAdmission.Waiting -> "Подтвердите вход"
-                    approval.admission == RestoreAdmission.Waiting -> "Подтвердите объединение"
-                    approval.admission == RestoreAdmission.Denied -> "Объединение отклонено"
-                    else -> "Файл не подошёл"
-                },
-                message = message,
-                retryable = approval.admission != RestoreAdmission.Denied,
-                profileAdmission = approval.admission,
-                allowRecoveryFile = merge?.offer?.hasRecoveryFile ?: true,
-                mergeApproval = merge != null,
+            RestoreAdmission.Denied -> if (merging) {
+                "Объединение отклонено" to "Кошелёк не импортирован. Оба профиля остались без изменений."
+            } else {
+                "Вход отклонён" to
+                    "На доверенном телефоне отклонили запрос. Кошелёк не добавлен. Повторите восстановление позже."
+            }
+
+            RestoreAdmission.InvalidRecoveryFile ->
+                "Файл не подошёл" to "Файл отозван, уже использован или выдан для другого профиля."
+            RestoreAdmission.Allowed -> error("Unexpected restore admission")
+        }
+
+        return WalletCreationState.Failed(
+            title = title,
+            message = message,
+            retryable = this != RestoreAdmission.Denied,
+            profileAdmission = this,
+            allowRecoveryFile = merge?.offer?.hasRecoveryFile ?: true,
+            mergeApproval = merging,
+        )
+    }
+
+    private fun Exception.toImportFailure(
+        fromFile: Boolean,
+        merging: Boolean,
+    ): WalletCreationState.Failed = when ((this as? ApiException)?.errorCode) {
+        "PROFILE_TELEGRAM_CONFLICT" -> WalletCreationState.Failed(
+            "Разные аккаунты Telegram",
+            "К профилям привязаны разные аккаунты Telegram. Импорт отменён.",
+        )
+
+        "PROFILE_FIRST_DEVICE_REQUIRED" -> WalletCreationState.Failed(
+            "Требуется первое устройство",
+            "Начните объединение на первом телефоне текущего профиля.",
+        )
+
+        "PROFILE_MERGE_CONFLICT", "PROFILE_MERGE_UNAVAILABLE", "PROFILE_OTHER_OWNER" ->
+            WalletCreationState.Failed("Объединение недоступно", "Не удалось объединить профили. Импорт отменён.")
+
+        else -> when {
+            // После сбоя локальной записи проверенный файл открывать повторно не нужно.
+            fromFile && this !is WalletLocalSaveFailed -> WalletCreationState.Failed(
+                "Не удалось восстановить профиль",
+                "Проверьте пароль, резервный файл и подключение к сети.",
+                retryable = true,
+                profileAdmission = RestoreAdmission.InvalidRecoveryFile,
+                mergeApproval = merging,
             )
-        } catch (_: DeviceUnavailable) {
-            _creation.value = WalletCreationState.Failed(
-                title = "Устройство не готово",
-                message = "Не удалось получить токен уведомлений. Проверьте соединение и повторите попытку.",
+
+            merging || this is WalletLocalSaveFailed -> WalletCreationState.Failed(
+                "Импорт не завершён",
+                "Повторите проверку, чтобы завершить импорт этого кошелька.",
                 retryable = true,
             )
-        } catch (error: Exception) {
-            _creation.value = when ((error as? ApiException)?.errorCode) {
-                "PROFILE_TELEGRAM_CONFLICT" -> WalletCreationState.Failed(
-                    "Разные аккаунты Telegram",
-                    "К профилям привязаны разные аккаунты Telegram. Импорт отменён.",
-                )
-                "PROFILE_FIRST_DEVICE_REQUIRED" -> WalletCreationState.Failed(
-                    "Требуется первое устройство",
-                    "Начните объединение на первом телефоне текущего профиля.",
-                )
-                "PROFILE_MERGE_CONFLICT", "PROFILE_MERGE_UNAVAILABLE", "PROFILE_OTHER_OWNER" ->
-                    WalletCreationState.Failed("Объединение недоступно", "Не удалось объединить профили. Импорт отменён.")
-                else -> when {
-                    error is WalletLocalSaveFailed -> WalletCreationState.Failed(
-                        "Импорт не завершён",
-                        "Повторите проверку, чтобы завершить импорт этого кошелька.",
-                        retryable = true,
-                    )
-                    document != null -> WalletCreationState.Failed(
-                        "Не удалось восстановить профиль",
-                        "Проверьте пароль, резервный файл и подключение к сети.",
-                        retryable = true,
-                        profileAdmission = RestoreAdmission.InvalidRecoveryFile,
-                        mergeApproval = merge != null,
-                    )
-                    merge != null -> WalletCreationState.Failed(
-                        "Импорт не завершён",
-                        "Повторите проверку, чтобы завершить импорт этого кошелька.",
-                        retryable = true,
-                    )
-                    else -> WalletCreationState.Failed(
-                        "Не удалось восстановить кошелёк",
-                        "Вернитесь к вводу seed-фразы и повторите попытку.",
-                    )
-                }
-            }
-        } finally {
-            document?.clearPassword()
+
+            else -> WalletCreationState.Failed(
+                "Не удалось восстановить кошелёк",
+                "Вернитесь к вводу seed-фразы и повторите попытку.",
+            )
         }
     }
 

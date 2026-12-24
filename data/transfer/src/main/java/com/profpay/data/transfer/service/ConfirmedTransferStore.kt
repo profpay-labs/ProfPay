@@ -74,6 +74,17 @@ internal class ConfirmedTransferStore @Inject constructor(private val db: AppDat
         }
         val saved = saveRows(rows, claimWallet, enqueuePushAml, historyAmlWalletId.takeIf { amlEligible })
 
+        saveSideEffects(operation, push, sender, recipient, reserveAddress, saved)
+    }
+
+    private suspend fun saveSideEffects(
+        operation: ConfirmedOperation,
+        push: PushReceipt?,
+        sender: AddressEntity?,
+        recipient: AddressEntity?,
+        reserveAddress: String?,
+        saved: SavedRows,
+    ): Saved {
         if (sender != null || reserveAddress == operation.sender || push is PushReceipt.Reserve) {
             db.getPendingTransactionDao().deleteUntracked(operation.txId)
         }
@@ -92,7 +103,7 @@ internal class ConfirmedTransferStore @Inject constructor(private val db: AppDat
             }
         }
 
-        Saved(reserveAddress, saved.pushClaimed, balances, saved.historyAmlQueued)
+        return Saved(reserveAddress, saved.pushClaimed, balances, saved.historyAmlQueued)
     }
 
     private data class SavedRows(val pushClaimed: Boolean, val changed: Boolean, val historyAmlQueued: Boolean)

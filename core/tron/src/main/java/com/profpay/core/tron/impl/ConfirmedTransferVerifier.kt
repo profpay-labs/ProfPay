@@ -11,6 +11,7 @@ import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
 import org.tron.trident.api.GrpcAPI
+import org.tron.trident.api.WalletSolidityGrpc
 import org.tron.trident.core.ApiWrapper
 import org.tron.trident.proto.Chain
 import org.tron.trident.proto.Contract
@@ -58,30 +59,7 @@ class ConfirmedTransferVerifier internal constructor(
 
         rpc.read { stub ->
             try {
-                val info = stub.getTransactionInfoById(request)
-
-                if (info.id.isEmpty || info.blockNumber <= 0) {
-                    return@read TransferVerification.AwaitingReceipt
-                }
-
-                if (info.id != request.value) throw Status.DATA_LOSS.asRuntimeException()
-                if (info.blockTimeStamp != claim.timestamp || info.resultValue != 0) {
-                    return@read TransferVerification.Rejected
-                }
-
-                val key = when (claim.token) {
-                    "USDT" -> verifyUsdt(claim, info)
-                    "TRX" -> {
-                        val tx = stub.getTransactionById(request)
-                        if (!tx.hasRawData()) return@read TransferVerification.AwaitingReceipt
-
-                        val verified = verifyTrx(claim, info, tx)
-                        if (verified && claim.eventKey == "legacy") "trx" else claim.eventKey.takeIf { verified }
-                    }
-                    else -> null
-                }
-
-                key?.let { TransferVerification.Confirmed(it) } ?: TransferVerification.Rejected
+                verifyReceipt(stub, request, claim)
             } catch (error: StatusRuntimeException) {
                 if (error.status.code != Status.Code.NOT_FOUND) throw error
 
@@ -99,6 +77,46 @@ class ConfirmedTransferVerifier internal constructor(
             val account = stub.getAccount(request)
             account.balance.toBigInteger().takeIf { account.address == request.address }
         }
+    }
+
+    private fun verifyReceipt(
+        stub: WalletSolidityGrpc.WalletSolidityBlockingStub,
+        request: GrpcAPI.BytesMessage,
+        claim: TransferClaim,
+    ): TransferVerification {
+        val info = stub.getTransactionInfoById(request)
+
+        if (info.id.isEmpty || info.blockNumber <= 0) {
+            return TransferVerification.AwaitingReceipt
+        }
+
+        if (info.id != request.value) throw Status.DATA_LOSS.asRuntimeException()
+        if (info.blockTimeStamp != claim.timestamp || info.resultValue != 0) {
+            return TransferVerification.Rejected
+        }
+
+        val key = when (claim.token) {
+            "USDT" -> verifyUsdt(claim, info)
+            "TRX" -> return verifyTrxReceipt(stub, request, claim, info)
+            else -> null
+        }
+
+        return key?.let { TransferVerification.Confirmed(it) } ?: TransferVerification.Rejected
+    }
+
+    private fun verifyTrxReceipt(
+        stub: WalletSolidityGrpc.WalletSolidityBlockingStub,
+        request: GrpcAPI.BytesMessage,
+        claim: TransferClaim,
+        info: Response.TransactionInfo,
+    ): TransferVerification {
+        val tx = stub.getTransactionById(request)
+        if (!tx.hasRawData()) return TransferVerification.AwaitingReceipt
+        if (!verifyTrx(claim, info, tx)) return TransferVerification.Rejected
+
+        val key = if (claim.eventKey == "legacy") "trx" else claim.eventKey
+
+        return TransferVerification.Confirmed(key)
     }
 
     private fun verifyUsdt(claim: TransferClaim, info: Response.TransactionInfo): String? {

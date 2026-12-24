@@ -6,6 +6,7 @@ import com.profpay.domain.config.repository.BiometricSettings
 import com.profpay.domain.config.repository.BiometricSettingsRepository
 import com.profpay.domain.security.repository.PinManager
 import com.profpay.domain.security.repository.PinMatch
+import com.profpay.domain.security.repository.PinRetryAfter
 import com.profpay.domain.security.repository.WalletPrivacy
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -19,6 +20,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -55,6 +57,95 @@ class PinLockViewModelTest {
     @After
     fun tearDown() {
         Dispatchers.resetMain()
+    }
+
+    @Test
+    fun firstPinUnlocksOnlyAfterSavingAndBindingBiometrics() = runTest {
+        val pin = "1234"
+        val saved = CompletableDeferred<Unit>()
+        coEvery { pins.hasPin() } returns false
+        coEvery { pins.savePin(pin) } coAnswers { saved.await() }
+
+        model.onForeground(0L, deviceUnlocked = true)
+        runCurrent()
+        assertEquals(LockState.RequireCreation, model.lockState.value)
+
+        repeat(2) { model.saveNewPin(pin) }
+        runCurrent()
+
+        assertEquals(PinUiState.Loading, model.uiState.value)
+        assertTrue(lock.isLocked.value)
+        coVerify(exactly = 1) { pins.savePin(pin) }
+        verify(exactly = 0) { biometricKey.bindAfterPin() }
+
+        saved.complete(Unit)
+        runCurrent()
+
+        assertFalse(lock.isLocked.value)
+        assertEquals(LockState.None, model.lockState.value)
+        assertEquals(PinUiState.Success, model.uiState.value)
+        verify(exactly = 1) { biometricKey.bindAfterPin() }
+    }
+
+    @Test
+    fun wrongPinKeepsSessionLockedAndCooldownBlocksAnotherAttempt() = runTest {
+        val wrongPin = "incorrect"
+        val currentPin = "current"
+        coEvery { pins.login(wrongPin) } returns PinMatch.Denied andThenThrows PinRetryAfter(2)
+        coEvery { pins.login(currentPin) } returns PinMatch.Current
+
+        model.onForeground(0L, deviceUnlocked = true)
+        runCurrent()
+        model.validatePin(wrongPin)
+        runCurrent()
+
+        assertTrue(lock.isLocked.value)
+        assertEquals(PinUiState.ValidationFailed, model.uiState.value)
+
+        model.resetState()
+        model.validatePin(wrongPin)
+        runCurrent()
+
+        assertEquals(PinUiState.Cooldown(2), model.uiState.value)
+
+        model.validatePin(currentPin)
+        advanceTimeBy(1_000)
+        runCurrent()
+
+        assertTrue(lock.isLocked.value)
+        assertEquals(PinUiState.Cooldown(1), model.uiState.value)
+        coVerify(exactly = 0) { pins.login(currentPin) }
+        verify(exactly = 0) { biometricKey.bindAfterPin() }
+
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertEquals(PinUiState.Idle, model.uiState.value)
+
+        model.validatePin(currentPin)
+        runCurrent()
+
+        assertFalse(lock.isLocked.value)
+        assertEquals(PinUiState.Success, model.uiState.value)
+        coVerify(exactly = 2) { pins.login(wrongPin) }
+        coVerify(exactly = 1) { pins.login(currentPin) }
+    }
+
+    @Test
+    fun checkingCurrentPinForSettingsKeepsTheUnlockedSession() = runTest {
+        val pin = "current"
+        coEvery { pins.validatePin(pin) } returns true
+        lock.unlock()
+        val session = lock.unlockedSession.value
+        model.onForeground(0L, deviceUnlocked = true)
+
+        model.validatePin(pin)
+        runCurrent()
+
+        assertTrue(lock.unlockedSession.value === session)
+        assertEquals(LockState.None, model.lockState.value)
+        assertEquals(PinUiState.Success, model.uiState.value)
+        coVerify(exactly = 1) { pins.validatePin(pin) }
+        coVerify(exactly = 0) { pins.login(any()) }
     }
 
     @Test
@@ -120,6 +211,7 @@ class PinLockViewModelTest {
         assertTrue(lock.isLocked.value)
         assertEquals(LockState.RequireUnlock, model.lockState.value)
         assertEquals(PinUiState.Idle, model.uiState.value)
+        verify(exactly = 0) { biometricKey.bindAfterPin() }
     }
 
     @Test

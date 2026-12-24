@@ -8,8 +8,10 @@ import com.profpay.core.network.exception.NetworkError
 import com.profpay.core.network.monitor.NetworkMonitor
 import com.profpay.domain.aml.exception.AmlError
 import com.profpay.domain.aml.model.AmlPaymentQuote
+import com.profpay.domain.aml.model.AmlReport
 import com.profpay.domain.aml.model.AmlRequestAuthorization
 import com.profpay.domain.aml.model.AmlStatus
+import com.profpay.domain.aml.model.local.PendingAmlTransactionLocal
 import com.profpay.domain.aml.repository.AmlRepository
 import com.profpay.domain.aml.repository.PendingAmlTransactionLocalRepository
 import com.profpay.domain.aml.usecase.AmlPaymentOutcome
@@ -134,14 +136,14 @@ internal class AmlDetailsViewModel @Inject constructor(
 
     internal fun loadReport(card: AmlCard, allowNetwork: Boolean = true): Job? {
         if (!isCurrent(card) || card.transaction.hash in submitting) return null
-        if (reportJob?.isActive == true) {
-            if (!allowNetwork || reportUsesNetwork) return reportJob
+        val running = reportJob?.takeIf { it.isActive }
+        if (running != null && (!allowNetwork || reportUsesNetwork)) return running
 
-            reportJob?.cancel()
-        }
+        running?.cancel()
 
         val previous = state.value.report
-        if (allowNetwork && previous !is AmlUiState.Pending && previous !is AmlUiState.Success) {
+        val canShowProgress = previous !is AmlUiState.Pending && previous !is AmlUiState.Success
+        if (allowNetwork && canShowProgress) {
             feeJob?.cancel()
             feeJob = null
             update(card) { it.copy(report = AmlUiState.Loading, fee = AmlFeeState.Loading) }
@@ -149,26 +151,30 @@ internal class AmlDetailsViewModel @Inject constructor(
 
         reportUsesNetwork = allowNetwork
         reportJob = viewModelScope.launch {
-            try {
-                val tx = card.transaction
-                val paymentId = pendingPayments.blockingPayment(tx.hash, tx.address, tx.token)?.id
-                if (paymentId != null && previous !is AmlUiState.Success && previous !is AmlUiState.Pending) {
-                    update(card) { it.copy(report = AmlUiState.Pending()) }
-                }
-                if (!allowNetwork) return@launch
-
-                val fetched = fetchReport(card)
-                showReport(card, fetched)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: NoSuchElementException) {
-                showReport(card, AmlUiState.Error("Не удалось найти профиль кошелька"))
-            } catch (_: Exception) {
-                showReport(card, AmlUiState.Error("Не удалось загрузить отчёт. Попробуйте ещё раз."))
-            }
+            readAndShowReport(card, allowNetwork, canShowProgress)
         }
 
         return reportJob
+    }
+
+    private suspend fun readAndShowReport(card: AmlCard, allowNetwork: Boolean, canShowProgress: Boolean) {
+        try {
+            val tx = card.transaction
+            val paymentId = pendingPayments.blockingPayment(tx.hash, tx.address, tx.token)?.id
+            if (paymentId != null && canShowProgress) {
+                update(card) { it.copy(report = AmlUiState.Pending()) }
+            }
+            if (!allowNetwork) return
+
+            val fetched = fetchReport(card)
+            showReport(card, fetched)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: NoSuchElementException) {
+            showReport(card, AmlUiState.Error("Не удалось найти профиль кошелька"))
+        } catch (_: Exception) {
+            showReport(card, AmlUiState.Error("Не удалось загрузить отчёт. Попробуйте ещё раз."))
+        }
     }
 
     private suspend fun fetchReport(card: AmlCard): AmlUiState = withContext(io) {
@@ -182,34 +188,35 @@ internal class AmlDetailsViewModel @Inject constructor(
         if (!authorization.isCurrent()) throw CancellationException("AML card is no longer active")
 
         result.fold(
-            onSuccess = { report ->
-                val next = report.toUiState()
-                if (next is AmlUiState.Success) pendingPayments.markAsSuccessful(tx.hash, tx.address, tx.token)
-                if (report.status != AmlStatus.ERROR || attempt == null) return@fold next
-
-                // Отклонение старой оплаты не разблокирует более новую попытку с неизвестным исходом.
-                if (attempt.paymentTxId != null && attempt.paymentTxId == report.paymentTxId) {
-                    attempt.id?.let { pendingPayments.markAsError(it) }
-                    AmlUiState.Failed
-                } else {
-                    AmlUiState.Pending(delayed = true)
-                }
-            },
-            onFailure = { error ->
-                when (error) {
-                    is CancellationException -> throw error
-                    is AmlError.ReportNotFound ->
-                        if (attempt != null) {
-                            AmlUiState.Pending(delayed = true)
-                        } else {
-                            AmlUiState.Missing
-                        }
-
-                    is AmlError.ProviderUnavailable -> AmlUiState.Error("Сервис AML временно недоступен")
-                    else -> AmlUiState.Error("Не удалось загрузить отчёт. Попробуйте ещё раз.")
-                }
-            },
+            onSuccess = { report -> reconcileReport(tx, report, attempt) },
+            onFailure = { error -> reportLoadFailure(error, paymentPending = attempt != null) },
         )
+    }
+
+    private suspend fun reconcileReport(
+        tx: AmlTransaction,
+        report: AmlReport,
+        attempt: PendingAmlTransactionLocal?,
+    ): AmlUiState {
+        val next = report.toUiState()
+        if (next is AmlUiState.Success) pendingPayments.markAsSuccessful(tx.hash, tx.address, tx.token)
+        if (report.status != AmlStatus.ERROR || attempt == null) return next
+
+        // Отклонение старой оплаты не разблокирует более новую попытку с неизвестным исходом.
+        if (attempt.paymentTxId == null || attempt.paymentTxId != report.paymentTxId) {
+            return AmlUiState.Pending(delayed = true)
+        }
+
+        attempt.id?.let { pendingPayments.markAsError(it) }
+
+        return AmlUiState.Failed
+    }
+
+    private fun reportLoadFailure(error: Throwable, paymentPending: Boolean): AmlUiState = when (error) {
+        is CancellationException -> throw error
+        is AmlError.ReportNotFound -> if (paymentPending) AmlUiState.Pending(delayed = true) else AmlUiState.Missing
+        is AmlError.ProviderUnavailable -> AmlUiState.Error("Сервис AML временно недоступен")
+        else -> AmlUiState.Error("Не удалось загрузить отчёт. Попробуйте ещё раз.")
     }
 
     private fun showReport(card: AmlCard, fetched: AmlUiState) = update(card) { ui ->

@@ -7,6 +7,7 @@ import com.profpay.core.database.entities.wallet.BalanceRefresh
 import com.profpay.core.tron.api.TronAddressApi
 import com.profpay.core.tron.network.TronUnavailableException
 import com.profpay.domain.transfer.usecase.RefreshQueuedBalances
+import java.math.BigInteger
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.time.Duration.Companion.minutes
@@ -51,16 +52,7 @@ class BalanceRefreshSync internal constructor(
             if (!isCurrent() || !sync.isReady(target.id, nowMillis())) return@withLock true
 
             val balance = try {
-                val value = runInterruptible(io) {
-                    when (target.token) {
-                        "TRX" -> addresses.getTrxBalance(target.address)
-                        "USDT" -> addresses.getUsdtBalance(target.address)
-                        else -> error("Unsupported balance asset")
-                    }
-                }
-                check(value.signum() >= 0)
-
-                value
+                readBalance(target)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (unavailable: TronUnavailableException) {
@@ -81,6 +73,19 @@ class BalanceRefreshSync internal constructor(
 
             true
         }
+
+    private suspend fun readBalance(target: BalanceRefresh): BigInteger {
+        val value = runInterruptible(io) {
+            when (target.token) {
+                "TRX" -> addresses.getTrxBalance(target.address)
+                "USDT" -> addresses.getUsdtBalance(target.address)
+                else -> error("Unsupported balance asset")
+            }
+        }
+        check(value.signum() >= 0)
+
+        return value
+    }
 
     private companion object {
         const val BATCH_SIZE = 24

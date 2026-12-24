@@ -18,8 +18,10 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.asAndroidPath
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
@@ -168,84 +170,137 @@ fun Modifier.glassCell(
     elapsed: () -> Float = { 0f },
     selection: (() -> Float)? = null,
 ) = drawWithCache {
-    val ice = if (dark) Color(0xFFB6FFEB) else Color(0xFFDCEFFF)
-    val light = if (dark) Color(0xFF8BF0D7) else Color(0xFFB6D6FF)
-    val mid = if (dark) Color(0xFF2C957D) else Color(0xFF608FFF)
-    val base = if (dark) Color(0xFF0C6057) else Color(0xFF335BDE)
-    val silver = if (dark) Color(0xFF68B59F) else Color(0xFFC2DAFF)
-    val deep = if (dark) Color(0xFF064B45) else Color(0xFF092994)
-    val ink = if (dark) Color(0xFF0B6655) else Color(0xFF1F50D7)
+    val glass = if (dark) darkGlass else lightGlass
 
     val logo = vault?.let { path(it).apply { fillType = PathFillType.EvenOdd } }
 
-    val shadow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = base.toArgb()
-        val shade = if (dark) Color(0xFF021818) else Color(0xFF031C84)
-        setShadowLayer(if (logo == null) 16f else 12f, 0f, 11f, shade.toArgb())
-    }
-
     val edge = Brush.linearGradient(
-        0f to ice, 0.05f to mid, 0.218f to base, 0.245f to ice, 0.29f to silver,
-        0.51f to mid, 0.71f to silver, 0.76f to Color.White, 0.79f to mid, 0.94f to base, 1f to light,
+        0f to glass.ice, 0.05f to glass.mid, 0.218f to glass.base, 0.245f to glass.ice, 0.29f to glass.silver,
+        0.51f to glass.mid, 0.71f to glass.silver, 0.76f to Color.White, 0.79f to glass.mid,
+        0.94f to glass.base, 1f to glass.light,
         start = Offset(-54f, 22.5f), end = Offset(54f, 28f),
     )
-    val pearl = if (dark) Color(0xFFE3FFF6) else Color(0xFFEEF6FF)
-    val whiteFace = Brush.linearGradient(listOf(Color.White, pearl, ice), Offset(-54f, -32f), Offset(22f, 36f))
-    val top = if (logo == null) {
-        Brush.linearGradient(
-            0f to ice, 0.27f to light, 0.57f to mid, 1f to base,
-            start = Offset(-37f, -36f), end = Offset(30f, 36f),
-        )
-    } else {
-        whiteFace
-    }
-
-    val reflection = Brush.horizontalGradient(
-        listOf(Color.Transparent, Color(0xAAFFFFFF), Color.Transparent), -49f, 37f,
-    )
-
+    val whiteFace = Brush.linearGradient(listOf(Color.White, glass.pearl, glass.ice), Offset(-54f, -32f), Offset(22f, 36f))
     val thin = Stroke(1f)
     val outline = Stroke(1.5f)
+    val surface = if (logo == null) {
+        val tint = Brush.linearGradient(
+            0f to glass.ice, 0.27f to glass.light, 0.57f to glass.mid, 1f to glass.base,
+            start = Offset(-37f, -36f), end = Offset(30f, 36f),
+        )
+        GlassSurface(tint, glass.ice, shadowRadius = 16f) {
+            drawSelectableGlass(glass, thin, whiteFace, selection)
+        }
+    } else {
+        val reflection = Brush.horizontalGradient(
+            listOf(Color.Transparent, Color(0xAAFFFFFF), Color.Transparent), -49f, 37f,
+        )
+        GlassSurface(whiteFace, Color.White, shadowRadius = 12f) {
+            drawVaultGlass(logo, glass.ink, reflection, elapsed)
+        }
+    }
+
+    val shadow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = glass.base.toArgb()
+        setShadowLayer(surface.shadowRadius, 0f, 11f, glass.shadow.toArgb())
+    }
 
     onDrawBehind {
         translate(center.x, center.y) {
             scale(size.width / 160f, pivot = Offset.Zero) {
                 drawIntoCanvas { it.nativeCanvas.drawPath(side.asAndroidPath(), shadow) }
                 drawPath(side, edge)
-                drawPath(side, ice, alpha = 0.74f, style = thin)
-                drawPath(rim, ice, alpha = 0.38f, style = thin)
-                drawPath(face, top)
-                drawPath(face, if (logo == null) ice else Color.White, style = outline)
+                drawPath(side, glass.ice, alpha = 0.74f, style = thin)
+                drawPath(rim, glass.ice, alpha = 0.38f, style = thin)
+                drawPath(face, surface.fill)
+                drawPath(face, surface.outline, style = outline)
+                surface.drawDetails(this)
+            }
+        }
+    }
+}
 
-                if (logo == null) {
-                    clipPath(face) {
-                        drawPath(glare, Color.White, alpha = 0.22f)
-                        drawPath(refraction, deep, alpha = 0.16f)
-                        drawPath(bevel, Color.White, alpha = 0.4f)
-                    }
-                    scale(0.947f, 0.93f, Offset.Zero) {
-                        drawPath(face, ice, alpha = 0.69f, style = thin)
-                    }
-                    if (selection != null) {
-                        val progress = selection()
-                        drawPath(face, deep, alpha = 0.34f * (1f - progress))
-                        drawPath(face, whiteFace, alpha = progress)
-                    }
-                } else {
-                    drawPath(highlight, Color.White, alpha = 0.38f)
-                    scale(0.53f, 0.427f, Offset.Zero) {
-                        translate(-50f, -50f) { drawPath(logo, ink) }
-                    }
+private class GlassSurface(
+    val fill: Brush,
+    val outline: Color,
+    val shadowRadius: Float,
+    val drawDetails: DrawScope.() -> Unit,
+)
 
-                    val phase = sweep.transform(((elapsed() - 494f) / 440f).coerceIn(0f, 1f))
-                    if (phase > 0f && phase < 1f) {
-                        clipPath(face) {
-                            translate(left = -65f + 175f * phase) {
-                                drawPath(shine, reflection, alpha = 1f - abs(2f * phase - 1f))
-                            }
-                        }
-                    }
-                }
+private class GlassPalette(
+    val ice: Color,
+    val light: Color,
+    val mid: Color,
+    val base: Color,
+    val silver: Color,
+    val deep: Color,
+    val ink: Color,
+    val shadow: Color,
+    val pearl: Color,
+)
+
+private val darkGlass = GlassPalette(
+    ice = Color(0xFFB6FFEB),
+    light = Color(0xFF8BF0D7),
+    mid = Color(0xFF2C957D),
+    base = Color(0xFF0C6057),
+    silver = Color(0xFF68B59F),
+    deep = Color(0xFF064B45),
+    ink = Color(0xFF0B6655),
+    shadow = Color(0xFF021818),
+    pearl = Color(0xFFE3FFF6),
+)
+
+private val lightGlass = GlassPalette(
+    ice = Color(0xFFDCEFFF),
+    light = Color(0xFFB6D6FF),
+    mid = Color(0xFF608FFF),
+    base = Color(0xFF335BDE),
+    silver = Color(0xFFC2DAFF),
+    deep = Color(0xFF092994),
+    ink = Color(0xFF1F50D7),
+    shadow = Color(0xFF031C84),
+    pearl = Color(0xFFEEF6FF),
+)
+
+private fun DrawScope.drawSelectableGlass(
+    glass: GlassPalette,
+    thin: Stroke,
+    whiteFace: Brush,
+    selection: (() -> Float)?,
+) {
+    clipPath(face) {
+        drawPath(glare, Color.White, alpha = 0.22f)
+        drawPath(refraction, glass.deep, alpha = 0.16f)
+        drawPath(bevel, Color.White, alpha = 0.4f)
+    }
+    scale(0.947f, 0.93f, Offset.Zero) {
+        drawPath(face, glass.ice, alpha = 0.69f, style = thin)
+    }
+    if (selection != null) {
+        val progress = selection()
+        drawPath(face, glass.deep, alpha = 0.34f * (1f - progress))
+        drawPath(face, whiteFace, alpha = progress)
+    }
+
+}
+
+private fun DrawScope.drawVaultGlass(
+    logo: Path,
+    ink: Color,
+    reflection: Brush,
+    elapsed: () -> Float,
+) {
+    drawPath(highlight, Color.White, alpha = 0.38f)
+    scale(0.53f, 0.427f, Offset.Zero) {
+        translate(-50f, -50f) { drawPath(logo, ink) }
+    }
+
+    val phase = sweep.transform(((elapsed() - 494f) / 440f).coerceIn(0f, 1f))
+    if (phase > 0f && phase < 1f) {
+        clipPath(face) {
+            translate(left = -65f + 175f * phase) {
+                drawPath(shine, reflection, alpha = 1f - abs(2f * phase - 1f))
             }
         }
     }

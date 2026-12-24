@@ -259,9 +259,7 @@ class WalletBackupViewModel @Inject constructor(
         launched = null
 
         if (!documentAccess.returned(request)) {
-            prepared = null
-            if (pick.create) mutable.update { it.copy(error = saveInterruptedMessage) }
-            else returnToRestore(importInterruptedMessage)
+            interruptDocument(pick)
             return
         }
 
@@ -281,10 +279,17 @@ class WalletBackupViewModel @Inject constructor(
                     navigate(if (verifying) BackupPage.Verify else BackupPage.Unlock)
                 }
             } catch (_: DocumentAccessExpired) {
-                prepared = null
-                if (pick.create) mutable.update { it.copy(error = saveInterruptedMessage) }
-                else returnToRestore(importInterruptedMessage)
+                interruptDocument(pick)
             }
+        }
+    }
+
+    private fun interruptDocument(pick: PickBackup) {
+        prepared = null
+        if (pick.create) {
+            mutable.update { it.copy(error = saveInterruptedMessage) }
+        } else {
+            returnToRestore(importInterruptedMessage)
         }
     }
 

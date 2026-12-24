@@ -429,24 +429,28 @@ internal class WalletBackups @Inject constructor(
             requireOwner(owner, access)
             if (!prefs.contains("schedule") && !prefs.contains(registrationKey(owner))) return@collect
 
-            try {
-                resumePendingSave(access)
+            refreshAutomaticBackup(owner, access)
+        }
+    }
 
-                writes.withLock {
-                    if (enabled) refresh(schedule(), access)
-                }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Exception) {
-                requireOwner(owner, access)
+    private suspend fun refreshAutomaticBackup(owner: Long, access: WalletSession) {
+        try {
+            resumePendingSave(access)
 
-                if (prefs.contains("schedule")) prefs.edit { putBoolean("paused", true) }
-
-                // ForegroundSync повторно открывает подписку после временного сбоя.
-                if (failure.isRetryable()) throw failure
-
-                Log.w("WalletBackups", "Автокопирование приостановлено (${failure.javaClass.simpleName})")
+            writes.withLock {
+                if (enabled) refresh(schedule(), access)
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            requireOwner(owner, access)
+
+            if (prefs.contains("schedule")) prefs.edit { putBoolean("paused", true) }
+
+            // ForegroundSync повторно открывает подписку после временного сбоя.
+            if (failure.isRetryable()) throw failure
+
+            Log.w("WalletBackups", "Автокопирование приостановлено (${failure.javaClass.simpleName})")
         }
     }
 
