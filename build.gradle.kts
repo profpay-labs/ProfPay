@@ -1,3 +1,4 @@
+import com.android.build.api.dsl.CommonExtension
 import org.gradle.testing.jacoco.plugins.JacocoPluginExtension
 import org.gradle.testing.jacoco.plugins.JacocoTaskExtension
 import org.gradle.testing.jacoco.tasks.JacocoReport
@@ -46,14 +47,33 @@ allprojects {
 
 if (providers.gradleProperty("profpayVerificationBuild").map(String::toBooleanStrict).getOrElse(false)) {
     val jacocoVersion = "0.8.15"
+    val androidCoverage = providers.gradleProperty("profpayAndroidCoverage")
+        .map(String::toBooleanStrict)
+        .getOrElse(false)
+    val instrumentedModules = setOf(":app", ":core:database", ":core:security", ":data:transfer", ":feature:transfer")
+
     jacoco {
         toolVersion = jacocoVersion
+    }
+
+    if (androidCoverage) {
+        configure(instrumentedModules.map(::project)) {
+            fun enableCoverage() {
+                extensions.getByType<CommonExtension>().apply {
+                    testCoverage.jacocoVersion = jacocoVersion
+                    buildTypes.named("debug") { enableAndroidTestCoverage = true }
+                }
+            }
+
+            pluginManager.withPlugin("com.android.application") { enableCoverage() }
+            pluginManager.withPlugin("com.android.library") { enableCoverage() }
+        }
     }
 
     val productionClasses = files()
     val coverageReport = tasks.register<JacocoReport>("jacocoCoverageReport") {
         group = "verification"
-        description = "Collects coverage from the Android Debug and JVM unit tests."
+        description = "Collects JVM unit test coverage and, when requested, Android instrumentation coverage."
         classDirectories.from(productionClasses.asFileTree.matching {
             exclude(
                 "**/R.class", "**/R$*.class", "**/BuildConfig.class",
@@ -97,6 +117,19 @@ if (providers.gradleProperty("profpayVerificationBuild").map(String::toBooleanSt
                 dependsOn(unitTest)
                 executionData.from(unitTest.map { it.extensions.getByType<JacocoTaskExtension>().destinationFile })
                 sourceDirectories.from(module.files("src/main/java", "src/main/kotlin"))
+
+                if (androidCoverage && module.path in instrumentedModules) {
+                    val connectedCoverage = module.layout.buildDirectory
+                        .dir("outputs/code_coverage/debugAndroidTest/connected")
+                        .map { it.asFileTree.matching { include("**/*.ec") } }
+
+                    executionData.from(connectedCoverage)
+                    doFirst {
+                        check(connectedCoverage.get().files.any { it.length() > 0 }) {
+                            "Missing Android test coverage for ${module.path}. Run its connected Debug tests first."
+                        }
+                    }
+                }
             }
         }
     }
