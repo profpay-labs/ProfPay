@@ -67,7 +67,10 @@ sentry {
     }
 
     tracingInstrumentation {
-        enabled.set(true)
+        // Keep dependency bytecode identical in standalone and app coverage runs.
+        val collectingCoverage = verificationBuild &&
+            providers.gradleProperty("profpayAndroidCoverage").map(String::toBooleanStrict).getOrElse(false)
+        enabled.set(!collectingCoverage)
 
         logcat {
             enabled.set(false)

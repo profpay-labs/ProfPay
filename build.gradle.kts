@@ -1,4 +1,9 @@
+import com.android.build.api.artifact.ScopedArtifact
 import com.android.build.api.dsl.CommonExtension
+import com.android.build.api.variant.AndroidComponentsExtension
+import com.android.build.api.variant.ApplicationAndroidComponentsExtension
+import com.android.build.api.variant.LibraryAndroidComponentsExtension
+import com.android.build.api.variant.ScopedArtifacts
 import org.gradle.testing.jacoco.plugins.JacocoPluginExtension
 import org.gradle.testing.jacoco.plugins.JacocoTaskExtension
 import org.gradle.testing.jacoco.tasks.JacocoReport
@@ -56,21 +61,42 @@ if (providers.gradleProperty("profpayVerificationBuild").map(String::toBooleanSt
         toolVersion = jacocoVersion
     }
 
+    val productionClasses = files()
+
     if (androidCoverage) {
-        configure(instrumentedModules.map(::project)) {
-            fun enableCoverage() {
-                extensions.getByType<CommonExtension>().apply {
-                    testCoverage.jacocoVersion = jacocoVersion
-                    buildTypes.named("debug") { enableAndroidTestCoverage = true }
+        subprojects {
+            fun configureCoverage(components: AndroidComponentsExtension<*, *, *>) {
+                if (path in instrumentedModules) {
+                    extensions.getByType<CommonExtension>().apply {
+                        testCoverage.jacocoVersion = jacocoVersion
+                        buildTypes.named("debug") { enableAndroidTestCoverage = true }
+                    }
+                }
+
+                components.onVariants(components.selector().withName("debug")) { variant ->
+                    val bytecode = tasks.register<CoverageBytecode>("debugCoverageBytecode")
+
+                    // Offline JaCoCo uses the class IDs after AGP's ASM instrumentation.
+                    variant.artifacts.forScope(ScopedArtifacts.Scope.PROJECT)
+                        .use(bytecode)
+                        .toGet(ScopedArtifact.CLASSES, CoverageBytecode::jars, CoverageBytecode::directories)
+
+                    productionClasses.from(bytecode.flatMap { it.directories })
+                    productionClasses.from(bytecode.flatMap { it.jars }.map { jars ->
+                        jars.map { moduleJar -> zipTree(moduleJar.asFile) }
+                    })
                 }
             }
 
-            pluginManager.withPlugin("com.android.application") { enableCoverage() }
-            pluginManager.withPlugin("com.android.library") { enableCoverage() }
+            pluginManager.withPlugin("com.android.application") {
+                configureCoverage(extensions.getByType<ApplicationAndroidComponentsExtension>())
+            }
+            pluginManager.withPlugin("com.android.library") {
+                configureCoverage(extensions.getByType<LibraryAndroidComponentsExtension>())
+            }
         }
     }
 
-    val productionClasses = files()
     val coverageReport = tasks.register<JacocoReport>("jacocoCoverageReport") {
         group = "verification"
         description = "Collects JVM unit test coverage and, when requested, Android instrumentation coverage."
@@ -106,11 +132,13 @@ if (providers.gradleProperty("profpayVerificationBuild").map(String::toBooleanSt
             val kotlinName = if (android) "compileDebugKotlin" else "compileKotlin"
             val javaName = if (android) "compileDebugJavaWithJavac" else "compileJava"
             val unitTest = module.tasks.named<Test>(testName)
-            module.tasks.withType<KotlinCompileTool>().matching { it.name == kotlinName }.forEach { compile ->
-                productionClasses.from(compile.destinationDirectory)
-            }
-            module.tasks.withType<JavaCompile>().matching { it.name == javaName }.forEach { compile ->
-                productionClasses.from(compile.destinationDirectory)
+            if (!android || !androidCoverage) {
+                module.tasks.withType<KotlinCompileTool>().matching { it.name == kotlinName }.forEach { compile ->
+                    productionClasses.from(compile.destinationDirectory)
+                }
+                module.tasks.withType<JavaCompile>().matching { it.name == javaName }.forEach { compile ->
+                    productionClasses.from(compile.destinationDirectory)
+                }
             }
 
             coverageReport.configure {
@@ -137,4 +165,10 @@ if (providers.gradleProperty("profpayVerificationBuild").map(String::toBooleanSt
     tasks.named("sonar") {
         dependsOn(coverageReport)
     }
+}
+
+abstract class CoverageBytecode : DefaultTask() {
+    @get:InputFiles abstract val jars: ListProperty<RegularFile>
+
+    @get:InputFiles abstract val directories: ListProperty<Directory>
 }
