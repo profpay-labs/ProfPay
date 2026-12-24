@@ -46,12 +46,7 @@ SUITES = [
     ),
     (
         "feature/transfer", "com.profpay.feature.transfer.test", "com.profpay.feature.transfer.test",
-        [
-            ("presentation.details.aml.AmlPdfTest", "savedPdfMatchesDownloadedBytes"),
-            ("presentation.details.aml.AmlPdfTest", "cancellationAtPdfHandoffRemovesThePublishedFile"),
-            ("presentation.details.aml.AmlPdfTest", "pdfIsDiscardedWhenTheSessionEndsDuringSaving"),
-            ("presentation.details.aml.AmlPdfTest", "pdfIsDiscardedWhenTheSessionEndsAfterPublication"),
-        ],
+        [("presentation.details.aml.AmlPdfTest", None)],
     ),
 ]
 
@@ -66,10 +61,10 @@ def run_suite(
     module: str,
     target: str,
     test_package: str,
-    tests: list[tuple[str, str]],
+    tests: list[tuple[str, str | None]],
     results: Path,
 ) -> None:
-    print(f"{module}: {len(tests)} Android tests", flush=True)
+    print(f"{module}: running selected Android tests", flush=True)
     package = target.replace(".debug", "").removesuffix(".test")
     module_dir = REPO / module
     apk_root = module_dir / "build/outputs/apk"
@@ -78,7 +73,10 @@ def run_suite(
         install(apk_root / "debug", adb)
     install(apk_root / "androidTest/debug", adb)
 
-    classes = ",".join(f"{package}.{name}#{method}" for name, method in tests)
+    classes = ",".join(
+        f"{package}.{name}#{method}" if method is not None else f"{package}.{name}"
+        for name, method in tests
+    )
     logfile = results / f'{module.replace("/", "-")}.log'
     coverage_name = f"wallet-coverage-{os.getpid()}.ec"
     remote_file = f"/data/data/{target}/files/{coverage_name}"
@@ -95,7 +93,9 @@ def run_suite(
         process = subprocess.run(command, stdout=stream, stderr=subprocess.STDOUT)
 
     output = logfile.read_text(errors="replace")
-    if process.returncode or not re.search(rf"^OK \({len(tests)} tests?\)", output, re.MULTILINE):
+    passed = re.search(r"^OK \(([1-9][0-9]*) tests?\)", output, re.MULTILINE)
+    specific_methods = all(method is not None for _, method in tests)
+    if process.returncode or not passed or (specific_methods and int(passed[1]) != len(tests)):
         for line in output.splitlines():
             if line.startswith(("FAILURES", "Tests run:", "INSTRUMENTATION_CODE:", "Error: device")):
                 print(line, flush=True)
@@ -108,7 +108,7 @@ def run_suite(
     coverage_dir = module_dir / "build/outputs/code_coverage/debugAndroidTest/connected/wallet-suite"
     coverage_dir.mkdir(parents=True, exist_ok=True)
     (coverage_dir / "coverage.ec").write_bytes(data)
-    print(f"{module}: {len(tests)} passed, {len(data)} bytes of coverage", flush=True)
+    print(f"{module}: {passed[1]} passed, {len(data)} bytes of coverage", flush=True)
 
 
 def main() -> None:
