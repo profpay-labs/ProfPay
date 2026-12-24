@@ -97,7 +97,7 @@ def run_suite(
     specific_methods = all(method is not None for _, method in tests)
     if process.returncode or not passed or (specific_methods and int(passed[1]) != len(tests)):
         for line in output.splitlines():
-            if line.startswith(("FAILURES", "Tests run:", "INSTRUMENTATION_CODE:", "Error: device")):
+            if line.startswith(("FAILURES", "Tests run:", "INSTRUMENTATION_CODE:", "Error: device", "adb:")):
                 print(line, flush=True)
         raise SystemExit(f"Android test run failed in {module}. Runner log: {logfile}")
 

@@ -50,14 +50,26 @@ jobs:
           sudo chgrp "$(id -gn)" /dev/kvm
           sudo chmod g+rw /dev/kvm
       - name: Run wallet Android tests and collect execution data
+        id: wallet-android-tests
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: 35
-          target: google_apis
+          target: google_apis_playstore
           arch: x86_64
+          emulator-build: '15081367' # 36.5.10
+          cores: 2
+          ram-size: 2048M
           disable-animations: false
           emulator-boot-timeout: 180
-          script: python3 .github/scripts/run-android-coverage.py
+          emulator-options: -no-window -gpu swiftshader -feature -Vulkan -no-snapshot -noaudio -no-boot-anim
+          script: |
+            adb -s "$ANDROID_SERIAL" shell wm size 864x1440
+            adb -s "$ANDROID_SERIAL" shell wm density 336
+            python3 .github/scripts/run-android-coverage.py
+      - name: Report emulator host failures
+        if: failure() && steps.wallet-android-tests.outcome == 'failure'
+        run: |
+          sudo dmesg --color=never | awk '/Out of memory|Killed process.*qemu|emulator.*segfault/' | tail -10
       - name: Run unit tests and merge JaCoCo coverage
         run: |
           ./gradlew --no-daemon --no-configuration-cache --max-workers=1 --no-parallel \
